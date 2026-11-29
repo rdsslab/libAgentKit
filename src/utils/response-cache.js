@@ -28,9 +28,12 @@ const sanitizeProviderForKey = (provider) => {
 export function createCacheKey(options = {}) {
 	// Los hooks de validación son funciones: no pueden formar parte de la clave
 	// serializada. Se identifica con `validarComportamientoId` (o el nombre).
-	const { validarComportamiento, ...rest } = options;
+	const { validarComportamiento, stepTemplate, ...rest } = options;
 	const comportamientoId = options.validarComportamientoId
 		?? (typeof validarComportamiento === "function" ? (validarComportamiento.name || "anonima") : null);
+	const stepTemplateId = options.stepTemplateId
+		?? (typeof stepTemplate === "function" ? (stepTemplate.name || "anonymous")
+			: (typeof stepTemplate === "string" ? stepTemplate : null));
 	const relevant = {
 		provider: sanitizeProviderForKey(rest.provider),
 		messages: rest.messages,
@@ -45,6 +48,18 @@ export function createCacheKey(options = {}) {
 		umbralPuntuacion: rest.umbralPuntuacion,
 		validarSintaxis: rest.validarSintaxis,
 		validarComportamientoId: comportamientoId,
+		decomposeIntoTasks: rest.decomposeIntoTasks,
+		stepTemplateId,
+		maxSteps: rest.maxSteps,
+		showSteps: rest.showSteps,
+		requireSelfContained: rest.requireSelfContained,
+		continueWebTruncation: rest.continueWebTruncation,
+		maxContinuationTokens: rest.maxContinuationTokens,
+		profileWebStrategy: rest.profileWebStrategy,
+		taskScopedGuidance: rest.taskScopedGuidance,
+		guidanceTags: rest.guidanceTags,
+		runtimeProfile: rest.runtimeProfile,
+		validatorPreset: rest.validatorPreset,
 		responseProcessing: rest.responseProcessing,
 		postProcess: rest.postProcess,
 		autoCompact: rest.autoCompact,

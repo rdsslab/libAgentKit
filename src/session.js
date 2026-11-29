@@ -53,6 +53,13 @@ import {
 	short,
 } from "./policies.js";
 import { webSearch as defaultWebSearch } from "./websearch.js";
+import { resolveInjectionBudget } from "./utils/injection-budget.js";
+import {
+	detectHiddenReasoning,
+	probeRuntimeProfile,
+	resolveRuntimeGuidance,
+	resolveRuntimeProfile,
+} from "./utils/runtime-profile.js";
 
 const isPlainObject = (value) => value != null && typeof value === "object" && !Array.isArray(value);
 
@@ -207,6 +214,7 @@ export class AgentSession {
 	 * @param {Function} [options.countTokens] `async ({text, provider, signal}) => number`.
 	 * @param {"full"|"compact"} [options.eventLevel] `compact` buffers deltas into
 	 *   one `answer_text` event; `full` is the default.
+	 * @param {boolean|object} [options.runtimeProfiling] Optional pre-prompt probe. An object may carry `probe`, `prompt` and `signal`. Without `probe`, the profile is static and makes no provider call.
 	 */
 	constructor({
 		provider,
@@ -226,6 +234,7 @@ export class AgentSession {
 		streaming = true,
 		countTokens,
 		eventLevel = "full",
+		runtimeProfiling = null,
 		...defaults
 	} = {}) {
 		this.provider = provider;
@@ -246,8 +255,22 @@ export class AgentSession {
 			? (groundingPolicy.mode ?? groundingPolicy.policy)
 			: groundingPolicy) === "block" ? "block" : "off";
 		this.groundingPolicyOptions = isPlainObject(groundingPolicy) ? groundingPolicy : {};
+		// `minConfidence` avoids discarding an answer when the injected sources
+		// are too thin to support a strong claim. Default keeps legacy behaviour.
+		const requestedConfidence = String(this.groundingPolicyOptions.minConfidence ?? "low").toLowerCase();
+		this.minGroundingConfidence = ["low", "medium", "high"].includes(requestedConfidence) ? requestedConfidence : "low";
 		this.config = config ?? null;
 		this.configOptions = configOptions;
+
+		// The profile exists immediately: explicit config, registered detectors
+		// and adapter capabilities need no provider call. An optional probe can
+		// refine it before the first prompt without changing the default path.
+		this.runtimeProfiling = runtimeProfiling === true
+			? {}
+			: (isPlainObject(runtimeProfiling) ? runtimeProfiling : null);
+		this.runtimeSignals = { chars: 0, chunks: 0 };
+		this.runtimeProfile = resolveRuntimeProfile(provider, this.runtimeSignals);
+		this.runtimeProfilePromise = this.startRuntimeProfileProbe(provider);
 
 		this.contextOptions = isPlainObject(context) ? context : {};
 		this.thresholdPercent = finite(this.contextOptions.thresholdPercent ?? 90, 90);
@@ -274,6 +297,9 @@ export class AgentSession {
 			this.contextOptions.injectionBudgetRatio ?? 0.6,
 			0.6,
 		)));
+		// Tokens reserved for the model's answer before any recap is injected.
+		const reserve = this.contextOptions.outputReserveTokens ?? this.contextOptions.reserveOutputTokens;
+		this.outputReserveTokens = Number.isFinite(Number(reserve)) && Number(reserve) >= 0 ? Number(reserve) : null;
 		const counter = countTokens ?? this.contextOptions.countTokens;
 		this.countTokens = typeof counter === "function" ? counter : null;
 		this.eventLevel = eventLevel === "compact" ? "compact" : "full";
@@ -311,6 +337,73 @@ export class AgentSession {
 				config: memory?.config ?? config,
 				configOptions: memory?.configOptions ?? configOptions,
 			});
+	}
+
+	/**
+	 * Starts an optional probe at construction/model change. With no configured
+	 * probe this resolves immediately and makes no provider call.
+	 *
+	 * @param {object} provider
+	 * @param {object} [options]
+	 * @returns {Promise<object>} The current profile.
+	 */
+	startRuntimeProfileProbe(provider, { prompt, signal } = {}) {
+		const probe = this.runtimeProfiling?.probe;
+		if (typeof probe !== "function") {
+			return Promise.resolve(this.runtimeProfile);
+		}
+		const probePrompt = prompt ?? this.runtimeProfiling.prompt ?? null;
+		const probeSignal = signal ?? this.runtimeProfiling.signal ?? null;
+		return probeRuntimeProfile({
+			probe,
+			provider,
+			prompt: probePrompt,
+			signal: probeSignal,
+		}).then((profile) => {
+			if (profile) {
+				this.runtimeProfile = profile;
+				this.emit("runtime_profile", { profile, source: profile.source, reason: profile.reason });
+			}
+			return this.runtimeProfile;
+		}).catch((error) => {
+			this.emit("runtime_profile_error", {
+				code: error?.code ?? "RUNTIME_PROFILE_ERROR",
+				message: String(error?.message ?? error),
+			});
+			return this.runtimeProfile;
+		});
+	}
+
+	/**
+	 * Returns the profile, awaiting an opt-in probe when configured.
+	 *
+	 * @param {object} [options]
+	 * @param {string} [options.prompt]
+	 * @param {AbortSignal} [options.signal]
+	 * @returns {Promise<object>}
+	 */
+	async profileModel({ prompt, signal } = {}) {
+		if (this.runtimeProfiling?.probe && (prompt != null || signal != null)) {
+			this.runtimeProfilePromise = this.startRuntimeProfileProbe(this.provider, { prompt, signal });
+		}
+		if (this.runtimeProfilePromise) await this.runtimeProfilePromise;
+		return this.runtimeProfile;
+	}
+
+	/**
+	 * Changes the provider/model for subsequent turns and refreshes the profile
+	 * synchronously. Call `await session.profileModel()` to include an opt-in
+	 * probe before the next prompt.
+	 *
+	 * @param {object} provider
+	 * @returns {object} The freshly resolved static profile.
+	 */
+	setProvider(provider) {
+		this.provider = provider;
+		this.runtimeSignals = { chars: 0, chunks: 0 };
+		this.runtimeProfile = resolveRuntimeProfile(provider, this.runtimeSignals);
+		this.runtimeProfilePromise = this.startRuntimeProfileProbe(provider);
+		return this.runtimeProfile;
 	}
 
 	/** @returns {string|null} The compacted summary, or null before any compaction. */
@@ -971,9 +1064,17 @@ export class AgentSession {
 		} = options;
 
 		try {
+			await this.runtimeProfilePromise;
 			const provider = providerOverride ?? this.provider;
+			const runtimeProfile = providerOverride && providerOverride !== this.provider
+				? resolveRuntimeProfile(providerOverride, this.runtimeSignals)
+				: this.runtimeProfile;
 			const resolved = await this.resolveProviderAndLimit(provider, askOptions.signal);
-			const baseSystem = [this.system, systemOverride].filter(Boolean).join("\n\n");
+			const baseSystem = [
+				this.system,
+				systemOverride,
+				resolveRuntimeGuidance(runtimeProfile).system.join("\n\n"),
+			].filter(Boolean).join("\n\n");
 			// Cap web injections to the space actually free in this turn. The
 			// old fixed limit let a 2k-char recap push the provider past its
 			// context window even when the pre-call estimate looked safe.
@@ -1033,20 +1134,22 @@ export class AgentSession {
 			const wantsWeb = explicitWeb
 				|| (turnDecision == null ? deterministicWeb : turnDecision.search === true);
 			if (wantsWeb && resolved.limit) {
-				const messageTokens = this.estimatePromptTokens(text, baseSystem);
-				const freeTokens = Math.max(0, resolved.limit - messageTokens);
-				const budgetChars = Math.floor(
-					freeTokens * this.typeCharsPerToken("web") * this.injectionBudgetRatio,
-				);
-				const configuredChars = finite(webPrefsForBudget.maxInjectedContextChars, null);
-				const cap = Number.isFinite(configuredChars) && configuredChars > 0
-					? Math.min(configuredChars, budgetChars)
-					: budgetChars;
-				if (cap > 0) {
+				// One budget function for every injection: leaves room for the
+				// answer instead of filling the whole context with search results.
+				const budget = resolveInjectionBudget({
+					contextLimit: resolved.limit,
+					promptTokens: this.estimatePromptTokens(text, baseSystem),
+					ratio: this.injectionBudgetRatio,
+					charsPerToken: this.typeCharsPerToken("web"),
+					outputReserveTokens: this.outputReserveTokens,
+					maxChars: finite(webPrefsForBudget.maxInjectedContextChars, null),
+				});
+				this.lastInjectionBudget = budget;
+				if (budget.chars > 0) {
 					// Preserve the query written by the router above: rebuilding from
 					// `webPrefsForBudget` would drop it and skip the search.
 					const currentWebPrefs = isPlainObject(askOptions.webSearch) ? askOptions.webSearch : webPrefsForBudget;
-					askOptions.webSearch = { ...currentWebPrefs, maxInjectedContextChars: cap };
+					askOptions.webSearch = { ...currentWebPrefs, maxInjectedContextChars: budget.chars };
 				}
 			}
 			const predictedInjection = this.predictInjectionTokens(text, askOptions);
@@ -1261,6 +1364,8 @@ export class AgentSession {
 				autoCompact: false,
 				...this.defaults,
 				...askOptions,
+				runtimeProfile,
+				runtimeSignals: { ...this.runtimeSignals },
 				webSearch: effectiveWebOptions,
 				// The session already searched. askAgent() must not do it twice;
 				// tool-calling web_search is still available through its config.
@@ -1356,6 +1461,24 @@ export class AgentSession {
 			// ANTES de añadir el turno al historial: si se calcula después, el
 			// mensaje entrante se cuenta dos veces y el delta sale negativo.
 			const localPromptTokens = this.estimatePromptTokens(text, systemParts.join("\n\n"));
+			if (isPlainObject(finalResult?.runtimeSignals)) {
+				// The adapter returns cumulative signals, including what this
+				// session passed in; replace rather than add to avoid double
+				// counting across tool rounds.
+				this.runtimeSignals = {
+					chars: Math.max(0, Number(finalResult.runtimeSignals.chars) || 0),
+					chunks: Math.max(0, Number(finalResult.runtimeSignals.chunks) || 0),
+				};
+				const observed = detectHiddenReasoning(this.runtimeSignals);
+				if (observed) {
+					this.runtimeProfile = { ...this.runtimeProfile, ...observed, source: "observed" };
+					this.emit("runtime_profile", {
+						profile: this.runtimeProfile,
+						source: "observed",
+						reason: observed.reason,
+					});
+				}
+			}
 			const providerUsage = isPlainObject(finalResult) ? finalResult.usage ?? null : null;
 			const realPromptTokens = finite(providerUsage?.prompt_tokens, null);
 			const estimatedByProvider = providerUsage?.context?.estimated === true;
@@ -1426,7 +1549,10 @@ export class AgentSession {
 				if (isPlainObject(finalResult)) finalResult.text = answer;
 				sourceCleaned = true;
 			}
-			const shouldBlock = this.groundingPolicyMode === "block" && searchedTurn
+			const confidenceRank = { low: 0, medium: 1, high: 2 };
+			const evidenceStrongEnough = (confidenceRank[grounding.confidence] ?? 0)
+				>= (confidenceRank[this.minGroundingConfidence] ?? 0);
+			const shouldBlock = this.groundingPolicyMode === "block" && searchedTurn && evidenceStrongEnough
 				&& (grounding.ok === false || (sourceCheck.ok === false && !sourceCleaned));
 			if (shouldBlock) {
 				const fallback = await this.buildGroundingFallback({
@@ -1448,6 +1574,8 @@ export class AgentSession {
 			if (!isPlainObject(finalResult)) finalResult = { text: answer };
 			finalResult.grounding = {
 				ok: grounding.ok,
+				confidence: grounding.confidence,
+				evidenceStrongEnough,
 				unsupported: grounding.unsupported,
 				sourceOk: sourceCheck.ok,
 				invalidSources: sourceCheck.invalid,
@@ -1474,6 +1602,8 @@ export class AgentSession {
 					checked: grounding.checked,
 					coverage: grounding.coverage,
 					confidence: grounding.confidence,
+					minConfidence: this.minGroundingConfidence,
+					evidenceStrongEnough,
 					sourceOk: sourceCheck.ok,
 					invalidSources: sourceCheck.invalid,
 					sourceCleaned,
@@ -1541,6 +1671,8 @@ export class AgentSession {
 					blocked: this.grounding.blocked === true,
 				},
 				toolCount: Array.isArray(finalResult?.toolExecutions) ? finalResult.toolExecutions.length : 0,
+				runtimeProfile: { ...this.runtimeProfile },
+				runtimeSignals: { ...this.runtimeSignals },
 				mediaStrategy: finalResult?.media?.strategy ?? null,
 				webSearch: sessionWeb.attempted
 					? {

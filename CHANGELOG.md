@@ -7,10 +7,89 @@ project uses [semantic versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.5.0] - 2026-11-29
 
 ### Added
 
+- **Opt-in step decomposition**: `enhancedAskAgent({ decomposeIntoTasks: true })`
+  injects a system instruction that splits large tasks into at most `maxSteps`
+  small steps with goal, input, action, expected result and verification. The
+  plan stays internal by default (`showSteps: false`) so code/web answers stay
+  clean; `stepTemplate` accepts a string or an injectable builder. Exposed as
+  `getDecompositionPrompt()` / `addSystemInstruction()` and as the
+  `--decompose-steps`, `--max-steps` and `--show-steps` runner flags. All are off
+  by default and recorded in diagnostics/metadata.
+- **Canonical E2E replay and truncation retry**: `--replay=dir[,dir...]` re-scores
+  saved artefacts with the current harness rules without calling a model and writes
+  a Markdown plus JSON replay summary; `--retry-truncation` (opt-in) gives code
+  tasks one retry at `2× maxTokens` (capped at 8192) when the provider or
+  `detectarTruncamiento()` signals a cut. The decision lives in the injectable
+  `debeReintentarPorTruncamiento()` helper and each attempt gets its own timeout.
+- **Opt-in single-file web validation and bounded continuation**:
+  `validateSelfContainedWeb()` flags relative stylesheets/scripts, remote
+  `url(...)` and absolute URLs without treating the SVG namespace as a dependency;
+  `webSelfContained` is available as a validator preset. `continueWebAnswer()`
+  and `shouldContinueWeb()` resume a truncated HTML answer once with a fixed
+  token budget and record every deterministic join repair separately. Exposed as
+  `--require-self-contained`, `--continue-web` and `--max-continuation-tokens`
+  (all off by default), and as `enhancedAskAgent()` options.
+- **Richer usage and streaming diagnostics**: `usage.timing` reports native Ollama
+  load/prompt-eval/eval durations in milliseconds; `streamedOutput` keeps a
+  preview and `truncatedBy: "tokens" | "transport"` when an observer is present.
+  `enhancedAskAgent()` also exposes English aliases (`diagnostics`,
+  `appliedImprovements`, `attempts`) for the legacy Spanish fields.
+- **Generic runtime profiles**: `resolveRuntimeProfile()`,
+  `resolveRuntimeDefaults()`, `detectHiddenReasoning()`, `probeRuntimeProfile()`
+  and the detector registry replace model-name defaults. `AgentSession` resolves
+  a profile at construction and on `setProvider()`; an opt-in pre-prompt `probe`
+  can refine it. `taskType` selects a semantic reasoning default that each
+  adapter maps to its own wire field. `isQwen35()` / `resolveThinkOption()` and
+  `model-runtime-defaults.js` were removed without a compatibility alias.
+- **Explicit model profiler**: `profileModel()`, `MODEL_PROBES`,
+  `DEFAULT_MODEL_PROBES` and `node tools/profile-model.mjs` run bounded reasoning,
+  JSON, instruction, tool, self-contained web, code and short-context probes and
+  write a loadable JSON profile. `parseRuntimeProfile()` accepts a file/object,
+  preserves measurements and guidance, and `resolveRuntimeGuidance()` injects
+  `guidance.system` once. The reasoning result is reused as a partial profile for
+  later probes so adapters can keep them bounded. Probing is opt-in and never
+  runs in `npm test`.
+- **Profile A/B evaluation**: `tests/e2e/run_profile_ab.mjs` compares saved
+  profiles against the same model with no profile using held-out prompts and a
+  wall-clock per-task limit. Results for `lfm3-omni:2b` and `qwen3.5:4b` are in
+  `tests/e2e/RESUMEN_PERFILADO_AB.md`.
+- **Opt-in textual tool bridge**: `askAgent({ toolCallFallback: true })` uses a
+  compact `TOOL_CALL:<tool>:<json>` protocol only when the loaded profile reports
+  `tools.nativeToolCall: false`. It parses tolerant variants (including raw
+  values), executes the already-secured handler, records
+  `toolExecutions[].viaTextFallback` and leaves the default path untouched.
+- **Opt-in task-scoped profile guidance**: `askAgent({ taskScopedGuidance: true,
+  guidanceTags })` filters `guidance.system` using `guidance.byTaskType`; older
+  profiles fall back to deterministic line signatures. `web-js` is separate from
+  `js` so web guidance cannot leak into standalone JavaScript code tasks.
+  Without the flag, all guidance lines are still injected once.
+- **Opt-in web strategy from profiles**: `resolveWebStrategy()` derives per-file
+  generation (slow `measurements.web.durationMs`, 768 tokens and 300 s per file),
+  bounded continuation (`closedDocument: false`) and single-file validation
+  (`selfContained: false`) from measured evidence. `enhancedAskAgent({
+  profileWebStrategy: true })` applies it, and the canonical runner exposes
+  `--profile`, `--task-scoped-guidance`, `--profile-web-strategy`,
+  `--profile-web-strategy-max-duration-ms` and `--only=P06`. All are off by
+  default; explicit caller flags are preserved.
+- **Structured E2E diagnostics**: `buildDiagnostico()` / `resumirDiagnostico()`
+  write `diagnostico.json` and a summary section per run, separating model
+  failures from harness repairs (`tipo: "accion"` is a repair, not a failure).
+- **Injectable harness policies**: `createPolicyConfig()`, `createIntentRouter()`,
+  `detectIntent()`, `registerValidator()`, `resolveValidators()`, `VALIDATOR_PRESETS`,
+  `resolveInjectionBudget()`, `createModelRegistry()` and the internal-error telemetry
+  helpers (`onInternalError`, `reportInternalError`, `getInternalErrors`,
+  `clearInternalErrors`). `MULTI_FILE_TEMPLATES.webTriad` names the web file set.
+- **Adapter capability registry**: `ADAPTER_MEDIA_CAPABILITIES`,
+  `resolveAdapterCapabilities()` and `adapterSupportsMedia()` key native media by
+  adapter, never by model name; hosts can override it with `media.supportedMedia`.
+- **Deterministic response repair**: `stripTrailingTopLevelCalls()` removes trailing
+  `console.log` / `print` examples and `trailingOpenFence()` closes a second opening
+  fence that plain parity misses. Both feed `repararRespuesta()` and keep truncation
+  signals (`ejemplos_recortados`, `cerco_sin_cerrar`).
 - **Agent-facing API guide**: [`docs/AGENT_API_GUIDE.md`](docs/AGENT_API_GUIDE.md) maps
   `askAgent()`, `AgentSession`, events, memory, capabilities, media, config and
   deterministic web search for AI consumers. Public functions and methods across the
@@ -64,9 +143,32 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- `detectPromptLanguage()` now uses punctuation and injectable markers instead of a
+  hard-coded Spanish/English word list. `prefilterWebDecision()` no longer sends code
+  reviews ("this code is wrong, fix it") to web search. `short()` counts the ellipsis
+  inside its budget.
+- `enhancedAskAgent()` accepts `languageHint`, `intentRouter`, `policyConfig`,
+  `validatorPreset` and `validators`; its diagnostics expose the resolved task type.
+- `AgentSession` shares `resolveInjectionBudget()` across web/recall/tool recaps,
+  reserves output tokens and supports `groundingPolicy.minConfidence`.
+- `resolveEmbeddings()` accepts `defaultEmbeddingModel`; web search tries configured
+  `http-json` providers before HTML scraping in `auto` mode.
 - `writeJsonFile` accepts `mode`; `saveGlobalConfig` writes the global config with `0600`.
 - `src/index.js` exports `GLOBAL_CONFIG_MODE`, `resolveSecretReference`,
   `resolveConfigSecrets`, `checkGrounding` and `createOllamaTokenCounter`.
+- `validateLandingWiring()` accepts ID, class, tag and attribute selectors; its checks
+  are now `js_referencia_dom` and `selectores_coinciden`. P06 reports
+  `cssTruncado` / `jsTruncado` when scoring embedded assets cut by the token limit.
+
+### Removed
+
+- Compatibility-only aliases and wrappers: `askAgentText()`, `askAIWithTools()`,
+  `askIAWithMCP()`, `getSystemPromptEN()`, `getSystemPromptES()`,
+  `recommendModels()` / `recommendModel()`, `PROJECT_CONFIG_LEGACY`,
+  `VALIDADORES_POR_TIPO`, `MULTI_FILE_TEMPLATES.landing`, the Spanish aliases in
+  `generateMultiFile()` results, the `descripcion` alias in `listTaskTypes()` and
+  the legacy task-type spellings (`landing`, `webpage`, `resumen`, `reason`).
+  Internal callers, tests and docs now use the canonical names.
 
 ### Notes
 
@@ -75,10 +177,40 @@ project uses [semantic versioning](https://semver.org/).
   [issue #2](https://github.com/rdsslab/libAgentKit/issues/2).
 - `Esc` aborts the model request; a child already started by `run_command` still follows
   its own timeout.
+- Native Ollama (`ollama-native`) long generations need a streaming callback:
+  without `onTextDelta`/`onThinking`, `/api/chat` sends headers only at the end and
+  undici aborts after 300 s with `fetch failed`, regardless of `timeout` or
+  `responseTimeout`. Pass `onTextDelta: () => {}` for slow models or large outputs;
+  a declared runtime profile can disable hidden reasoning through the adapter.
+  Documented in README and `docs/AGENT_API_GUIDE.md`.
+
+### Fixed
+
+- Images are no longer attached to adapters that cannot serialise them; they degrade
+  with `NATIVE_MEDIA_UNSUPPORTED` instead. MCP transport/runtime shutdown failures are
+  reported through the internal-error hook instead of being swallowed by empty
+  `catch` blocks.
+- Four harness false negatives found with three local models: narrow DOM selectors
+  (lfm3 P06 57→86 %), truncated `console.log` examples (qwen P05 func 25→100 %),
+  Python `readlines()` lists rejected by the behaviour driver (qwen P05 50→100 %) and
+  embedded `<script>` without a closing tag discarded (deepseek P06 29→57 %). See
+  `MEJORAS_HARNESS_FINAL.md` §12.7 for the model-vs-harness attribution.
 
 ### Verified
 
-- `npm test` (8/8 suites); offline demo 26/26 checks.
+- `npm test`: 176/176 tests, including roadmap regression tests and aggregation
+  checks for the E2E harness.
+- Canonical E2E, `lfm3-omni:2b` local, two runs with `--temperature=0 --run-id=final`:
+  P01 ✓ median 5.194 s [5.130–5.258], P02 ip ✓ / web ✓, P03 ✓ 4/4, P04 93→6,
+  P05 75 / func 100, P06 83 / func 57 with three blocks. Results and raw runs in
+  `tests/e2e/RESUMEN_LFM3_FINAL__final.md`.
+- Canonical E2E, three local models (`lfm3-omni:2b`, `deepseek-r1:1.5b`,
+  `qwen2.5-coder:3b`), `--suite=local --repeat=1 --temperature=0`, runs
+  `eval-local` → `eval-local2`: qwen P05 88/25 → 100/100, deepseek P06 43/29 % →
+  56/57 % with the truncated JS rescued, lfm3 P06 83/57 % → 83/86 %. Deepseek's
+  missing `tool_calls` and unstable memory remain model failures. Details in
+  `MEJORAS_HARNESS_FINAL.md` §12.7.
+- Offline demo: 26/26 checks.
 
 ---
 
@@ -286,4 +418,5 @@ project uses [semantic versioning](https://semver.org/).
 
 ---
 
+[0.5.0]: https://github.com/rdsslab/libAgentKit/releases/tag/v0.5.0
 [0.1.0]: https://github.com/rdsslab/libAgentKit/releases/tag/v0.1.0

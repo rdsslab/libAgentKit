@@ -24,6 +24,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 import { normalizeMcpServer } from "./mcp.js";
 import { normalizeToolArguments } from "./utils/tool-arguments.js";
+import { reportInternalError } from "./utils/internal-errors.js";
+import {
+	detectHiddenReasoning,
+	resolveRuntimeDefaults,
+	resolveRuntimeProfile,
+} from "./utils/runtime-profile.js";
 
 const DEFAULT_CLIENT_NAME = "agentkit-runtime";
 const DEFAULT_CLIENT_VERSION = "1.0.0";
@@ -685,6 +691,59 @@ const estimateTokensFromText = (text) => {
 	}
 };
 
+const STREAM_PREVIEW_CHARS = 512;
+
+/** Collects emitted text without changing the observer's contract. */
+const createStreamedTextCollector = (observer) => {
+	const chunks = [];
+	let chars = 0;
+	return {
+		emit(delta, meta) {
+			if (typeof delta === "string" && delta.length > 0) {
+				chunks.push(delta);
+				chars += delta.length;
+			}
+			emitTextDelta(observer, delta, meta);
+		},
+		snapshot({ finishReason = null, error = null } = {}) {
+			if (typeof observer !== "function") return undefined;
+			return {
+				chars,
+				preview: chunks.join("").slice(0, STREAM_PREVIEW_CHARS),
+				truncatedBy: finishReason === "length" ? "tokens" : (error ? "transport" : null),
+			};
+		},
+		attachToError(error) {
+			if (!error || typeof error !== "object") return;
+			try {
+				error.streamedOutput = this.snapshot({ error });
+			} catch {
+				// Observability must never replace the original transport error.
+			}
+		},
+	};
+};
+
+const buildRuntimeDiagnostics = (profile, signals) => {
+	const observed = detectHiddenReasoning(signals);
+	const resolvedProfile = observed
+		? { ...profile, hiddenReasoning: true, source: "observed", reason: observed.reason }
+		: profile;
+	return {
+		runtimeProfile: resolvedProfile,
+		runtimeSignals: {
+			chars: signals.chars,
+			chunks: signals.chunks,
+			detected: observed ? observed.hiddenReasoning : null,
+		},
+		reasoning: observed ? { chars: signals.chars, chunks: signals.chunks } : null,
+	};
+};
+
+const nsToMs = (value) => (value != null && Number.isFinite(value) && value > 0
+	? Number((value / 1e6).toFixed(2))
+	: null);
+
 const normalizeUsagePayload = (rawUsage, { response, timingMs, messages, contextLimit } = {}) => {
 	const usageObj = isPlainObject(rawUsage) ? rawUsage : (isPlainObject(response?.usage) ? response.usage : {});
 	const prompt = toFiniteNumber(usageObj.prompt_tokens ?? usageObj.input_tokens ?? usageObj.prompt_eval_count ?? response?.prompt_eval_count);
@@ -724,6 +783,13 @@ const normalizeUsagePayload = (rawUsage, { response, timingMs, messages, context
 		total_tokens: total,
 		tokens_per_second: tokensPerSecond != null ? Number(tokensPerSecond.toFixed(2)) : null,
 		timing_ms: toFiniteNumber(timingMs),
+		// Native Ollama durations are nanoseconds. Keeping them in milliseconds
+		// separates model load, prompt evaluation and actual generation.
+		timing: {
+			loadDurationMs: nsToMs(loadDurationNs),
+			promptEvalDurationMs: nsToMs(promptEvalDurationNs),
+			evalDurationMs: nsToMs(evalDurationNs),
+		},
 		context: {
 			used_tokens: usedTokens,
 			limit_tokens: limit,
@@ -755,6 +821,15 @@ const mergeUsageSamples = (samples = []) => {
 	const usedTokens = total != null ? total : (last?.context?.used_tokens ?? null);
 	const limit = last?.context?.limit_tokens ?? null;
 	const usedPercent = (usedTokens != null && limit && limit > 0) ? (usedTokens / limit) * 100 : (last?.context?.used_percent ?? null);
+	const sumTiming = (key) => {
+		let totalMs = 0;
+		let seen = false;
+		for (const sample of valid) {
+			const value = toFiniteNumber(sample?.timing?.[key]);
+			if (value != null) { totalMs += value; seen = true; }
+		}
+		return seen ? Number(totalMs.toFixed(2)) : null;
+	};
 
 	return {
 		prompt_tokens: prompt,
@@ -762,6 +837,11 @@ const mergeUsageSamples = (samples = []) => {
 		total_tokens: total,
 		tokens_per_second: last?.tokens_per_second ?? null,
 		timing_ms: sum('timing_ms'),
+		timing: {
+			loadDurationMs: sumTiming('loadDurationMs'),
+			promptEvalDurationMs: sumTiming('promptEvalDurationMs'),
+			evalDurationMs: sumTiming('evalDurationMs'),
+		},
 		context: {
 			used_tokens: usedTokens,
 			limit_tokens: limit,
@@ -1734,7 +1814,9 @@ const connectMcpServer = async (server, { clientName, clientVersion } = {}) => {
 	} catch (primaryError) {
 		try {
 			await transport.close?.();
-		} catch (closeError) {}
+		} catch (closeError) {
+			reportInternalError("mcp.transport.close_failed", closeError, { transportType });
+		}
 
 		if (transportType === "streamable-http") {
 			const fallbackClient = createLegacySseRpcClient(server);
@@ -2227,7 +2309,11 @@ class MCPToolRuntime {
 		for (const bundle of this.serverBundles) {
 			try {
 				await bundle.transport?.close?.();
-			} catch (error) {}
+			} catch (error) {
+				reportInternalError("mcp.runtime.close_failed", error, {
+					serverName: bundle?.server?.name ?? bundle?.serverName ?? null,
+				});
+			}
 		}
 
 		this.serverBundles = [];
@@ -2360,7 +2446,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 
 		// The platform installs JSDOM globals (`window`, `document`, `self`) so
 		// JS handlers can use browser libraries. The OpenAI SDK then concludes it is
-		// running in a browser and refuses to start, which broke `askIAWithMCP` from
+		// running in a browser and refuses to start, which broke MCP calls from
 		// handlers and bot workers. This code only ever runs server-side, so the
 		// browser guard is explicitly disabled.
 		const dangerouslyAllowBrowser = true;
@@ -2402,6 +2488,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 		// caller explicitly opts into a server that supports them.
 		this.sendNativeProviderParams = this.providerConfig.sendNativeProviderParams === true
 			|| this.providerConfig.nativeProviderParams === true;
+		this.runtimeProfile = resolveRuntimeProfile(this.providerConfig);
 	}
 
 	/**
@@ -2409,7 +2496,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 	 * (top_k, repeat_penalty, options.num_ctx) NO se envían por defecto.
 	 * `num_ctx` sigue usándose como límite para métricas/compactación.
 	 */
-	buildCompletionRequest(messages, tools = []) {
+	buildCompletionRequest(messages, tools = [], taskType) {
 		const request = {
 			model: this.model,
 			temperature: this.temperature,
@@ -2442,8 +2529,26 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 		return Math.min(Math.max(n, min), max);
 	}
 
-	async run({ prompts, images, audio, video, runtime, maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS, includeDiagnostics = false, signal, onTextDelta, onThinking } = {}) {
+	async run({ prompts, images, audio, video, runtime, maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS, includeDiagnostics = false, signal, onTextDelta, onThinking, taskType, runtimeProfile, runtimeSignals } = {}) {
 		const messages = appendMediaToMessages(normalizePromptMessages(prompts), { images, audio, video });
+		const profile = isPlainObject(runtimeProfile) ? runtimeProfile : this.runtimeProfile;
+		this.runtimeProfile = profile;
+		const reasoningSignals = {
+			chars: Math.max(0, Number(runtimeSignals?.chars) || 0),
+			chunks: Math.max(0, Number(runtimeSignals?.chunks) || 0),
+		};
+		const observeThinking = (delta) => {
+			if (typeof delta === "string" && delta.length > 0) {
+				reasoningSignals.chars += delta.length;
+				reasoningSignals.chunks += 1;
+			}
+		};
+		const thinkingObserver = typeof onThinking === "function"
+			? (delta, meta) => {
+				observeThinking(delta);
+				onThinking(delta, meta);
+			}
+			: observeThinking;
 
 		if (messages.length === 0) {
 			throw new Error("At least one prompt/message is required.");
@@ -2471,6 +2576,8 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 		let automaticToolFallbackUsed = false;
 		let lowConfidenceWebRetryUsed = false;
 		const usageSamples = [];
+		const streamCollector = createStreamedTextCollector(onTextDelta);
+		let lastFinishReason = null;
 		const contextLimit = toFiniteNumber(
 			this.providerConfig.contextLength
 			?? this.providerConfig.context_length
@@ -2480,7 +2587,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 
 		for (let round = 0; round < roundsLimit; round += 1) {
 			const requestSignal = this.createRequestSignal(signal);
-			const completionRequest = this.buildCompletionRequest(messages, tools);
+			const completionRequest = this.buildCompletionRequest(messages, tools, taskType);
 
 			const requestStartedAt = Date.now();
 			const requestOptions = requestSignal ? { signal: requestSignal } : undefined;
@@ -2504,11 +2611,14 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 					);
 					const collected = await collectOpenAIStream(stream, (delta, eventMeta) => {
 						if (typeof delta === "string" && delta.length > 0) streamEmitted = true;
-						emitTextDelta(onTextDelta, delta, eventMeta);
-					}, meta, onThinking);
+						streamCollector.emit(delta, eventMeta);
+					}, meta, thinkingObserver);
 					completion = collected.completion;
 				} catch (error) {
-					if (!shouldFallbackStreaming(error, streamEmitted, signal)) throw error;
+					if (!shouldFallbackStreaming(error, streamEmitted, signal)) {
+						streamCollector.attachToError(error);
+						throw error;
+					}
 					// Some OpenAI-compatible servers advertise but do not implement
 					// SSE. Retry once without streaming, as if no observer existed.
 					completion = await this.runProviderRequest(
@@ -2523,11 +2633,12 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 				messages,
 				contextLimit,
 			}));
+			lastFinishReason = completion?.choices?.[0]?.finish_reason ?? null;
 
 			const assistantMessage = completion?.choices?.[0]?.message;
 			const nonStreamReasoning = assistantMessage?.reasoning_content ?? assistantMessage?.reasoning;
 			if (typeof nonStreamReasoning === "string" && nonStreamReasoning.length > 0) {
-				emitThinking(onThinking, nonStreamReasoning, meta);
+				thinkingObserver(nonStreamReasoning, meta);
 			}
 			if (!assistantMessage) {
 				throw new Error("The AI service returned a completion without message.");
@@ -2739,6 +2850,8 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 					automaticToolFallbackUsed,
 					lowConfidenceWebRetryUsed,
 					usage: mergeUsageSamples(usageSamples),
+					streamedOutput: streamCollector.snapshot({ finishReason: lastFinishReason }),
+					...buildRuntimeDiagnostics(profile, reasoningSignals),
 				});
 			}
 
@@ -2772,6 +2885,8 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 					mcpServers: runtime.getDiagnosticsServers(),
 					stoppedAfterToolSuccess: true,
 					usage: mergeUsageSamples(usageSamples),
+					streamedOutput: streamCollector.snapshot({ finishReason: lastFinishReason }),
+					...buildRuntimeDiagnostics(profile, reasoningSignals),
 				});
 			}
 		}
@@ -2786,6 +2901,8 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 			incomplete: true,
 			reason: "max_tool_rounds_exceeded",
 			usage: mergeUsageSamples(usageSamples),
+			streamedOutput: streamCollector.snapshot({ finishReason: lastFinishReason }),
+			...buildRuntimeDiagnostics(profile, reasoningSignals),
 		});
 	}
 }
@@ -2921,9 +3038,8 @@ const buildNativeBody = (request = {}, providerConfig = {}) => {
 	const options = buildNativeOptions(request, providerConfig);
 	if (options) body.options = options;
 
-	// `think` is a top-level field in /api/chat, not an option. Forwarding it is
-	// essential for reasoning models: without `think:false` qwen3 spends its whole
-	// token budget on hidden reasoning before emitting a short router JSON.
+	// `think` is a top-level field in /api/chat. Semantic runtime profiles are
+	// mapped to it by OllamaNativeAdapter; explicit provider/request values win.
 	const think = normalizeNativeThink(
 		request.think
 		?? request.options?.think
@@ -2942,10 +3058,16 @@ const buildNativeBody = (request = {}, providerConfig = {}) => {
 const nativeUsage = (data = {}) => {
 	const prompt = Number(data.prompt_eval_count) || 0;
 	const completion = Number(data.eval_count) || 0;
+	const durations = {};
+	for (const key of ["load_duration", "prompt_eval_duration", "eval_duration"]) {
+		const value = toFiniteNumber(data?.[key]);
+		if (value != null) durations[key] = value;
+	}
 	return {
 		prompt_tokens: prompt,
 		completion_tokens: completion,
 		total_tokens: prompt + completion,
+		...durations,
 	};
 };
 
@@ -3031,8 +3153,8 @@ async function* streamNativeChatCompletion({ baseUrl, headers, body, signal }) {
 			if (typeof event?.message?.content === "string" && event.message.content) {
 				delta.content = event.message.content;
 			}
-			// Modelos con razonamiento (p. ej. qwen3) lo emiten en `thinking`;
-			// otros adaptadores compatibles usan `reasoning`.
+			// El endpoint nativo expone `thinking`; otros adaptadores usan
+			// `reasoning`. Ambos son la misma señal semántica.
 			const thinking = event?.message?.thinking ?? event?.message?.reasoning;
 			if (typeof thinking === "string" && thinking) {
 				delta.reasoning = thinking;
@@ -3062,6 +3184,17 @@ async function* streamNativeChatCompletion({ baseUrl, headers, body, signal }) {
 }
 
 class OllamaNativeAdapter extends OpenAICompatibleAdapter {
+	/** Maps the semantic reasoning default to Ollama's native `think` field. */
+	buildCompletionRequest(messages, tools = [], taskType) {
+		const request = super.buildCompletionRequest(messages, tools, taskType);
+		const explicitThink = this.providerConfig.think ?? this.providerConfig.reasoning;
+		const semanticReasoning = resolveRuntimeDefaults(this.runtimeProfile, taskType).reasoning;
+		if (request.think === undefined && explicitThink === undefined && typeof semanticReasoning === "boolean") {
+			request.think = semanticReasoning;
+		}
+		return request;
+	}
+
 	constructor(providerConfig) {
 		super(providerConfig);
 		const baseUrl = normalizeOllamaBaseUrl(
@@ -3743,6 +3876,9 @@ export class AIProviderMCPClient {
 	 * @param {AbortSignal} [options.signal]
 	 * @param {Function} [options.onTextDelta]
 	 * @param {Function} [options.onThinking]
+	 * @param {string} [options.taskType] Task hint for the semantic reasoning default.
+	 * @param {object} [options.runtimeProfile] Profile resolved before the first prompt.
+	 * @param {object} [options.runtimeSignals] Observed reasoning signals.
 	 * @returns {Promise<object>} Provider diagnostics envelope with `text` and `toolExecutions`.
 	 */
 	async run({
@@ -3755,6 +3891,9 @@ export class AIProviderMCPClient {
 		signal,
 		onTextDelta,
 		onThinking,
+		taskType,
+		runtimeProfile,
+		runtimeSignals,
 	} = {}) {
 		await this.connect();
 
@@ -3769,6 +3908,9 @@ export class AIProviderMCPClient {
 			signal,
 			onTextDelta,
 			onThinking,
+			taskType,
+			runtimeProfile,
+			runtimeSignals,
 		});
 	}
 
@@ -3865,8 +4007,11 @@ export const listMcpTools = async ({
  * @param {boolean} [options.includeDiagnostics=false]
  * @param {Function} [options.approveToolCall]
  * @param {AbortSignal} [options.signal]
- * @param {Function} [options.onTextDelta]
+ * @param {Function} [options.onTextDelta] Also enables streaming. Required for `ollama-native` calls that may exceed undici's 300 s headers timeout.
  * @param {Function} [options.onThinking]
+ * @param {string} [options.taskType] Task hint for the semantic reasoning default.
+ * @param {object} [options.runtimeProfile] Profile resolved before the first prompt.
+ * @param {object} [options.runtimeSignals] Observed reasoning signals.
  * @returns {Promise<object>} Provider diagnostics envelope with `text`.
  */
 export const askIAWithProviderMCP = async ({
@@ -3885,6 +4030,9 @@ export const askIAWithProviderMCP = async ({
 	signal,
 	onTextDelta,
 	onThinking,
+	taskType,
+	runtimeProfile,
+	runtimeSignals,
 } = {}) => {
 	const client = new AIProviderMCPClient({
 		provider,
@@ -3908,58 +4056,13 @@ export const askIAWithProviderMCP = async ({
 			signal,
 			onTextDelta,
 			onThinking,
+			taskType,
+			runtimeProfile,
+			runtimeSignals,
 		});
 	} finally {
 		await client.close();
 	}
-};
-
-/** Backwards-compatible alias of `askIAWithProviderMCP()`. @type {Function} */
-export const askAIWithTools = askIAWithProviderMCP;
-
-/**
- * Legacy wrapper that renames `ai` to `provider` before calling `askIAWithProviderMCP()`.
- *
- * @param {object} [options]
- * @param {object} [options.ai] Provider config.
- * @param {Array<object>} [options.mcpServers]
- * @param {object} [options.toolHandlers]
- * @param {Array<object>} [options.prompts]
- * @param {Array} [options.images]
- * @param {string} [options.clientName]
- * @param {string} [options.clientVersion]
- * @param {number} [options.maxToolRounds]
- * @param {boolean} [options.includeDiagnostics]
- * @param {Function} [options.approveToolCall]
- * @param {AbortSignal} [options.signal]
- * @returns {Promise<object>}
- */
-export const askIAWithMCP = async ({
-	ai,
-	mcpServers = [],
-	toolHandlers = {},
-	prompts,
-	images,
-	clientName = DEFAULT_CLIENT_NAME,
-	clientVersion = DEFAULT_CLIENT_VERSION,
-	maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS,
-	includeDiagnostics = false,
-	approveToolCall,
-	signal,
-} = {}) => {
-	return askIAWithProviderMCP({
-		provider: ai,
-		mcpServers,
-		toolHandlers,
-		approveToolCall,
-		prompts,
-		images,
-		clientName,
-		clientVersion,
-		maxToolRounds,
-		includeDiagnostics,
-		signal,
-	});
 };
 
 /** Internal seams exposed only for unit tests. @type {Readonly<object>} */
@@ -3991,6 +4094,9 @@ export const __internalIAForTests = Object.freeze({
 	OllamaNativeAdapter,
 	buildNativeOptions,
 	buildNativeBody,
+	normalizeUsagePayload,
+	mergeUsageSamples,
+	createStreamedTextCollector,
 	nativeFinishReason,
 	nativeCompletionFromResponse,
 	MCPToolRuntime,

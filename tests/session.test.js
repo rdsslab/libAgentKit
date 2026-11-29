@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { AgentSession, MemoryStore, compactMessagesWithSummary, resolveEmbeddings } from "../src/index.js";
+import {
+  AgentSession,
+  MemoryStore,
+  compactMessagesWithSummary,
+  resolveEmbeddings,
+  resolveRuntimeProfile,
+} from "../src/index.js";
 import { __internalIAForTests } from "../src/ia.js";
 
 const provider = (extra = {}) => ({ provider: "fake-session", model: "fake-1", contextLength: 100000, ...extra });
@@ -662,7 +668,7 @@ test("ia.js: el adaptador nativo de Ollama conserva done_reason=length como fini
 test("ia.js: ollama-native reenvía think y num_predict/max_tokens al cuerpo /api/chat", () => {
 	const { buildNativeOptions, buildNativeBody } = __internalIAForTests;
 	const baseRequest = {
-		model: "qwen3.5:4b",
+		model: "fixture:hidden-capable",
 		messages: [{ role: "user", content: "hola" }],
 		stream: false,
 	};
@@ -688,5 +694,70 @@ test("ia.js: ollama-native reenvía think y num_predict/max_tokens al cuerpo /ap
 	assert.equal(fromConfig.options.num_ctx, 8192);
 
 	assert.equal(buildNativeOptions({}, { num_predict: -1, maxTokens: 10 }).num_predict, -1);
-	assert.equal("think" in buildNativeBody(baseRequest, {}), false, "sin configuración no se inventa think");
+	// R7: only semantic profile defaults can produce `think`; names are never read.
+	assert.equal("think" in buildNativeBody(baseRequest, {}), false, "sin perfil no se inventa think");
+	assert.equal("think" in buildNativeBody({ ...baseRequest, model: "fixture:other" }, {}), false, "cambiar el nombre no cambia el perfil");
+});
+
+test("AgentSession: el perfil está listo al instanciar y se refresca al cambiar de proveedor", async () => {
+	const { session, calls } = makeSession({
+		provider: provider({ runtime: { hiddenReasoning: true } }),
+	});
+	assert.equal(session.runtimeProfile.hiddenReasoning, true);
+	assert.equal(session.runtimeProfile.source, "provider");
+
+	await session.ask("hola");
+	assert.equal(calls[0].runtimeProfile.hiddenReasoning, true);
+	assert.deepEqual(calls[0].runtimeSignals, { chars: 0, chunks: 0 });
+
+	const changed = session.setProvider(provider({ runtime: { hiddenReasoning: false } }));
+	assert.equal(changed.hiddenReasoning, false);
+	await session.ask("otro modelo");
+	assert.equal(calls[1].runtimeProfile.hiddenReasoning, false);
+
+	await session.ask("override", { provider: provider({ runtime: { hiddenReasoning: true } }) });
+	assert.equal(calls[2].runtimeProfile.hiddenReasoning, true);
+	assert.equal(calls[2].runtimeSignals.chars > 0, false, "override no hereda señales del modelo anterior");
+});
+
+test("AgentSession: la sonda de perfil es opcional y ocurre antes del primer prompt", async () => {
+	let probeCalls = 0;
+	const { session, calls } = makeSession({
+		runtimeProfiling: {
+			probe: async ({ provider }) => {
+				probeCalls += 1;
+				return { hiddenReasoning: provider.model === "fixture:alpha", source: "probe" };
+			},
+		},
+		provider: provider({ model: "fixture:alpha" }),
+	});
+	const profile = await session.profileModel();
+	assert.equal(probeCalls, 1);
+	assert.equal(profile.source, "probe");
+	assert.equal(await session.ask("hola").then(() => probeCalls), 1, "el prompt no repite la sonda");
+	assert.equal(calls[0].runtimeProfile.source, "probe");
+});
+
+test("AgentSession: las señales observadas actualizan el perfil para el siguiente turno", async () => {
+	const { session, calls } = makeSession({
+		askAgentFn: (request) => {
+			request.onThinking?.("pensamiento interno", { round: 1 });
+			return {
+				text: "ok",
+				runtimeSignals: { chars: 17, chunks: 1, detected: true },
+			};
+		},
+	});
+	await session.ask("hola");
+	assert.equal(session.runtimeProfile.hiddenReasoning, true);
+	assert.equal(session.runtimeProfile.source, "observed");
+	await session.ask("otra vez");
+	assert.deepEqual(calls[1].runtimeSignals, { chars: 17, chunks: 1 });
+});
+
+test("index: resuelve perfiles sin depender de nombres de modelo", () => {
+	const a = resolveRuntimeProfile({ provider: "ollama-native", model: "fixture:a" });
+	const b = resolveRuntimeProfile({ provider: "ollama-native", model: "fixture:b" });
+	assert.deepEqual(a, b);
+	assert.equal(a.hiddenReasoning, false);
 });

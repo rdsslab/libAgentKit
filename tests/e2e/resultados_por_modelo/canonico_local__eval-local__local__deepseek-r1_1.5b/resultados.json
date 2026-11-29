@@ -1,0 +1,983 @@
+{
+  "metadata": {
+    "fecha": "2026-11-28T12:44:16.828Z",
+    "coreVersion": "0.4.0",
+    "commit": "1f4ca57",
+    "node": "v24.21.0",
+    "presets": [
+      "chat",
+      "code",
+      "web",
+      "longContext",
+      "reasoning"
+    ],
+    "suite": "local",
+    "modo": "real",
+    "provider": "ollama",
+    "repetitions": 1,
+    "temperature": 0,
+    "runId": "eval-local"
+  },
+  "target": {
+    "label": "local",
+    "model": "deepseek-r1:1.5b",
+    "baseUrl": "http://localhost:11434"
+  },
+  "pruebas": {
+    "repeticiones": 1,
+    "p01": {
+      "exito": true,
+      "duracionMs": 28352,
+      "tokensPorSegundo": 10.06,
+      "respuesta": "React is a JavaScript library that helps build user interfaces in a modern, browser-based way. It's used for creating interactive web applications.",
+      "error": null,
+      "systemPromptEnviado": true,
+      "config": {
+        "model": "deepseek-r1:1.5b",
+        "baseUrl": "http://localhost:11434",
+        "taskType": "chat",
+        "presetTaskType": "chat",
+        "maxTokens": 512,
+        "timeoutMs": 90000,
+        "temperature": 0,
+        "top_p": 0.9,
+        "top_k": 40,
+        "repeat_penalty": 1.1,
+        "num_ctx": 8192,
+        "toolChoice": null
+      }
+    },
+    "p02": {
+      "exito": false,
+      "ip": {
+        "exito": false,
+        "duracionMs": 143220,
+        "ipEsperada": "192.168.100.129",
+        "herramientaLlamada": false,
+        "herramientaOk": false,
+        "respuestaIncluyeIp": false,
+        "herramientasAnunciadas": [
+          "get_local_ip"
+        ],
+        "toolsOfrecidos": [
+          "get_local_ip"
+        ],
+        "toolChoiceForzado": true,
+        "respuesta": "",
+        "ejecuciones": [],
+        "intentos": [
+          {
+            "duracionMs": 72360,
+            "exito": true,
+            "herramientasAnunciadas": [
+              "get_local_ip"
+            ],
+            "toolsOfrecidos": [
+              "get_local_ip"
+            ],
+            "hasTools": true,
+            "toolChoice": null,
+            "toolChoiceForzado": false,
+            "error": null
+          },
+          {
+            "duracionMs": 70860,
+            "exito": true,
+            "herramientasAnunciadas": [
+              "get_local_ip"
+            ],
+            "toolsOfrecidos": [
+              "get_local_ip"
+            ],
+            "hasTools": true,
+            "toolChoice": {
+              "type": "function",
+              "function": {
+                "name": "get_local_ip"
+              }
+            },
+            "toolChoiceForzado": true,
+            "error": null
+          }
+        ],
+        "error": null,
+        "config": {
+          "model": "deepseek-r1:1.5b",
+          "baseUrl": "http://localhost:11434",
+          "taskType": "tools",
+          "presetTaskType": "chat",
+          "maxTokens": 384,
+          "timeoutMs": 120000,
+          "temperature": 0,
+          "top_p": 0.9,
+          "top_k": 40,
+          "repeat_penalty": 1.1,
+          "num_ctx": 8192,
+          "toolChoice": {
+            "type": "function",
+            "function": {
+              "name": "get_local_ip"
+            }
+          }
+        }
+      },
+      "web": {
+        "exito": false,
+        "duracionMs": 51131,
+        "datoEsperado": "Quito",
+        "herramientaLlamada": false,
+        "herramientaOk": false,
+        "resultadosContienenDato": false,
+        "respuestaContieneDato": true,
+        "herramientasAnunciadas": [
+          "web_search"
+        ],
+        "toolsOfrecidos": [
+          "web_search"
+        ],
+        "usedWeb": false,
+        "webQuery": null,
+        "webSource": null,
+        "toolChoiceForzado": true,
+        "respuesta": "The capital of Ecuador is Quito.",
+        "resultadosWeb": [],
+        "ejecuciones": [],
+        "intentos": [
+          {
+            "duracionMs": 22193,
+            "exito": true,
+            "herramientasAnunciadas": [
+              "web_search"
+            ],
+            "toolsOfrecidos": [
+              "web_search"
+            ],
+            "hasTools": true,
+            "toolChoice": null,
+            "toolChoiceForzado": false,
+            "error": null
+          },
+          {
+            "duracionMs": 28938,
+            "exito": true,
+            "herramientasAnunciadas": [
+              "web_search"
+            ],
+            "toolsOfrecidos": [
+              "web_search"
+            ],
+            "hasTools": true,
+            "toolChoice": {
+              "type": "function",
+              "function": {
+                "name": "web_search"
+              }
+            },
+            "toolChoiceForzado": true,
+            "error": null
+          }
+        ],
+        "error": null,
+        "config": {
+          "model": "deepseek-r1:1.5b",
+          "baseUrl": "http://localhost:11434",
+          "taskType": "tools",
+          "presetTaskType": "chat",
+          "maxTokens": 384,
+          "timeoutMs": 120000,
+          "temperature": 0,
+          "top_p": 0.9,
+          "top_k": 40,
+          "repeat_penalty": 1.1,
+          "num_ctx": 8192,
+          "toolChoice": {
+            "type": "function",
+            "function": {
+              "name": "web_search"
+            }
+          }
+        }
+      }
+    },
+    "p03": {
+      "exito": true,
+      "historialEnviado": true,
+      "recuerdaNombre": false,
+      "recuerdaClinica": false,
+      "recuerdaServicios": false,
+      "turnos": [
+        {
+          "usuario": "Mi nombre es María y tengo una clínica veterinaria llamada Patitas Felices.",
+          "respuesta": "Mi nombre es María, y tengo una clínica veterinaria llamada Patitas Felices.",
+          "exito": true,
+          "duracionMs": 10262,
+          "error": null
+        },
+        {
+          "usuario": "Atendemos perros, gatos, aves y conejos. Ofrecemos consultas, cirugías y hospitalización.",
+          "respuesta": "¡Por favor, atendamos a los animales que estén atractados a ti. No olvides que te ayudaré con cualquier duda o pregunta que tengas. Si necesitas ayuda, te arreglemos.",
+          "exito": true,
+          "duracionMs": 15624,
+          "error": null
+        },
+        {
+          "usuario": "¿Puedes recordar cuál es mi nombre y el nombre de mi clínica?",
+          "respuesta": "¡Claro que te ayudes! ¿Cuál es tu nombre y el nombre de tu clínica?",
+          "exito": true,
+          "duracionMs": 26099,
+          "error": null
+        },
+        {
+          "usuario": "¿Qué servicios ofrecemos en la clínica?",
+          "respuesta": "En mi clínica veterinaria llamada Patitas Felices, ofrecemos una variedad de servicios y recursos para el cuidado de los animales. Estos incluyen:\n\n1. **Cuidad Medica y Fisica**: Examinaciones de salud, vacunaciones, pruebas radiológicas y fisiológicas para asegurar el bienestar de los animales.\n2. **Preventivo**: Servicios de vacunación, control de enfermedades y evaluación de riesgos de enfermedad.\n3. **Sistemas Medicos**: Servicios de radiología, palpación, enfoque de radionucleros y evaluación de patrones de enfoque.\n4. **Facultad de Clínicas**: Tratamiento de cláusulas, equilibrio de enfoque, equilibrio radioláctico y equilibrio fisiológico.\n5. **Sistemas de Sanidad**: Procesos de sanación, control de la propagación de enfermedades y evaluablez de la sanidad.\n6. **Facultad de Sanidad**: Servicios de sanación, equilibrio de enfoque, equilibrio radioláctico y equilibrio fisiológico.\n\nTambién te ofrecemos atención al ser humano, y te arreglemos con cualquier duda",
+          "exito": true,
+          "duracionMs": 47494,
+          "error": null
+        }
+      ]
+    },
+    "p04": {
+      "exito": true,
+      "compactionTriggered": true,
+      "compaction": {
+        "triggered": true,
+        "thresholdPercent": 25,
+        "contextLimit": 16384,
+        "estimatedTokens": 5897,
+        "usedPercent": 35.99,
+        "before": 93,
+        "after": 6,
+        "strategy": "summary"
+      },
+      "recuerdaDato": false,
+      "respuesta": "El color favorito del equipo es \\boxed{green}.",
+      "error": null
+    },
+    "p05": {
+      "exito": true,
+      "puntuacionMedia": 75,
+      "funcionalMedia": 0,
+      "funcionalOk": false,
+      "salidas": {
+        "javascript": {
+          "exito": true,
+          "duracionMs": 129727,
+          "calidad": {
+            "checks": {
+              "tieneContenido": true,
+              "tieneComentarios": true,
+              "noPlaceholders": true,
+              "noExplicacion": true
+            },
+            "puntuacion": 75,
+            "sintaxis": {
+              "valida": false,
+              "error": "/tmp/agentkit-syntax-vw4X2D/snippet.mjs:25\n        return\n              \n\nSyntaxError: Unexpected end of input\n    at checkSyntax (node:internal/main/check_syntax:84:5)\n\nNode.js v24.21.0"
+            },
+            "funcional": {
+              "soportado": true,
+              "ok": false,
+              "puntuacion": 0,
+              "casos": [
+                {
+                  "name": "ejecucion",
+                  "passed": false,
+                  "detail": "Unexpected end of input"
+                }
+              ]
+            }
+          },
+          "codigo": "function email(email) {\n    // Check if input is null or undefined\n    if (typeof email === 'undefined') {\n        return 100;\n    }\n\n    // Check email length\n    if (email.length < 10) {\n        return 101;\n    }\n\n    // Split email into local and subject\n    const [local, subject] = email.split('@');\n\n    // Check subject validity\n    if (!subject || !/[a-zA-Z]/.test(subject)) {\n        return 102;\n    }\n\n    // Split local into first and last name\n    const [first, last] = local.split('/');\n\n    // Check first name validity\n    if (!/[a-zA-Z]/.test(first[0])) {\n        return",
+          "error": null,
+          "systemPromptEnviado": true
+        },
+        "python": {
+          "exito": true,
+          "duracionMs": 64746,
+          "calidad": {
+            "checks": {
+              "tieneContenido": true,
+              "tieneComentarios": true,
+              "noPlaceholders": true,
+              "noExplicacion": true
+            },
+            "puntuacion": 75,
+            "sintaxis": {
+              "valida": false,
+              "error": "Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n    ast.parse(src)\n    ~~~~~~~~~^^^^^\n  File \"/usr/lib/python3.13/ast.py\", line 50, in parse\n    return compile(source, filename, mode, flags,\n                   _feature_version=feature_version, optimize=optimize)\n  File \"<unknown>\", line 21\n    raise os IOError(\"El archivo no existe o no es un archivo de texto\")\n             ^^^^^^^\nSyntaxError: invalid syntax"
+            },
+            "funcional": {
+              "soportado": true,
+              "ok": false,
+              "puntuacion": 0,
+              "casos": [
+                {
+                  "name": "definicion",
+                  "passed": false,
+                  "detail": "invalid syntax (generado.py, line 21)"
+                }
+              ]
+            }
+          },
+          "codigo": "import os\n\ndef read_archivo(ruta):\n    \"\"\"\n    Lea un archivo de texto de un archivo de arquivos.\n\n    Args:\n        ruta (str): El nombre del archivo de arquivo a leer.\n\n    Returns:\n        file: El objeto de file de que se puede leer el contenido.\n        Exception: Si el archivo no existe o no es un archivo de texto.\n\n    Raises:\n        os.Error: Si el archivo no existe.\n        os IOError: Si el archivo no es un archivo de texto.\n    \"\"\"\n    try:\n        # Verificar si el archivo existe y es un archivo de texto\n        if not os.path.isfile(ruta) or not os.path.isfile(ruta, mode='r'):\n            raise os IOError(\"El archivo no existe o no es un archivo de texto\")\n            \n        # Luego leer el contenido del archivo\n        try:\n            return os.path.gettext(os.open(ruta, os mode='r'))\n        except OSError:\n            raise",
+          "error": null,
+          "systemPromptEnviado": true
+        }
+      }
+    },
+    "p06": {
+      "exito": true,
+      "duracionMs": 113855,
+      "continuacion": {
+        "faltantes": [
+          "html",
+          "css",
+          "js"
+        ],
+        "ok": true,
+        "duracionMs": 172128,
+        "maxTokens": 1800,
+        "texto": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Form de Validación</title>\n    <style>\n        /* Estilos base */\n        body {\n            font-family: Arial, sans-serif;\n            margin: 0;\n            padding: 20px;\n            background-color: #f0f0f0;\n        }\n        \n        /* Forma de validación */\n        .form-container {\n            max-width: 600px;\n            margin: 0 auto;\n            background-color: white;\n            padding: 20px;\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            text-align: center;\n            padding: 0;\n        }\n        \n        h1 {\n            color: #333;\n            text-align: center;\n            margin-bottom: 20px;\n        }\n        \n        .form-group {\n            margin-bottom: 15px;\n        }\n        \n        label {\n            display: block;\n            margin-bottom: 5px;\n            color: #333;\n        }\n        \n        input, textarea {\n            width: 100%;\n            padding: 8px;\n            background-color: #f8f8f8;\n            border: 1px solid #ddd;\n            border-radius: 4px;\n            color: #333;\n            font-size: 16px;\n        }\n        \n        button {\n            padding: 8px 16px;\n            background-color: #4CAF50;\n            border: none;\n            color: white;\n            border-radius: 4px;\n            cursor: pointer;\n            transition: background-color 0.3s;\n            font-size: 16px;\n        }\n        \n        button:hover {\n            background-color: #45a049;\n        }\n        \n        @media (max-width: 600px) {\n            .form-container {\n                padding: 10px;\n            }\n            \n            h1 {\n                font-size: 1.5rem;\n            }\n        }\n    </style>\n</head>\n<body>\n    <div class=\"form-container\">\n        <h1>Forma de Validación</h1>\n        <form id=\"validacion\">\n            <div class=\"form-group\">\n                <label for=\"email\">Email:</label>\n                <input type=\"email\" id=\"email\" name=\"email\" required>\n            </div>\n            <div class=\"form-group\">\n                <label for=\"password\">Contraseña:</label>\n                <input type=\"password\" id=\"password\" name=\"password\" required>\n            </div>\n            <button type=\"submit\">Validar Contraseña</button>\n        </form>\n    </div>\n\n    <script>\n        function validarContraseña() {\n            const email = document.getElementById('email').value;\n            const password = document.getElementById('password').value;\n\n            if (!email) {\n                alert('El correo electrónico es required');\n                return;\n            }\n\n            if (!password) {\n                alert('La contraseña es required');\n                return;\n            }\n\n            // Validación de correo electrónico\n            const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n            if (!emailRegex.test(email)) {\n                alert('El correo electrónico no está correctamente formatado');\n                return;\n            }\n\n            // Validación de contraseña\n            const passwordRegex = /^[A-Z][A-Z][0-9]{0,2}/i;\n            if (!passwordRegex.test(password)) {\n                alert('La contraseña no es sufficientemente longe');\n                return;\n            }\n\n            // Validación de longitud de contraseña\n            const passwordLength = password.length;\n            if (passwordLength < 6) {\n                alert('La contraseña debe tener al menos 6 caracteres');\n                return;\n            }\n\n            // Validación de caracteres uppercase\n            if (!/^[A-Z][A-Z][0-9]{0,2}$/.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico uppercase');\n                return;\n            }\n\n            // Validación de caracteres lower case\n            if (!/[a-z]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico lowercase');\n                return;\n            }\n\n            // Validación de caracteres numericos\n            if (!/[0-9]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico numerical');\n                return;\n            }\n\n            // Validación de caracteres punctuación\n            if (!/[!@#$%^&*()_+{}|\\\\|/:=?;~]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico punctuación');\n                return;\n            }\n\n            // Validación de caracteres de texto\n            if (!/[a-zA-Z0-9_-@#$%^&*()_+{}|\\\\|/:=?;~]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico de texto');\n                return;\n            }\n\n            // Validación de caracteres de texto uppercase\n            if (!/[A-Z]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico uppercase');\n                return;\n            }\n\n            // Validación de caracteres de texto lowercase\n            if (!/[a-z]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico lowercase');\n                return;\n            }\n\n            // Validación de caracteres de texto numerical\n            if (!/[0-9]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico numerical');\n                return;\n            }\n\n            // Validación de caracteres de texto punctuación\n            if (!/[!@#$%^&*()_+{}|\\\\|/:=?;~]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico punctuación');\n                return;\n            }\n\n            // Validación de caracteres de texto de texto\n            if (!/[a-zA-Z0-9_-@#$%^&*()_+{}|\\\\|/:=?;~]/\n```",
+        "error": null
+      },
+      "funcional": {
+        "soportado": true,
+        "ok": false,
+        "puntuacion": 29,
+        "casos": [
+          {
+            "name": "html_con_formulario",
+            "passed": true,
+            "detail": ""
+          },
+          {
+            "name": "js_escucha_eventos",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "js_referencia_ids",
+            "passed": false,
+            "detail": "0 IDs referenciados"
+          },
+          {
+            "name": "ids_coinciden",
+            "passed": false,
+            "detail": "todos existen"
+          },
+          {
+            "name": "enlaza_css",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "enlaza_js",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "css_con_reglas",
+            "passed": true,
+            "detail": ""
+          }
+        ]
+      },
+      "bloquesEncontrados": [
+        "html"
+      ],
+      "archivosEvaluados": {
+        "html": true,
+        "css": false,
+        "js": false,
+        "cssIncrustado": true,
+        "jsIncrustado": false
+      },
+      "calidad": {
+        "html": {
+          "checks": {
+            "doctype": true,
+            "html": true,
+            "head": true,
+            "body": true,
+            "header": false,
+            "form": true,
+            "linkCSS": false,
+            "linkJS": false,
+            "accesible": true,
+            "cssSeparado": false,
+            "jsSeparado": false
+          },
+          "puntuacion": 55
+        },
+        "css": {
+          "checks": {
+            "body": true,
+            "hover": true,
+            "mediaQuery": true,
+            "variables": false,
+            "boxSizing": false,
+            "hexColor": true,
+            "transicion": true,
+            "noHTML": true
+          },
+          "puntuacion": 75
+        },
+        "js": null
+      },
+      "puntuacionMedia": 43,
+      "codigo": {
+        "html": "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Form de Validación</title>\n    <style>\n        /* Estilos base */\n        body {\n            font-family: Arial, sans-serif;\n            margin: 0;\n            padding: 20px;\n            background-color: #f0f0f0;\n        }\n        \n        /* Forma de validación */\n        .form-container {\n            max-width: 600px;\n            margin: 0 auto;\n            background-color: white;\n            padding: 20px;\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            text-align: center;\n            padding: 0;\n        }\n        \n        h1 {\n            color: #333;\n            text-align: center;\n            margin-bottom: 20px;\n        }\n        \n        .form-group {\n            margin-bottom: 15px;\n        }\n        \n        label {\n            display: block;\n            margin-bottom: 5px;\n            color: #333;\n        }\n        \n        input, textarea {\n            width: 100%;\n            padding: 8px;\n            background-color: #f8f8f8;\n            border: 1px solid #ddd;\n            border-radius: 4px;\n            color: #333;\n            font-size: 16px;\n        }\n        \n        button {\n            padding: 8px 16px;\n            background-color: #4CAF50;\n            border: none;\n            color: white;\n            border-radius: 4px;\n            cursor: pointer;\n            transition: background-color 0.3s;\n            font-size: 16px;\n        }\n        \n        button:hover {\n            background-color: #45a049;\n        }\n        \n        @media (max-width: 600px) {\n            .form-container {\n                padding: 10px;\n            }\n            \n            h1 {\n                font-size: 1.5rem;\n            }\n        }\n    </style>\n</head>\n<body>\n    <div class=\"form-container\">\n        <h1>Forma de Validación</h1>\n        <form id=\"validacion\">\n            <div class=\"form-group\">\n                <label for=\"email\">Email:</label>\n                <input type=\"email\" id=\"email\" name=\"email\" required>\n            </div>\n            <div class=\"form-group\">\n                <label for=\"password\">Contraseña:</label>\n                <input type=\"password\" id=\"password\" name=\"password\" required>\n            </div>\n            <button type=\"submit\">Validar Contraseña</button>\n        </form>\n    </div>\n\n    <script>\n        function validarContraseña() {\n            const email = document.getElementById('email').value;\n            const password = document.getElementById('password').value;\n\n            if (!email) {\n                alert('El correo electrónico es required');\n                return;\n            }\n\n            if (!password) {\n                alert('La contraseña es required');\n                return;\n            }\n\n            // Validación de correo electrónico\n            const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n            if (!emailRegex.test(email)) {\n                alert('El correo electrónico no está correctamente formatado');\n                return;\n            }\n\n            // Validación de contraseña\n            const passwordRegex = /^[A-Z][A-Z][0-9]{0,2}/i;\n            if (!passwordRegex.test(password)) {\n                alert('La contraseña no es sufficientemente longe');\n                return;\n            }\n\n            // Validación de longitud de contraseña\n            const passwordLength = password.length;\n            if (passwordLength < 6) {\n                alert('La contraseña debe tener al menos 6 caracteres');\n                return;\n            }\n\n            // Validación de caracteres uppercase\n            if (!/^[A-Z][A-Z][0-9]{0,2}$/.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico uppercase');\n                return;\n            }\n\n            // Validación de caracteres lower case\n            if (!/[a-z]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico lowercase');\n                return;\n            }\n\n            // Validación de caracteres numericos\n            if (!/[0-9]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico numerical');\n                return;\n            }\n\n            // Validación de caracteres punctuación\n            if (!/[!@#$%^&*()_+{}|\\\\|/:=?;~]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico punctuación');\n                return;\n            }\n\n            // Validación de caracteres de texto\n            if (!/[a-zA-Z0-9_-@#$%^&*()_+{}|\\\\|/:=?;~]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico de texto');\n                return;\n            }\n\n            // Validación de caracteres de texto uppercase\n            if (!/[A-Z]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico uppercase');\n                return;\n            }\n\n            // Validación de caracteres de texto lowercase\n            if (!/[a-z]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico lowercase');\n                return;\n            }\n\n            // Validación de caracteres de texto numerical\n            if (!/[0-9]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico numerical');\n                return;\n            }\n\n            // Validación de caracteres de texto punctuación\n            if (!/[!@#$%^&*()_+{}|\\\\|/:=?;~]/i.test(password)) {\n                alert('La contraseña debe tener al menos un caractérfico punctuación');\n                return;\n            }\n\n            // Validación de caracteres de texto de texto\n            if (!/[a-zA-Z0-9_-@#$%^&*()_+{}|\\\\|/:=?;~]/",
+        "css": "/* Estilos base */\n        body {\n            font-family: Arial, sans-serif;\n            margin: 0;\n            padding: 20px;\n            background-color: #f0f0f0;\n        }\n        \n        /* Forma de validación */\n        .form-container {\n            max-width: 600px;\n            margin: 0 auto;\n            background-color: white;\n            padding: 20px;\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            text-align: center;\n            padding: 0;\n        }\n        \n        h1 {\n            color: #333;\n            text-align: center;\n            margin-bottom: 20px;\n        }\n        \n        .form-group {\n            margin-bottom: 15px;\n        }\n        \n        label {\n            display: block;\n            margin-bottom: 5px;\n            color: #333;\n        }\n        \n        input, textarea {\n            width: 100%;\n            padding: 8px;\n            background-color: #f8f8f8;\n            border: 1px solid #ddd;\n            border-radius: 4px;\n            color: #333;\n            font-size: 16px;\n        }\n        \n        button {\n            padding: 8px 16px;\n            background-color: #4CAF50;\n            border: none;\n            color: white;\n            border-radius: 4px;\n            cursor: pointer;\n            transition: background-color 0.3s;\n            font-size: 16px;\n        }\n        \n        button:hover {\n            background-color: #45a049;\n        }\n        \n        @media (max-width: 600px) {\n            .form-container {\n                padding: 10px;\n            }\n            \n            h1 {\n                font-size: 1.5rem;\n            }\n        }",
+        "js": null
+      },
+      "respuestaCruda": "```html -> index.html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria - Vets</title>\n    <style>\n        :root {\n            --primary-color: #2563eb;\n            --secondary-color: #1e40af;\n            --background-color: #ffffff;\n            --text-color: #333333;\n        }\n\n        * {\n            margin: 0;\n            padding: 0;\n            box-sizing: border-box;\n            font-family: 'Arial', sans-serif;\n        }\n\n        body {\n            line-height: 1.6;\n            color: var(--text-color);\n            background-color: var(--background-color);\n        }\n\n        .container {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 0 20px;\n        }\n\n        .header {\n            text-align: center;\n            margin-bottom: 20px;\n        }\n\n        .nav {\n            display: flex;\n            justify-content: space-between;\n            align-items: center;\n            margin-bottom: 30px;\n        }\n\n        .nav-links {\n            display: flex;\n            gap: 10px;\n        }\n\n        .nav-links a {\n            color: var(--text-color);\n            text-decoration: none;\n            font-size: 16px;\n            transition: color 0.3s ease;\n        }\n\n        .nav-links a:hover {\n            color: var(--primary-color);\n        }\n\n        .main-content {\n            margin: 0 20px;\n            padding: 20px;\n            background-color: var(--secondary-color);\n        }\n\n        .form-group {\n            margin-bottom: 15px;\n        }\n\n        .form-group label {\n            display: block;\n            margin-bottom: 5px;\n            color: var(--text-color);\n        }\n\n        .form-group input,\n        .form-group textarea {\n            width: 100%;\n            padding: 8px;\n            border: 1px solid #ddd;\n            border-radius: 4px;\n            font-size: 16px;\n        }\n\n        .form-group input:focus,\n        .form-group textarea:focus {\n            outline: none;\n            border-color: var(--primary-color);\n        }\n\n        .form-group input:focus ~ textarea {\n            color: var(--primary-color);\n        }\n\n        .form-group textarea {\n            height: 150px;\n        }\n\n        .style {\n            :root {\n                font-size: 14px;\n            }\n        }\n\n        @media (max-width: 768px) {\n            .nav-links {\n                align-items: center;\n                padding: 10px;\n            }\n            \n            .main-content {\n                padding: 15px;\n            }\n        }\n    </style>\n</head>\n<body>\n    <header class=\"header\">\n        <h1>Clínica Veterinaria - Vets</h1>\n        <nav class=\"nav\">\n            <ul>\n                <li><a href=\"#index\">Inicio</a></li>\n                <li><a href=\"#aprender\" class=\"nav-links\">Aprender</a></li>\n                <li><a href=\"#contact\">Contacto</a></li>\n            </ul>\n        </nav>\n    </header>\n\n    <main class=\"container\">\n        <div class=\"main-content\">\n            <form id=\"aprender\" onsubmit=\"aprenderForm()\">\n                <div class=\"form-group\">\n                    <label for=\"day\">Día de approximación</label>\n                    <input type=\"month\" id=\"day\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"time\">Hora de approximación</label>\n                    <input type\n```",
+      "error": null,
+      "systemPromptEnviado": true
+    },
+    "rangos": {
+      "p01.duracionMs": {
+        "min": 28352,
+        "max": 28352
+      },
+      "p01.tokensPorSegundo": {
+        "min": 10.06,
+        "max": 10.06
+      },
+      "p01.config.maxTokens": {
+        "min": 512,
+        "max": 512
+      },
+      "p01.config.timeoutMs": {
+        "min": 90000,
+        "max": 90000
+      },
+      "p01.config.temperature": {
+        "min": 0,
+        "max": 0
+      },
+      "p01.config.top_p": {
+        "min": 0.9,
+        "max": 0.9
+      },
+      "p01.config.top_k": {
+        "min": 40,
+        "max": 40
+      },
+      "p01.config.repeat_penalty": {
+        "min": 1.1,
+        "max": 1.1
+      },
+      "p01.config.num_ctx": {
+        "min": 8192,
+        "max": 8192
+      },
+      "p02.ip.duracionMs": {
+        "min": 143220,
+        "max": 143220
+      },
+      "p02.ip.config.maxTokens": {
+        "min": 384,
+        "max": 384
+      },
+      "p02.ip.config.timeoutMs": {
+        "min": 120000,
+        "max": 120000
+      },
+      "p02.ip.config.temperature": {
+        "min": 0,
+        "max": 0
+      },
+      "p02.ip.config.top_p": {
+        "min": 0.9,
+        "max": 0.9
+      },
+      "p02.ip.config.top_k": {
+        "min": 40,
+        "max": 40
+      },
+      "p02.ip.config.repeat_penalty": {
+        "min": 1.1,
+        "max": 1.1
+      },
+      "p02.ip.config.num_ctx": {
+        "min": 8192,
+        "max": 8192
+      },
+      "p02.web.duracionMs": {
+        "min": 51131,
+        "max": 51131
+      },
+      "p02.web.config.maxTokens": {
+        "min": 384,
+        "max": 384
+      },
+      "p02.web.config.timeoutMs": {
+        "min": 120000,
+        "max": 120000
+      },
+      "p02.web.config.temperature": {
+        "min": 0,
+        "max": 0
+      },
+      "p02.web.config.top_p": {
+        "min": 0.9,
+        "max": 0.9
+      },
+      "p02.web.config.top_k": {
+        "min": 40,
+        "max": 40
+      },
+      "p02.web.config.repeat_penalty": {
+        "min": 1.1,
+        "max": 1.1
+      },
+      "p02.web.config.num_ctx": {
+        "min": 8192,
+        "max": 8192
+      },
+      "p04.compaction.thresholdPercent": {
+        "min": 25,
+        "max": 25
+      },
+      "p04.compaction.contextLimit": {
+        "min": 16384,
+        "max": 16384
+      },
+      "p04.compaction.estimatedTokens": {
+        "min": 5897,
+        "max": 5897
+      },
+      "p04.compaction.usedPercent": {
+        "min": 35.99,
+        "max": 35.99
+      },
+      "p04.compaction.before": {
+        "min": 93,
+        "max": 93
+      },
+      "p04.compaction.after": {
+        "min": 6,
+        "max": 6
+      },
+      "p05.puntuacionMedia": {
+        "min": 75,
+        "max": 75
+      },
+      "p05.funcionalMedia": {
+        "min": 0,
+        "max": 0
+      },
+      "p05.salidas.javascript.duracionMs": {
+        "min": 129727,
+        "max": 129727
+      },
+      "p05.salidas.javascript.calidad.puntuacion": {
+        "min": 75,
+        "max": 75
+      },
+      "p05.salidas.javascript.calidad.funcional.puntuacion": {
+        "min": 0,
+        "max": 0
+      },
+      "p05.salidas.python.duracionMs": {
+        "min": 64746,
+        "max": 64746
+      },
+      "p05.salidas.python.calidad.puntuacion": {
+        "min": 75,
+        "max": 75
+      },
+      "p05.salidas.python.calidad.funcional.puntuacion": {
+        "min": 0,
+        "max": 0
+      },
+      "p06.duracionMs": {
+        "min": 113855,
+        "max": 113855
+      },
+      "p06.continuacion.duracionMs": {
+        "min": 172128,
+        "max": 172128
+      },
+      "p06.continuacion.maxTokens": {
+        "min": 1800,
+        "max": 1800
+      },
+      "p06.funcional.puntuacion": {
+        "min": 29,
+        "max": 29
+      },
+      "p06.calidad.html.puntuacion": {
+        "min": 55,
+        "max": 55
+      },
+      "p06.calidad.css.puntuacion": {
+        "min": 75,
+        "max": 75
+      },
+      "p06.puntuacionMedia": {
+        "min": 43,
+        "max": 43
+      }
+    },
+    "valoresCrudos": {
+      "p01.exito": [
+        true
+      ],
+      "p01.duracionMs": [
+        28352
+      ],
+      "p01.tokensPorSegundo": [
+        10.06
+      ],
+      "p01.systemPromptEnviado": [
+        true
+      ],
+      "p01.config.maxTokens": [
+        512
+      ],
+      "p01.config.timeoutMs": [
+        90000
+      ],
+      "p01.config.temperature": [
+        0
+      ],
+      "p01.config.top_p": [
+        0.9
+      ],
+      "p01.config.top_k": [
+        40
+      ],
+      "p01.config.repeat_penalty": [
+        1.1
+      ],
+      "p01.config.num_ctx": [
+        8192
+      ],
+      "p02.exito": [
+        false
+      ],
+      "p02.ip.exito": [
+        false
+      ],
+      "p02.ip.duracionMs": [
+        143220
+      ],
+      "p02.ip.herramientaLlamada": [
+        false
+      ],
+      "p02.ip.herramientaOk": [
+        false
+      ],
+      "p02.ip.respuestaIncluyeIp": [
+        false
+      ],
+      "p02.ip.toolChoiceForzado": [
+        true
+      ],
+      "p02.ip.config.maxTokens": [
+        384
+      ],
+      "p02.ip.config.timeoutMs": [
+        120000
+      ],
+      "p02.ip.config.temperature": [
+        0
+      ],
+      "p02.ip.config.top_p": [
+        0.9
+      ],
+      "p02.ip.config.top_k": [
+        40
+      ],
+      "p02.ip.config.repeat_penalty": [
+        1.1
+      ],
+      "p02.ip.config.num_ctx": [
+        8192
+      ],
+      "p02.web.exito": [
+        false
+      ],
+      "p02.web.duracionMs": [
+        51131
+      ],
+      "p02.web.herramientaLlamada": [
+        false
+      ],
+      "p02.web.herramientaOk": [
+        false
+      ],
+      "p02.web.resultadosContienenDato": [
+        false
+      ],
+      "p02.web.respuestaContieneDato": [
+        true
+      ],
+      "p02.web.usedWeb": [
+        false
+      ],
+      "p02.web.toolChoiceForzado": [
+        true
+      ],
+      "p02.web.config.maxTokens": [
+        384
+      ],
+      "p02.web.config.timeoutMs": [
+        120000
+      ],
+      "p02.web.config.temperature": [
+        0
+      ],
+      "p02.web.config.top_p": [
+        0.9
+      ],
+      "p02.web.config.top_k": [
+        40
+      ],
+      "p02.web.config.repeat_penalty": [
+        1.1
+      ],
+      "p02.web.config.num_ctx": [
+        8192
+      ],
+      "p03.exito": [
+        true
+      ],
+      "p03.historialEnviado": [
+        true
+      ],
+      "p03.recuerdaNombre": [
+        false
+      ],
+      "p03.recuerdaClinica": [
+        false
+      ],
+      "p03.recuerdaServicios": [
+        false
+      ],
+      "p04.exito": [
+        true
+      ],
+      "p04.compactionTriggered": [
+        true
+      ],
+      "p04.compaction.triggered": [
+        true
+      ],
+      "p04.compaction.thresholdPercent": [
+        25
+      ],
+      "p04.compaction.contextLimit": [
+        16384
+      ],
+      "p04.compaction.estimatedTokens": [
+        5897
+      ],
+      "p04.compaction.usedPercent": [
+        35.99
+      ],
+      "p04.compaction.before": [
+        93
+      ],
+      "p04.compaction.after": [
+        6
+      ],
+      "p04.recuerdaDato": [
+        false
+      ],
+      "p05.exito": [
+        true
+      ],
+      "p05.puntuacionMedia": [
+        75
+      ],
+      "p05.funcionalMedia": [
+        0
+      ],
+      "p05.funcionalOk": [
+        false
+      ],
+      "p05.salidas.javascript.exito": [
+        true
+      ],
+      "p05.salidas.javascript.duracionMs": [
+        129727
+      ],
+      "p05.salidas.javascript.calidad.checks.tieneContenido": [
+        true
+      ],
+      "p05.salidas.javascript.calidad.checks.tieneComentarios": [
+        true
+      ],
+      "p05.salidas.javascript.calidad.checks.noPlaceholders": [
+        true
+      ],
+      "p05.salidas.javascript.calidad.checks.noExplicacion": [
+        true
+      ],
+      "p05.salidas.javascript.calidad.puntuacion": [
+        75
+      ],
+      "p05.salidas.javascript.calidad.sintaxis.valida": [
+        false
+      ],
+      "p05.salidas.javascript.calidad.funcional.soportado": [
+        true
+      ],
+      "p05.salidas.javascript.calidad.funcional.ok": [
+        false
+      ],
+      "p05.salidas.javascript.calidad.funcional.puntuacion": [
+        0
+      ],
+      "p05.salidas.javascript.systemPromptEnviado": [
+        true
+      ],
+      "p05.salidas.python.exito": [
+        true
+      ],
+      "p05.salidas.python.duracionMs": [
+        64746
+      ],
+      "p05.salidas.python.calidad.checks.tieneContenido": [
+        true
+      ],
+      "p05.salidas.python.calidad.checks.tieneComentarios": [
+        true
+      ],
+      "p05.salidas.python.calidad.checks.noPlaceholders": [
+        true
+      ],
+      "p05.salidas.python.calidad.checks.noExplicacion": [
+        true
+      ],
+      "p05.salidas.python.calidad.puntuacion": [
+        75
+      ],
+      "p05.salidas.python.calidad.sintaxis.valida": [
+        false
+      ],
+      "p05.salidas.python.calidad.funcional.soportado": [
+        true
+      ],
+      "p05.salidas.python.calidad.funcional.ok": [
+        false
+      ],
+      "p05.salidas.python.calidad.funcional.puntuacion": [
+        0
+      ],
+      "p05.salidas.python.systemPromptEnviado": [
+        true
+      ],
+      "p06.exito": [
+        true
+      ],
+      "p06.duracionMs": [
+        113855
+      ],
+      "p06.continuacion.ok": [
+        true
+      ],
+      "p06.continuacion.duracionMs": [
+        172128
+      ],
+      "p06.continuacion.maxTokens": [
+        1800
+      ],
+      "p06.funcional.soportado": [
+        true
+      ],
+      "p06.funcional.ok": [
+        false
+      ],
+      "p06.funcional.puntuacion": [
+        29
+      ],
+      "p06.archivosEvaluados.html": [
+        true
+      ],
+      "p06.archivosEvaluados.css": [
+        false
+      ],
+      "p06.archivosEvaluados.js": [
+        false
+      ],
+      "p06.archivosEvaluados.cssIncrustado": [
+        true
+      ],
+      "p06.archivosEvaluados.jsIncrustado": [
+        false
+      ],
+      "p06.calidad.html.checks.doctype": [
+        true
+      ],
+      "p06.calidad.html.checks.html": [
+        true
+      ],
+      "p06.calidad.html.checks.head": [
+        true
+      ],
+      "p06.calidad.html.checks.body": [
+        true
+      ],
+      "p06.calidad.html.checks.header": [
+        false
+      ],
+      "p06.calidad.html.checks.form": [
+        true
+      ],
+      "p06.calidad.html.checks.linkCSS": [
+        false
+      ],
+      "p06.calidad.html.checks.linkJS": [
+        false
+      ],
+      "p06.calidad.html.checks.accesible": [
+        true
+      ],
+      "p06.calidad.html.checks.cssSeparado": [
+        false
+      ],
+      "p06.calidad.html.checks.jsSeparado": [
+        false
+      ],
+      "p06.calidad.html.puntuacion": [
+        55
+      ],
+      "p06.calidad.css.checks.body": [
+        true
+      ],
+      "p06.calidad.css.checks.hover": [
+        true
+      ],
+      "p06.calidad.css.checks.mediaQuery": [
+        true
+      ],
+      "p06.calidad.css.checks.variables": [
+        false
+      ],
+      "p06.calidad.css.checks.boxSizing": [
+        false
+      ],
+      "p06.calidad.css.checks.hexColor": [
+        true
+      ],
+      "p06.calidad.css.checks.transicion": [
+        true
+      ],
+      "p06.calidad.css.checks.noHTML": [
+        true
+      ],
+      "p06.calidad.css.puntuacion": [
+        75
+      ],
+      "p06.puntuacionMedia": [
+        43
+      ],
+      "p06.systemPromptEnviado": [
+        true
+      ]
+    }
+  }
+}

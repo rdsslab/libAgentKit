@@ -108,7 +108,6 @@ export {
 
 export {
 	askAgent,
-	askAgentText,
 	AgentError,
 	estimateMessagesTokens,
 	resolveContextLimit,
@@ -213,8 +212,7 @@ export {
 
 export {
 	getSystemPrompt,
-	getSystemPromptEN,
-	getSystemPromptES,
+	getDecompositionPrompt,
 	detectPromptLanguage,
 	SYSTEM_PROMPTS_EN,
 	SYSTEM_PROMPTS_ES,
@@ -222,6 +220,7 @@ export {
 
 export {
 	enriquecerMensajes,
+	addSystemInstruction,
 	getFewShotExample,
 } from "./utils/task-enhancer.js";
 
@@ -251,11 +250,72 @@ export {
 
 export {
 	MODEL_RECOMMENDATIONS,
-	recommendModels,
-	recommendModel,
+	createModelRegistry,
 } from "./utils/model-registry.js";
 
-export { enhancedAskAgent } from "./utils/harness-improvements.js";
+export {
+	enhancedAskAgent,
+	createIntentRouter,
+	detectIntent,
+	registerValidator,
+	resolveValidators,
+	VALIDATOR_PRESETS,
+} from "./utils/harness-improvements.js";
+
+export {
+	DEFAULT_POLICY_CONFIG,
+	createPolicyConfig,
+	policyConfigFrom,
+	termsPattern,
+} from "./utils/policy-config.js";
+
+export {
+	validateSelfContainedWeb,
+} from "./utils/web-self-contained.js";
+
+export {
+	shouldContinueWeb,
+	createContinuationMessages,
+	repairContinuationJoin,
+	normalizeRoleForm,
+	mergeContinuationUsage,
+	continueWebAnswer,
+} from "./utils/response-continuation.js";
+
+export {
+	MODEL_PROBES,
+	DEFAULT_MODEL_PROBES,
+	profileModel,
+} from "./utils/model-profiler.js";
+
+export {
+	ADAPTER_RUNTIME_CAPABILITIES,
+	registerRuntimeProfile,
+	unregisterRuntimeProfile,
+	listRuntimeProfileDetectors,
+	clearRuntimeProfileDetectors,
+	resolveRuntimeProfile,
+	resolveRuntimeDefaults,
+	detectHiddenReasoning,
+	parseRuntimeProfile,
+	resolveRuntimeGuidance,
+	resolveWebStrategy,
+	probeRuntimeProfile,
+} from "./utils/runtime-profile.js";
+
+export {
+	ADAPTER_MEDIA_CAPABILITIES,
+	resolveAdapterCapabilities,
+	adapterSupportsMedia,
+} from "./utils/capability-registry.js";
+
+export { resolveInjectionBudget } from "./utils/injection-budget.js";
+export {
+	onInternalError,
+	reportInternalError,
+	getInternalErrors,
+	clearInternalErrors,
+} from "./utils/internal-errors.js";
 
 export {
 	unwrapToolArgumentValue,
@@ -273,7 +333,6 @@ export {
 export {
 	GLOBAL_CONFIG_MODE,
 	PROJECT_CONFIG_CANONICAL,
-	PROJECT_CONFIG_LEGACY,
 	defaultConfig,
 	findProjectConfigPath,
 	getGlobalConfigDir,

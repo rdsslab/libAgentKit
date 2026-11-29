@@ -1,0 +1,658 @@
+```html
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nodo Sur | Ingeniería de Software Crítica</title>
+    
+    <!-- 
+      REQUISITOS: Sin frameworks externos, sin fuentes remotas (usaremos una fuente del sistema), 
+      SVG inline para gráficos y CSS variables para la paleta.
+    -->
+
+    <style>
+        /* =========================================
+           VARIABLES & RESET
+           ========================================= */
+        :root {
+            --color-bg: #F3F0E8;       /* Papel cálido */
+            --color-text-main: #101418;/* Tinta casi negra */
+            --color-accent-green: #C7F464; /* Verde ácido */
+            --color-accent-terra: #D96C4A; /* Terracota */
+            
+            --font-display: 'Courier New', Courier, monospace; /* Monoespaciado agresivo */
+            --font-body: system-ui, -apple-system, sans-serif;
+
+            --spacing-xs: 0.5rem;
+            --spacing-sm: 1rem;
+            --spacing-md: 2rem;
+            --spacing-lg: 4rem;
+            
+            --border-color: rgba(16, 20, 24, 0.1);
+        }
+
+        *, ::after, ::before {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html {
+            scroll-behavior: smooth;
+        }
+
+        body {
+            background-color: var(--color-bg);
+            color: var(--color-text-main);
+            font-family: var(--font-body);
+            line-height: 1.6;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Accesibilidad */
+        .skip-link {
+            position: absolute;
+            top: -40px;
+            left: 0;
+            background: var(--color-text-main);
+            color: white;
+            padding: 8px;
+            z-index: 1000;
+            transition: top 0.3s;
+        }
+
+        .skip-link:focus {
+            top: 0;
+        }
+
+        /* Tipografía */
+        h1, h2, h3, h4 {
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: -0.05em;
+            line-height: 1.1;
+        }
+
+        a {
+            color: inherit;
+            text-decoration: none;
+            transition: opacity 0.2s ease-in-out;
+        }
+
+        a:hover, button:focus-visible {
+            outline: 2px solid var(--color-text-main);
+            background-color: transparent;
+        }
+
+        /* Utilidades */
+        .container {
+            width: 90%;
+            max-width: 1440px;
+            margin: 0 auto;
+            padding: 0 var(--spacing-sm);
+        }
+
+        .section-padding {
+            padding-block: var(--spacing-lg);
+        }
+
+        /* =========================================
+           HEADER & NAV
+           ========================================= */
+        header {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            background-color: rgba(243, 240, 232, 0.95); /* Papel con transparencia */
+            backdrop-filter: blur(8px);
+            z-index: 50;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .nav-container {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            height: 72px;
+        }
+
+        .brand {
+            font-family: var(--font-display);
+            font-weight: bold;
+            font-size: 1.5rem;
+            letter-spacing: -0.1em;
+        }
+
+        nav ul {
+            display: flex;
+            list-style: none;
+            gap: var(--spacing-md);
+        }
+
+        .nav-link {
+            font-family: var(--font-display);
+            font-size: 0.9rem;
+        }
+
+        /* =========================================
+           HERO SECTION (Estilo Editorial)
+           ========================================= */
+        #hero {
+            padding-top: calc(72px + var(--spacing-lg));
+            min-height: 100vh;
+            display: grid;
+            grid-template-columns: 1.5fr 1fr; /* Asimetría controlada */
+            gap: var(--spacing-md);
+        }
+
+        .hero-content {
+            padding-top: var(--spacing-sm);
+        }
+
+        h1.hero-title {
+            font-size: clamp(2rem, 4vw, 3.5rem); /* Responsive grande */
+            margin-bottom: var(--spacing-xs);
+        }
+
+        p.hero-subtitle {
+            font-family: var(--font-display);
+            color: #607d8b; /* Gris técnico para contraste suave */
+            max-width: 42ch;
+            margin-bottom: var(--spacing-md);
+        }
+
+        .cta-group {
+            display: flex;
+            gap: var(--spacing-sm);
+        }
+
+        .btn {
+            padding: 1rem 2rem;
+            font-family: var(--font-display);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            border: 1px solid currentColor;
+            background-color: transparent;
+            cursor: pointer;
+        }
+
+        .btn-primary {
+            color: var(--color-text-main);
+            font-weight: bold;
+        }
+
+        .btn-secondary {
+            color: #607d8b; /* Contraste bajo para botón secundario */
+        }
+
+        /* Panel Lateral "Estado del Sistema" */
+        .hero-sidebar {
+            border-left: 1px solid var(--border-color);
+            padding-top: var(--spacing-md);
+        }
+
+        .system-status h3, 
+        .metrics-grid h4 {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            margin-bottom: var(--spacing-sm);
+            color: #607d8b;
+        }
+
+        /* SVG Diagrama */
+        .node-diagram svg {
+            width: 100%;
+            height: auto;
+            max-width: 350px;
+            filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.1));
+        }
+
+        /* =========================================
+           TRUST STRIP (Clientes)
+           ========================================= */
+        #trust {
+            border-top: 1px solid var(--border-color);
+            padding-block: var(--spacing-sm);
+            background-color: rgba(255,255,255,0.3); /* Ligero contraste sobre fondo base */
+        }
+
+        .client-list {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            list-style: none;
+            gap: var(--spacing-md);
+            font-family: var(--font-display);
+            color: #607d8b;
+        }
+
+        /* =========================================
+           SERVICIOS (Grid Numerada)
+           ========================================= */
+        .services-grid {
+            display: grid;
+            gap: 2rem;
+        }
+
+        @media(min-width: 900px) {
+            .services-grid {
+                grid-template-columns: repeat(3, 1fr);
+            }
+        }
+
+        .service-block {
+            position: relative;
+            padding-top: var(--spacing-md); /* Espacio para el número */
+        }
+
+        .service-number {
+            font-family: var(--font-display);
+            color: #607d8b;
+            margin-bottom: -1rem;
+            display: block;
+        }
+
+        h2.service-title {
+            font-size: 1.5rem;
+            margin-bottom: var(--spacing-sm);
+        }
+
+        .service-desc {
+            color: #607d8b;
+            max-width: 90%; /* Asimetría en texto */
+        }
+
+        @media(max-width: 768px) {
+            h2.service-title { font-size: 1.3rem; }
+            .service-desc { max-width: none; margin-top: var(--spacing-sm); }
+        }
+
+        /* =========================================
+           PROCESO (Timeline)
+           ========================================= */
+        #process {
+            position: relative;
+            padding-block: calc(var(--spacing-lg) * 2);
+        }
+
+        .timeline-container {
+            display: flex;
+            justify-content: space-between;
+            align-items: stretch; /* Bloques de igual altura visualmente */
+            margin-top: var(--spacing-md);
+        }
+
+        @media(min-width: 900px) {
+            .timeline-container { gap: var(--spacing-sm); padding-left: calc(var(--spacing-lg)/2); }
+        }
+
+        /* Línea conectora (CSS puro para evitar imágenes) */
+        #process::before, 
+        .step-item::after {
+            content: '';
+            position: absolute;
+            top: 10px;
+            left: calc(var(--spacing-lg)/2);
+            width: var(--spacing-sm); /* Ancho de la línea vertical */
+            height: 85%;
+            background-color: #607d8b;
+        }
+
+        .step-item {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center; /* Centrar contenido */
+            height: calc(50% - var(--spacing-sm)); /* Ajuste para centrar en desktop */
+        }
+
+        @media(min-width: 900px) {
+            .step-item { flex-direction: row; align-items: stretch; justify-content: center;}
+            #process::before, 
+            .step-item::after { left: calc(var(--spacing-lg)/2); top: var(--spacing-sm); height: auto; width: 85%; }
+        }
+
+        /* Puntos de conexión */
+        @media(min-width: 900px) {
+            .step-item::before, 
+            #process::after { left: calc(var(--spacing-lg)/2 - var(--spacing-sm)); top: 14.5px; height: auto;}
+            
+            /* Puntos circulares */
+            .dot { width: 8px !important; height: 8px !important; background-color: #607d8b !important; border-radius: 50%; }
+        }
+
+        @media(max-width: 900px) {
+            /* Puntos circulares en móvil */
+            .dot { width: var(--spacing-sm); height: var(--spacing-sm); background-color: #607d8b !important; border-radius: 50%; top: calc(var(--spacing-lg)/2 - var(--spacing-sm)); left: auto;}
+        }
+
+        /* =========================================
+           CASO DE ESTUDIO (Antes/Después)
+           ========================================= */
+        #case-study {
+            background-color: rgba(16, 20, 24, 0.95); /* Inversión de color para contraste editorial */
+            color: var(--color-bg);
+        }
+
+        .cs-layout {
+            display: grid;
+            gap: var(--spacing-md);
+        }
+
+        @media(min-width: 768px) {
+            .cs-layout { grid-template-columns: 1fr 2fr; } /* Texto a la izquierda, visual grande */
+        }
+
+        .metrics-list li {
+            list-style-type: none;
+            margin-bottom: var(--spacing-xs);
+            display: flex;
+            justify-content: space-between;
+            border-top: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .metrics-list li span:first-child { font-family: var(--font-display); color: #607d8b;} /* Texto gris */
+        
+        @media(min-width: 900px) {
+            .metrics-list li span:last-child { color: var(--color-accent-green);} /* Destacar métrica positiva */
+        }
+
+        /* =========================================
+           TESTIMONIO & MODELOS (Grid simple)
+           ========================================= */
+        #testimonials, 
+        #models {
+            padding-block: calc(var(--spacing-lg));
+        }
+
+        .quote-box {
+            border-left: 4px solid var(--color-accent-terra); /* Acento terracota */
+            padding-left: var(--spacing-md);
+            font-family: var(--font-display);
+            color: #607d8b;
+        }
+
+        .models-grid {
+            display: grid;
+            gap: 1rem;
+        }
+
+        @media(min-width: 900px) {
+            .models-grid { grid-template-columns: repeat(3, 1fr); }
+        }
+
+        /* =========================================
+           FORMULARIO (Accesible y Minimalista)
+           ========================================= */
+        #contact-form-wrapper {
+            max-width: 640px;
+            margin: var(--spacing-md) auto;
+        }
+
+        form {
+            display: grid;
+            gap: var(--spacing-sm);
+        }
+
+        .form-group {
+            position: relative;
+        }
+
+        label {
+            font-family: var(--font-display);
+            font-size: 0.8rem;
+            margin-bottom: -4px; /* Alineación visual */
+            display: block;
+        }
+
+        input, textarea {
+            width: 100%;
+            background-color: transparent;
+            border: none;
+            border-bottom: 2px solid #607d8b;
+            padding: var(--spacing-sm) 0;
+            font-family: inherit;
+            color: var(--color-text-main);
+        }
+
+        input:focus, textarea:focus {
+            outline: none;
+            background-color: rgba(199, 244, 100, 0.15); /* Verde ácido muy sutil */
+        }
+
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-xs);
+            font-size: 0.8rem;
+            color: #607d8b;
+        }
+
+        /* =========================================
+           FOOTER
+           ========================================= */
+        footer {
+            border-top: 1px solid var(--border-color);
+            padding-block: calc(var(--spacing-lg) * 2);
+            margin-top: auto;
+        }
+
+        .footer-content {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-family: var(--font-display);
+            color: #607d8b;
+        }
+
+        @media(max-width: 900px) {
+            .footer-content { flex-direction: column; gap: var(--spacing-md); text-align: center;}
+        }
+
+    </style>
+</head>
+<body id="top">
+
+    <!-- Skip Link para Accesibilidad -->
+    <a href="#main" class="skip-link">Saltar al contenido principal</a>
+
+    <!-- Header Fijo -->
+    <header role="banner">
+        <div class="container nav-container">
+            <a href="#" aria-label="Ir a Nodo Sur (Inicio)">NODO SUR.</a>
+            
+            <nav role="navigation" aria-label="Menú principal">
+                <ul id="desktop-nav-list">
+                    <!-- Se llena dinámicamente o estático -->
+                    <li><a href="#services" class="nav-link">Servicios</a></li>
+                    <li><a href="#process" class="nav-link">Proceso</a></li>
+                    <li><a href="#models" class="nav-link">Modelos</a></li>
+                </ul>
+            </nav>
+
+            <!-- CTA Header -->
+            <button onclick="document.getElementById('contact-form-wrapper').scrollIntoView()" aria-label="Agendar diagnóstico con Nodo Sur">
+                Agendar diagnóstico
+            </button>
+        </div>
+    </header>
+
+    <!-- Hero Section (Estilo Editorial) -->
+    <section id="hero" class="container section-padding">
+        <main class="hero-content container">
+            <h1 class="hero-title">Sistemas críticos para empresas que no pueden fallar.</h1>
+            
+            <p class="hero-subtitle">Ingeniería de software en Quito. Arquitectura robusta, backend escalable y productos digitales diseñados bajo estándares militares.</p>
+
+            <div class="cta-group" role="group" aria-label="Llamadas a la acción del hero">
+                <button onclick="document.getElementById('contact-form-wrapper').scrollIntoView()" class="btn btn-primary">Iniciar proyecto</button>
+                <a href="#services" class="btn btn-secondary">Ver servicios</a>
+            </div>
+
+            <!-- Panel Lateral "Estado del Sistema" -->
+            <aside class="hero-sidebar container" aria-label="Métricas y estado del sistema">
+                <h3>Sistema Operativo: Estable</h3>
+                
+                <ul class="metrics-grid list-unstyled">
+                    <li style="margin-bottom: 1rem;">
+                        <span>Auditoría de Seguridad:</span>
+                        <strong>PAS-2.0</strong>
+                    </li>
+                    <li style="margin-bottom: 1rem;">
+                        <span>Tiempo de respuesta (Latencia):</span>
+                        <strong>&lt;5ms</strong>
+                    </li>
+                    <li style="margin-bottom: 1rem;">
+                        <span>Cobertura LATAM:</span>
+                        <strong>98%</strong>
+                    </li>
+                </ul>
+
+                <!-- Diagrama SVG Inline -->
+                <div class="node-diagram">
+                    <svg viewBox="0 0 350 200" xmlns="http://www.w3.org/2000/svg" aria-label="Diagrama de arquitectura nodal simplificada">
+                        <!-- Nodos -->
+                        <circle cx="175" cy="40" r="8" fill="#607d8b"/> 
+                        <text x="175" y="32" text-anchor="middle" font-family="monospace" font-size="10">API</text>
+
+                        <!-- Conexiones -->
+                        <line x1="175" y1="48" x2="90" y2="60" stroke="#607d8b" stroke-width="1"/>
+                        <circle cx="90" cy="60" r="6" fill="#C7F464"/> <!-- Verde -->
+                        
+                        <line x1="175" y1="48" x2="260" y2="60" stroke="#607d8b" stroke-width="1"/>
+                        <circle cx="260" cy="60" r="6" fill="#D96C4A"/> <!-- Terracota -->
+
+                        <!-- Nodos inferiores -->
+                        <rect x="50" y="130" width="80" height="40" rx="2" stroke="#607d8b" fill="none"/>
+                        <text x="90" y="145" text-anchor="middle" font-family="monospace" font-size="10">DB</text>
+
+                        <rect x="220" y="130" width="80" height="40" rx="2" stroke="#607d8b" fill="none"/>
+                        <text x="260" y="145" text-anchor="middle" font-family="monospace" font-size="10">LOG</text>
+
+                         <!-- Flechas -->
+                         <line x1="90" y1="70" x2="80" y2="130" stroke="#607d8b" marker-end="url(#arrow)" />
+                        <line x1="260" y1="70" x2="240" y2="130" stroke="#607d8b" marker-end="url(#arrow)" />
+
+                         <!-- Definición de flecha -->
+                         <defs>
+                            <marker id="arrow" markerWidth="5" markerHeight="9" refX="3.5" refY="4.5" orient="auto">
+                                <path d="M0,0 L6,4 L0,8 Z" fill="#101418"/>
+                            </marker>
+                         </defs>
+
+                    </svg>
+                </div>
+            </aside>
+        </main>
+    </section>
+
+    <!-- Franja de Confianza -->
+    <section id="trust">
+        <ul class="client-list container" aria-label="Clientes y socios estratégicos">
+            <li>Banco Andino</li>
+            <li>Telco Ecuador</li>
+            <li>AeroSur Logistics</li>
+            <li>Fintech Quito</li>
+        </ul>
+    </section>
+
+    <!-- Servicios -->
+    <section id="services" class="container section-padding">
+        <div style="margin-bottom: var(--spacing-md); font-family: var(--font-display); color: #607d8b;">NUESTROS CAPACIDADES</div>
+        
+        <div class="services-grid container">
+            <!-- Servicio 1 -->
+            <article class="service-block" aria-labelledby="serv-1-title">
+                <span class="service-number">01.</span>
+                <h2 id="serv-1-title">Arquitectura y Backend</h2>
+                <p class="service-desc">Diseño de microservicios escalables, bases de datos NoSQL/Relacionales optimizadas para alto volumen transaccional. Infraestructura como código (IaC) en AWS/Azure.</p>
+            </article>
+
+            <!-- Servicio 2 -->
+            <article class="service-block" aria-labelledby="serv-2-title">
+                <span class="service-number">02.</span>
+                <h2 id="serv-2-title">Producto Digital</h2>
+                <p class="service-desc">Desarrollo de interfaces complejas (React/Vue) enfocadas en UX/UI técnica. Integración con sistemas legacy mediante APIs RESTful y GraphQL.</p>
+            </article>
+
+            <!-- Servicio 3 -->
+            <article class="service-block" aria-labelledby="serv-3-title">
+                <span class="service-number">03.</span>
+                <h2 id="serv-3-title">Integraciones de Datos</h2>
+                <p class="service-desc">Middleware para unificar datos dispersos. ETL pipelines, análisis predictivo y dashboards en tiempo real para la toma de decisiones ejecutiva.</p>
+            </article>
+        </div>
+    </section>
+
+    <!-- Proceso -->
+    <section id="process" class="container">
+        <h2 style="font-family: var(--font-display); margin-bottom: 1rem;">PROTOCOLO DE DESARROLLO</h2>
+        
+        <div class="timeline-container container">
+            <article class="step-item dot-wrapper">
+                <!-- Punto decorativo -->
+                <span class="dot"></span> 
+                
+                <div style="margin-left: var(--spacing-sm); text-align: left;">
+                    <h3>Diseño & Auditoría</h3>
+                    <p style="font-size: 0.9rem; color:#607d8b; margin-top:var(--spacing-xs)">Análisis de riesgos y arquitectura.</p>
+                </div>
+            </article>
+
+            <article class="step-item dot-wrapper">
+                 <!-- Punto decorativo -->
+                <span class="dot"></span> 
+                
+                <div style="margin-left: var(--spacing-sm); text-align: left;">
+                    <h3>MVP & Desarrollo</h3>
+                    <p style="font-size: 0.9rem; color:#607d8b; margin-top:var(--spacing-xs)">Iteración rápida y pruebas unitarias.</p>
+                </div>
+            </article>
+
+            <article class="step-item dot-wrapper">
+                 <!-- Punto decorativo -->
+                <span class="dot"></span> 
+                
+                <div style="margin-left: var(--spacing-sm); text-align: left;">
+                    <h3>Certificación</h3>
+                    <p style="font-size: 0.9rem; color:#607d8b; margin-top:var(--spacing-xs)">Seguridad y rendimiento.</p>
+                </div>
+            </article>
+
+            <article class="step-item dot-wrapper">
+                 <!-- Punto decorativo -->
+                <span class="dot"></span> 
+                
+                <div style="margin-left: var(--spacing-sm); text-align: left;">
+                    <h3>Lanzamiento</h3>
+                    <p style="font-size: 0.9rem; color:#607d8b; margin-top:var(--spacing-xs)">Despliegue continuo (CI/CD).</p>
+                </div>
+            </article>
+
+        </div>
+    </section>
+
+    <!-- Caso de Estudio -->
+    <section id="case-study" class="container section-padding">
+        <h2 style="font-family: var(--font-display); margin-bottom: 1rem;">CASO DE ESTUDIO: REDES BANCARIAS</h2>
+        
+        <div class="cs-layout container">
+            <!-- Columna Izquierda (Texto) -->
+            <aside aria-label="Descripción del caso de estudio">
+                <p style="margin-bottom: var(--spacing-sm); color:#607d8b;">
+                    El cliente requería migrar un sistema monolítico de 15 años a una arquitectura distribuida capaz de manejar picos estacionales sin colapso.
+                </p>
+                
+                <ul class="metrics-list" aria-label="Resultados medibles">
+                    <li><span>Carga concurrente:</span> <strong>+40%</strong></li>
+                    <li><span>Tiempo de respuesta (API):</span> <strong>-65ms</strong></li>
+                    <li><span>Rendimiento auditoría:</span> <strong>PAS-2.0</strong></li>
+                </ul>
+
+                <!-- Testimonio -->
+                <div class="quote-box" style="margin-top: var(--spacing-md);">
+                    "Nodo Sur entendió que no queríamos solo código, queremos inmutabilidad y seguridad garantizada."
+                    <br><span style="font-size

@@ -1,0 +1,20 @@
+[
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "selectores_coinciden",
+    "clasificacion": "modelo",
+    "senal": "selectores_ausentes",
+    "detalle": "faltan: id:contactForm, id:name, id:email, id:phone, id:message",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "enlaza_js",
+    "clasificacion": "modelo",
+    "senal": "sin_enlace_js",
+    "detalle": "",
+    "tipo": "fallo"
+  }
+]

@@ -25,6 +25,7 @@ import {
 	normalizeBinaryDescriptor,
 } from "./buffers.js";
 import { loadEffectiveConfig, resolveConfigSecrets } from "./config.js";
+import { resolveAdapterCapabilities } from "./utils/capability-registry.js";
 import { detectDocumentKind } from "./documents.js";
 import {
 	createSpeechToText,
@@ -41,51 +42,14 @@ const clamp = (value, fallback, min = 0) => {
 	return Number.isFinite(number) && number >= min ? number : fallback;
 };
 
-const normalizeMediaProviderKey = (value) => String(value || "")
-	.trim()
-	.toLowerCase()
-	.replace(/[^a-z0-9]+/g, "-")
-	.replace(/^-+|-+$/g, "") || undefined;
-
-/**
- * Which media kinds each ADAPTER can actually serialise. This is keyed by the
- * adapter/provider (or an explicit `media.adapter` override), never by model
- * name. Image is the only safe default for unknown adapters.
- */
-const PROVIDER_NATIVE_MEDIA = Object.freeze({
-	"google": ["image", "audio", "video"],
-	"gemini": ["image", "audio", "video"],
-	"google-gemini": ["image", "audio", "video"],
-	"openai": ["image", "audio"],
-	"openai-compatible": ["image", "audio"],
-	"azure": ["image", "audio"],
-	"azure-openai": ["image", "audio"],
-	"openrouter": ["image", "audio"],
-	"deepseek": ["image", "audio"],
-	"groq": ["image", "audio"],
-	"mistral": ["image", "audio"],
-	"xai": ["image", "audio"],
-	"anthropic": ["image", "document"],
-	"claude": ["image", "document"],
-	"ollama": ["image"],
-	"ollama-native": ["image"],
-	"ollama_native": ["image"],
-});
-
 /**
  * Media kinds an adapter can serialise, keyed by adapter (never by model name).
+ * The table and the per-provider override live in `capability-registry.js`.
  *
  * @param {object|string} provider Provider config or name.
  * @returns {string[]} Copy of the supported kinds; `["image"]` for unknown adapters.
  */
-export const providerSupportedMedia = (provider) => {
-	const config = typeof provider === "string" ? { provider } : (isPlainObject(provider) ? provider : {});
-	const explicitAdapter = config.media?.adapter ?? config.capabilities?.media?.adapter;
-	const key = normalizeMediaProviderKey(
-		explicitAdapter ?? config.providerKey ?? config.modelProvider ?? config.provider ?? config.name ?? config.vendor,
-	);
-	return [...(PROVIDER_NATIVE_MEDIA[key] ?? ["image"])];
-};
+export const providerSupportedMedia = (provider) => resolveAdapterCapabilities(provider).media;
 
 const nativeDeclarationOf = (provider) => {
 	const config = typeof provider === "string" ? { provider } : (isPlainObject(provider) ? provider : {});
@@ -285,11 +249,28 @@ export const prepareMediaContext = async ({
 		};
 
 		if (kind === "image") {
-			item.strategy = "native-image";
-			try {
-				effectiveImages.push(imageToDataUrl(attachment.data ?? attachment, attachment.mimeType));
-			} catch (error) {
-				fail(item, "IMAGE_INVALID", `Could not attach the image "${name}".`, error);
+			// Images used to be attached unconditionally. Check the resolved
+			// adapter capabilities first so a text-only provider is not sent
+			// bytes it cannot serialise (and so the host sees why).
+			const imagesEnabled = supportedMedia.includes("image")
+				&& declaration.image !== false
+				&& !(Array.isArray(declaration.disabled) && declaration.disabled.includes("image"));
+			if (!imagesEnabled) {
+				warn(
+					"NATIVE_MEDIA_UNSUPPORTED",
+					`The adapter cannot serialise images; "${name}" was not attached.`,
+					`adapter=${supportedMedia.join(",") || "none"}`,
+				);
+				item.strategy = "degraded";
+				item.ok = false;
+				promptParts.push(`Image "${name}" was not attached: the provider does not support native images.`);
+			} else {
+				item.strategy = "native-image";
+				try {
+					effectiveImages.push(imageToDataUrl(attachment.data ?? attachment, attachment.mimeType));
+				} catch (error) {
+					fail(item, "IMAGE_INVALID", `Could not attach the image "${name}".`, error);
+				}
 			}
 		} else if (kind === "document") {
 			item.strategy = "extract-text";

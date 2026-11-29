@@ -6,8 +6,7 @@
  * - macOS:   ~/Library/Application Support/agentkit/config.json
  * - Windows: %APPDATA%\agentkit\config.json
  *
- * Project/session override (canonical): `agentkit/config.json` searched from cwd upward.
- * Legacy project locations are also recognized for compatibility.
+ * Project/session override: `agentkit/config.json` searched from cwd upward.
  */
 
 import fs from "node:fs";
@@ -16,13 +15,8 @@ import path from "node:path";
 
 const isPlainObject = (value) => value != null && typeof value === "object" && !Array.isArray(value);
 
-/** Canonical project-local config path, relative to the project root. @type {string} */
+/** Project-local config path, relative to the project root. @type {string} */
 export const PROJECT_CONFIG_CANONICAL = path.join("agentkit", "config.json");
-/** Legacy project-local config paths, still read for compatibility. @type {ReadonlyArray<string>} */
-export const PROJECT_CONFIG_LEGACY = Object.freeze([
-	"agentkit.config.json",
-	path.join(".agentkit", "config.json"),
-]);
 
 const deepMerge = (base, override) => {
 	if (!isPlainObject(base) || !isPlainObject(override)) {
@@ -173,7 +167,7 @@ export const resolveConfigSecrets = (config, env = process.env) => {
 };
 
 /**
- * Searches upward from `cwd` for canonical or legacy project config.
+ * Searches upward from `cwd` for the project config.
  *
  * @param {object} [options]
  * @param {string} [options.cwd=process.cwd()]
@@ -186,12 +180,8 @@ export const findProjectConfigPath = ({ cwd = process.cwd(), stopAt } = {}) => {
 	const stop = stopAt ? path.resolve(stopAt) : null;
 
 	while (true) {
-		const canonical = path.join(current, PROJECT_CONFIG_CANONICAL);
-		if (fs.existsSync(canonical)) return canonical;
-		for (const relative of PROJECT_CONFIG_LEGACY) {
-			const candidate = path.join(current, relative);
-			if (fs.existsSync(candidate)) return candidate;
-		}
+		const configPath = path.join(current, PROJECT_CONFIG_CANONICAL);
+		if (fs.existsSync(configPath)) return configPath;
 		if (current === root || (stop && current === stop)) break;
 		const parent = path.dirname(current);
 		if (parent === current) break;
@@ -320,17 +310,16 @@ export const saveGlobalConfig = (config, options = {}) => {
 };
 
 /**
- * Writes project config to an existing file or to the canonical location.
+ * Writes project config to an existing file or to `agentkit/config.json`.
  *
  * @param {object} config
  * @param {object} [options]
  * @param {string} [options.cwd=process.cwd()]
- * @param {boolean} [options.canonical=true] Use the canonical path for new files.
  * @returns {{path: string, config: object}}
  */
-export const saveProjectConfig = (config, { cwd = process.cwd(), canonical = true } = {}) => {
+export const saveProjectConfig = (config, { cwd = process.cwd() } = {}) => {
 	const existing = findProjectConfigPath({ cwd });
-	const configPath = existing || path.join(path.resolve(cwd), canonical ? PROJECT_CONFIG_CANONICAL : PROJECT_CONFIG_LEGACY[0]);
+	const configPath = existing || path.join(path.resolve(cwd), PROJECT_CONFIG_CANONICAL);
 	const merged = isPlainObject(config) ? config : {};
 	writeJsonFile(configPath, merged);
 	return { path: configPath, config: merged };

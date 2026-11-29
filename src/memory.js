@@ -162,7 +162,8 @@ const buildRemoteEmbedder = (selected, { fetchImpl, signal }) => {
  * @param {object} [options.configOptions] Options for `loadEffectiveConfig()`.
  * @param {Function} [options.fetchImpl]
  * @param {AbortSignal} [options.signal]
- * @param {boolean} [options.autoEmbeddings=true] Auto-configure Ollama's `nomic-embed-text`.
+ * @param {boolean} [options.autoEmbeddings=true] Auto-configure an Ollama embedding model.
+ * @param {string} [options.defaultEmbeddingModel="nomic-embed-text"] Injectable default model.
  * @returns {{embed: Function|null, configured: boolean, provider?: string, model?: string, reason?: string|null}}
  */
 export const resolveEmbeddings = ({
@@ -172,6 +173,7 @@ export const resolveEmbeddings = ({
 	fetchImpl,
 	signal,
 	autoEmbeddings = true,
+	defaultEmbeddingModel = "nomic-embed-text",
 } = {}) => {
 	let selected = isPlainObject(embeddings) ? { ...embeddings } : null;
 	let effective = config;
@@ -204,7 +206,7 @@ export const resolveEmbeddings = ({
 		// A missing model degrades through the same embeddingReason path.
 		selected = {
 			provider: "ollama",
-			model: "nomic-embed-text",
+			model: String(defaultEmbeddingModel || "nomic-embed-text"),
 			baseUrl: effective.provider.baseUrl ?? "http://localhost:11434",
 		};
 	}

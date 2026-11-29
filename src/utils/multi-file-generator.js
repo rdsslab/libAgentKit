@@ -12,10 +12,9 @@
 
 import { askAgent } from "../agent.js";
 import { getSystemPrompt } from "./system-prompts-en.js";
+import { resolveValidators } from "./validator-registry.js";
 
-/** Per-file instructions for common multi-file tasks. @type {Record<string, Array<object>>} */
-export const MULTI_FILE_TEMPLATES = {
-  landing: [
+const WEB_TRIAD = [
     {
       key: "html",
       fileName: "index.html",
@@ -34,8 +33,12 @@ export const MULTI_FILE_TEMPLATES = {
       language: "javascript",
       instruction: "Use vanilla JavaScript, addEventListener, DOM ready and form validation. Do not include HTML or CSS.",
     },
-  ],
-};
+];
+
+/** Per-file instructions for common multi-file tasks. @type {Record<string, Array<object>>} */
+export const MULTI_FILE_TEMPLATES = Object.freeze({
+  webTriad: WEB_TRIAD,
+});
 
 const TASK_TYPE_BY_LANGUAGE = {
   html: "html",
@@ -77,14 +80,14 @@ export const taskTypeForLanguage = (language) => TASK_TYPE_BY_LANGUAGE[String(la
 /**
  * Joins generated files into one text with labelled fenced blocks.
  *
- * @param {object} [archivos] Map of key → `{texto}` entries.
+ * @param {object} [archivos] Map of key → `{text}` entries.
  * @param {Array<object>} [files] File definitions.
  * @returns {string}
  */
-export function buildBlockBundle(archivos = {}, files = MULTI_FILE_TEMPLATES.landing) {
+export function buildBlockBundle(archivos = {}, files = MULTI_FILE_TEMPLATES.webTriad) {
   return files
-    .filter((file) => archivos[file.key]?.texto)
-    .map((file) => `\`\`\`${file.language}\n${archivos[file.key].texto.trim()}\n\`\`\``)
+    .filter((file) => archivos[file.key]?.text)
+    .map((file) => `\`\`\`${file.language}\n${archivos[file.key].text.trim()}\n\`\`\``)
     .join("\n\n");
 }
 
@@ -96,21 +99,22 @@ export function buildBlockBundle(archivos = {}, files = MULTI_FILE_TEMPLATES.lan
  * @param {string} options.brief Descripción global del resultado.
  * @param {Array<object>} [options.files] Archivos a generar.
  * @param {string} [options.idioma] Idioma del system prompt ("en"|"es").
- * @param {Object<string, Function>} [options.validators] Validadores opcionales por key.
+ * @param {Object<string, Function|string>} [options.validators] Validadores por key (función o nombre registrado).
+ * @param {string} [options.validatorPreset="webTriad"] Grupo de validadores a aplicar.
  * @param {number} [options.maxTokensPorArchivo]
  * @param {AbortSignal} [options.signal]
  * @param {boolean} [options.parallel=false] Genera los archivos en paralelo (por defecto secuencial).
  * @param {number} [options.concurrency=3] Tope de llamadas simultáneas cuando `parallel`.
  * @param {Function} [options.ask] Injectable in tests; defaults to `askAgent`.
- * @returns {Promise<object>} `files`, `text`, `missing`, `errors` and `usage`,
- *   plus legacy Spanish aliases for existing callers.
+ * @returns {Promise<object>} `files`, `text`, `missing`, `errors` and `usage`.
  */
 export async function generateMultiFile({
   provider,
   brief,
-  files = MULTI_FILE_TEMPLATES.landing,
+  files = MULTI_FILE_TEMPLATES.webTriad,
   idioma = "en",
   validators = {},
+  validatorPreset = "webTriad",
   maxTokensPorArchivo,
   signal,
   parallel = false,
@@ -118,6 +122,7 @@ export async function generateMultiFile({
   ask = askAgent,
 } = {}) {
   const definitions = Array.isArray(files) ? files : [];
+  const validadores = resolveValidators({ preset: validatorPreset, validators });
   const archivos = {};
   const usageByIndex = [];
 
@@ -152,7 +157,9 @@ export async function generateMultiFile({
       });
 
       const texto = stripWrapperTags(file.language, resultado?.text);
-      const validador = validators?.[file.key];
+      const validador = validadores[file.key]
+        || validadores[file.language]
+        || validadores[taskTypeForLanguage(file.language)];
       const validacion = typeof validador === "function"
         ? await validador(texto, file)
         : null;
@@ -162,7 +169,7 @@ export async function generateMultiFile({
         key: file.key,
         fileName: file.fileName,
         language: file.language,
-        texto,
+        text: texto,
         ok: texto.length > 0 && validacion?.valido !== false,
         validacion,
         duracionMs: Date.now() - startedAt,
@@ -174,7 +181,7 @@ export async function generateMultiFile({
         key: file.key,
         fileName: file.fileName,
         language: file.language,
-        texto: "",
+        text: "",
         ok: false,
         validacion: null,
         duracionMs: Date.now() - startedAt,
@@ -203,23 +210,17 @@ export async function generateMultiFile({
   }
 
   const usage = usageByIndex.filter(Boolean);
-  const missing = definitions.filter((file) => !archivos[file.key]?.texto).map((file) => file.key);
+  const missing = definitions.filter((file) => !archivos[file.key]?.text).map((file) => file.key);
   const text = buildBlockBundle(archivos, definitions);
   const errors = definitions
     .filter((file) => archivos[file.key]?.error)
     .map((file) => ({ key: file.key, error: archivos[file.key].error }));
   return {
     ok: missing.length === 0,
-    // English identifiers are canonical; the Spanish ones remain as aliases
-    // so existing callers do not break.
     files: archivos,
     missing,
     text,
     errors,
-    archivos,
-    faltantes: missing,
-    texto: text,
-    errores: errors,
     usage,
   };
 }

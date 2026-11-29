@@ -1,0 +1,25 @@
+# Contraste A/B de perfiles de modelo
+
+- Fecha: 2026-11-29T12:51:04.186Z
+- Modelos: qwen3.5:4b
+- Prompts: **held-out**, distintos de los usados por el perfilador.
+- Sin perfil: configuración estándar. Con perfil: JSON generado por `tools/profile-model.mjs`.
+- Misma temperatura, semilla y presupuesto de tokens en ambas variantes.
+- Tareas: web
+- Cada tarea tiene un límite de reloj real para que un modelo con razonamiento largo no bloquee la corrida.
+
+## qwen3.5:4b
+
+- Perfil: `tests/e2e/resultados_por_modelo/perfiles/qwen3.5_4b.json` · hiddenReasoning=true · guías=3
+- Calidad media: **33% → 33%** (+0)
+- Modos ejecutados: baseline, profiled · límite por tarea: 300000 ms
+
+| Tarea | Sin perfil | Con perfil | Δ |
+| --- | ---: | ---: | ---: |
+| web | 33% | 33% | +0 |
+
+Guías aplicadas:
+- For short non-reasoning tasks, answer directly and do not spend the output budget on hidden deliberation.
+- Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog.
+- For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags.
+

@@ -1,0 +1,187 @@
+{
+  "lfm3-omni:2b": {
+    "profile": {
+      "schemaVersion": 1,
+      "generatedAt": "2026-11-29T11:48:36.541Z",
+      "generator": {
+        "name": "@rdsslab/agentkit/model-profiler",
+        "version": "0.4.0"
+      },
+      "source": "probe",
+      "adapter": "ollama-native",
+      "model": "lfm3-omni:2b",
+      "hiddenReasoning": false,
+      "reasoning": {
+        "mode": "unknown",
+        "chars": 0,
+        "confidence": "medium"
+      },
+      "tools": {
+        "nativeToolCall": false,
+        "confidence": "medium"
+      },
+      "output": {
+        "strictJson": true,
+        "exactFormat": true,
+        "selfContainedWeb": true,
+        "completeCode": true
+      },
+      "context": {
+        "shortRangeRecall": true
+      },
+      "streaming": {
+        "observedDeltas": true,
+        "streamedChars": 142
+      },
+      "measurements": {
+        "reasoning": {
+          "ok": true,
+          "durationMs": 7805,
+          "hiddenReasoning": false,
+          "chars": 0,
+          "visibleChars": 142,
+          "streamedChars": 142,
+          "confidence": "medium"
+        },
+        "json": {
+          "ok": true,
+          "durationMs": 3586,
+          "strictJson": true,
+          "confidence": "high",
+          "preview": "{\"summary\": \"The user requested a JSON object with exactly two keys: 'summary' and 'confidence', containing no markdown or commentary.\", \"confidence\": 1}"
+        },
+        "instruction": {
+          "ok": true,
+          "durationMs": 1179,
+          "exactFormat": true,
+          "confidence": "high",
+          "preview": "READY"
+        },
+        "tools": {
+          "ok": true,
+          "durationMs": 5365,
+          "nativeToolCall": false,
+          "confidence": "medium",
+          "attempts": 1,
+          "preview": "PROBE-EXACTLY"
+        },
+        "web": {
+          "ok": true,
+          "durationMs": 74311,
+          "selfContained": true,
+          "closedDocument": false,
+          "hasForm": true,
+          "problems": [],
+          "confidence": "medium"
+        },
+        "code": {
+          "ok": true,
+          "durationMs": 5857,
+          "completeFunction": true,
+          "confidence": "medium",
+          "preview": "```javascript\nfunction isValidEmail(email) {\n  const regex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/;\n  return regex.test(email);\n}\n```"
+        },
+        "context": {
+          "ok": true,
+          "durationMs": 1784,
+          "shortRangeRecall": true,
+          "confidence": "high",
+          "preview": "ALFA-731"
+        }
+      },
+      "guidance": {
+        "system": [
+          "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog.",
+          "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+        ],
+        "suffix": ""
+      },
+      "confidence": {
+        "overall": "complete"
+      },
+      "generatedFrom": "2026-11-29T11:46:56.651Z",
+      "reason": null
+    },
+    "baseline": {
+      "web": {
+        "puntuacion": 67,
+        "checks": {
+          "sinDependencias": true,
+          "cierraHtml": false,
+          "tieneFormulario": true
+        },
+        "error": null,
+        "duracionMs": 79567,
+        "texto": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>Formulario de Newsletter</title>\n<style>\n    * {\n        margin: 0;\n        padding: 0;\n        box-sizing: border-box;\n    }\n\n    body {\n        font-family: 'Segoe UI', Arial, sans-serif;\n        background-color: #f4f7f6;\n        color: #333;\n        line-height: 1.6;\n    }\n\n    .container {\n        max-width: 800px;\n        margin: 0 auto;\n        padding: 20px;\n    }\n\n    h1 {\n        text-align: center;\n        color: #2c3e50;\n        font-size: 2.5em;\n        margin-bottom: 20px;\n    }\n\n    .form-group {\n        display: flex;\n        align-items: center;\n        gap: 10px;\n        margin-bottom: 15px;\n    }\n\n    label {\n        font-weight: bold;\n        color: #34495e;\n    }\n\n    input[type=\"text\"],\n    input[type=\"email\"],\n    input[type=\"number\"] {\n        padding: 8px 12px;\n        border: 1px solid #ccc;\n        border-radius:",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 53,
+          "completion_tokens": 768,
+          "total_tokens": 821,
+          "tokens_per_second": 10.33,
+          "timing_ms": 79283,
+          "timing": {
+            "loadDurationMs": 4489.94,
+            "promptEvalDurationMs": 449.54,
+            "evalDurationMs": 74333.86
+          },
+          "context": {
+            "used_tokens": 821,
+            "limit_tokens": 128000,
+            "used_percent": 0.64,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "profiled": {
+      "web": {
+        "puntuacion": 67,
+        "checks": {
+          "sinDependencias": true,
+          "cierraHtml": false,
+          "tieneFormulario": true
+        },
+        "error": null,
+        "duracionMs": 75171,
+        "texto": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>Formulario de Newsletter</title>\n<style>\n  * {\n    margin: 0;\n    padding: 0;\n    box-sizing: border-box;\n  }\n\n  body {\n    font-family: Arial, Helvetica, sans-serif;\n    background-color: #f5f7fa;\n    color: #333;\n    line-height: 1.6;\n  }\n\n  .container {\n    max-width: 800px;\n    margin: 0 auto;\n    padding: 20px;\n  }\n\n  h1 {\n    text-align: center;\n    color: #2c3e50;\n    font-size: 2.5em;\n    margin-bottom: 30px;\n  }\n\n  .form-group {\n    display: flex;\n    align-items: center;\n    gap: 15px;\n    margin-bottom: 20px;\n  }\n\n  label {\n    font-weight: bold;\n    color: #555;\n  }\n\n  input[type=\"text\"],\n  input[type=\"email\"],\n  input[type=\"number\"] {\n    padding: 10px;\n    border: 1px solid #ccc;\n    border-radius: 4px;\n    font-size: 1em;\n  }\n\n  input:focus {\n    outline: none;\n    border-color: #3498db;\n  }\n\n  button {\n    background-color:",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 104,
+          "completion_tokens": 768,
+          "total_tokens": 872,
+          "tokens_per_second": 10.33,
+          "timing_ms": 75151,
+          "timing": {
+            "loadDurationMs": 1.57,
+            "promptEvalDurationMs": 795.4,
+            "evalDurationMs": 74340.41
+          },
+          "context": {
+            "used_tokens": 872,
+            "limit_tokens": 128000,
+            "used_percent": 0.68,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "average": {
+      "before": 67,
+      "after": 67,
+      "delta": 0
+    }
+  }
+}

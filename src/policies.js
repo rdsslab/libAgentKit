@@ -6,7 +6,10 @@
  * same rules can be reused from a bot, an HTTP endpoint or a task.
  *
  * Ported from the ollama-bot harness; kept dependency-free on purpose.
+ * Domain lists are injectable through `policyConfig` (see `policy-config.js`).
  */
+
+import { createPolicyConfig, policyConfigFrom, termsPattern } from "./utils/policy-config.js";
 
 /**
  * Truncates a value with an ellipsis.
@@ -20,7 +23,9 @@ export const short = (value, max) => {
 	if (!Number.isFinite(max) || max <= 0) {
 		return "";
 	}
-	return text.length > max ? `${text.slice(0, max - 1)}...` : text;
+	if (text.length <= max) return text;
+	// The ellipsis is part of the budget: `short(x, 4)` must never return 6 chars.
+	return max <= 3 ? text.slice(0, max) : `${text.slice(0, max - 3)}...`;
 };
 
 /**
@@ -116,7 +121,8 @@ export const URL_RE = /(https?:\/\/\S+|www\.\S+|\b[a-z0-9-]+\.(?:com|net|org|io|
 
 // Named destinations are a web query even when the user does not say
 // "internet": "busca en github a edwinspire" must not be treated as chit-chat.
-const NAMED_SITE_RE = /\b(?:github|gitlab|bitbucket|linkedin|youtube|twitter|x\.com|facebook|instagram|tiktok|stackoverflow|stackexchange|wikipedia|reddit|npm)\b/i;
+// The list is injectable (`policyConfig.namedSites`); the structural action
+// rule below does not depend on any particular site.
 const SITE_ACTION_RE = /\b(?:busca|buscame|buscar|busque|ver|ve|mira|muestrame|revisa|consulta|investiga|perfil|cuenta|repo|repositorio|canal|video|pagina|sitio|web|user|usuario|datos|publicos|followers|seguidores)\b/i;
 
 // Multilingual trigger words: es, en, pt, fr, de, it. The text is accent
@@ -136,7 +142,8 @@ const STANDALONE_WEB_RE = /\b(clima|weather|meteo|precios?|precos?|prix|preise|n
  * @param {string} text User message.
  * @returns {boolean}
  */
-export const looksLikeWebQuery = (text) => {
+export const looksLikeWebQuery = (text, options = {}) => {
+	const config = policyConfigFrom(options);
 	const raw = String(text || "");
 	const normalized = normalizeForMatch(raw);
 	if (!normalized) {
@@ -151,7 +158,7 @@ export const looksLikeWebQuery = (text) => {
 
 	return EXPLICIT_WEB_RE.test(normalized)
 		|| STANDALONE_WEB_RE.test(normalized)
-		|| (NAMED_SITE_RE.test(normalized) && SITE_ACTION_RE.test(normalized))
+		|| (termsPattern(config.namedSites, "i").test(normalized) && SITE_ACTION_RE.test(normalized))
 		|| (FRESH_DATA_RE.test(normalized) && FRESH_WHEN_RE.test(normalized));
 };
 
@@ -188,7 +195,7 @@ export const shouldRunPreSearch = ({
 // viste en la imagen: altitud..." debe convertirse en "Quito Ecuador altitud".
 const WEB_SCAFFOLD_RE = /\b(?:datos|informacion|información|detalles|referencias|data|details|references)\s+(?:verificables?|confiables?|actuales?|verifiable|reliable|current)?\s*(?:sobre|de|acerca\s+de|about|of)?|sobre\s+(?:el\s+)?lugar\s+que\s+viste|sobre\s+lo\s+que\s+viste|que\s+viste\s+en\s+la\s+imagen|que\s+aparece\s+en\s+(?:la\s+imagen|primer\s+plano)|en\s+primer\s+plano|en\s+la\s+imagen|about\s+(?:the\s+)?place\s+in\s+the\s+image|in\s+the\s+foreground|verificables?|verifiable|please|por\s+favor/gi;
 
-const WEB_INTENT_RE = /\b(altitud|altura|parque|clima|tiempo|precios?|distancia|poblaci[oó]n|capital|pa[ií]s|monumento|historia|horario|ubicaci[oó]n|coordenadas|repositorios?|perfil|seguidores|datos\s*p[uú]blicos|presidente|president|alcalde|mayor|gobernador|governor|primer ministro|prime minister|altitude|height|park|climate|weather|prices?|distance|population|country|monument|history|schedule|location|coordinates|repos?|profile|followers|public\s*data)\b/gi;
+const webIntentPattern = (config) => termsPattern(config.webIntentTerms, "gi");
 
 // Regla estructural en lugar de un diccionario de stopwords: una palabra
 // capitalizada que ABRE una frase del recap es andamiaje del harness
@@ -202,18 +209,17 @@ const SENTENCE_BOUNDARY_RE = /(?:[.!?:;¿¡"'(\n]\s*|[-–—]\s+)$/;
 // Único resto de lista, y solo para slugs: descriptores genéricos de archivo.
 // Nunca puede contener una palabra que el usuario use como intención (p. ej.
 // "capital"), porque solo se aplica a tokens extraídos de nombres de archivo.
-const FILE_DESCRIPTORS = new Set([
-	"vista", "aerea", "imagen", "image", "foto", "fotos", "video", "webp",
-	"jpg", "jpeg", "png", "pdf", "primero", "plano", "centro", "ciudad",
-	"calle", "street", "msg", "turn", "usuario", "bot", "resumen", "memoria",
-]);
+// El host puede reemplazarla con `policyConfig.fileDescriptors`.
+const DEFAULT_FILE_DESCRIPTORS = new Set(createPolicyConfig().fileDescriptors.map(normalizeForMatch));
 
 const startsSentence = (text, index) => {
 	const prefix = String(text || "").slice(0, index);
 	return prefix.trim() === "" || SENTENCE_BOUNDARY_RE.test(prefix);
 };
 
-const extractEntities = (value, { protect = false } = {}) => {
+const extractEntities = (value, { protect = false, policyConfig } = {}) => {
+	const config = policyConfig ?? createPolicyConfig();
+	const fileDescriptors = new Set(config.fileDescriptors.map(normalizeForMatch));
 	const text = String(value || "");
 	const found = [];
 	// Los nombres de archivo llegan como slugs en minúsculas
@@ -239,7 +245,7 @@ const extractEntities = (value, { protect = false } = {}) => {
 		if (word.length < 3 || /^[A-ZÁÉÍÓÚÜÑ]{3,}$/.test(word)) continue; // cabeceras MAYÚSCULAS
 		if (candidate.fromSlug) {
 			// Artículos y preposiciones del slug son ruido estructural, no léxico.
-			if (word.length <= 3 || FILE_DESCRIPTORS.has(normalized)) continue;
+			if (word.length <= 3 || fileDescriptors.has(normalized)) continue;
 		} else if (!protect && startsSentence(text, candidate.index)) {
 			continue;
 		}
@@ -252,9 +258,11 @@ const extractEntities = (value, { protect = false } = {}) => {
 // "en github a edwinspire" carries two entities that extractEntities() misses:
 // the site is lowercase and the handle is not capitalised. Keep them explicit
 // instead of hoping the search engine infers them from a sentence fragment.
-const extractSiteEntities = (text) => {
+const extractSiteEntities = (text, config = createPolicyConfig()) => {
 	const found = [];
-	const pattern = /\b(?:en|de|del|from|at)\s+(github|gitlab|bitbucket|linkedin|youtube|twitter|facebook|instagram|tiktok|stackoverflow|stackexchange|wikipedia|reddit|npm)\b(?:\s*(?:a|de|user|usuario|user:|:|@)\s*([@\w][\w.-]*))?/gi;
+	if (!config.namedSites.length) return found;
+	const sites = config.namedSites.join("|");
+	const pattern = new RegExp(`\\b(?:en|de|del|from|at)\\s+(${sites})\\b(?:\\s*(?:a|de|user|usuario|user:|:|@)\\s*([@\\w][\\w.-]*))?`, "gi");
 	for (const match of String(text || "").matchAll(pattern)) {
 		found.push(match[1].charAt(0).toUpperCase() + match[1].slice(1).toLowerCase());
 		if (match[2] && !/^(?:su|la|el|el|los|las| cuenta| cuenta)$/i.test(match[2])) {
@@ -274,6 +282,7 @@ const extractSiteEntities = (text) => {
  * @returns {string} Short query (max 160 chars).
  */
 export const cleanWebQuery = (text, options = {}) => {
+	const config = policyConfigFrom(options);
 	const raw = String(text || "").trim();
 	// "quién es X" / "who is X" is already a search query: reducing it to the
 	// extracted entity produced "Quien" and killed the lookup.
@@ -294,11 +303,11 @@ export const cleanWebQuery = (text, options = {}) => {
 
 	const context = isPlainObjectSafe(options) ? options.context : "";
 	const entities = [
-		...extractSiteEntities(cleaned),
-		...extractEntities(context),
-		...extractEntities(cleaned, { protect: true }),
+		...extractSiteEntities(cleaned, config),
+		...extractEntities(context, { policyConfig: config }),
+		...extractEntities(cleaned, { protect: true, policyConfig: config }),
 	].filter((word, index, all) => all.findIndex((item) => normalizeForMatch(item) === normalizeForMatch(word)) === index);
-	const intents = [...new Set((cleaned.match(WEB_INTENT_RE) || []).map((word) => word.toLowerCase()))];
+	const intents = [...new Set((cleaned.match(webIntentPattern(config)) || []).map((word) => word.toLowerCase()))];
 	const parts = entities.length ? [...entities, ...intents] : [];
 	return short(parts.join(" ") || cleaned || raw, 160);
 };
@@ -440,14 +449,13 @@ const groundingEntities = (text) => {
 // Capitalized common nouns are not claims invented by the model. "Internet"
 // appeared as an unsupported entity on every Spanish answer and blocked the
 // whole response, so the user got a raw source dump instead of the answer.
-const GENERIC_CAPITALIZED = new Set([
-	"internet", "web", "google", "youtube", "facebook", "instagram", "twitter",
-	"telegram", "whatsapp", "wikipedia", "reddit", "github", "gitlab", "linkedin",
-	"pdf", "json", "txt", "csv", "excel", "word", "usb", "led", "wifi", "cpu",
-	"gpu", "arduino", "raspberry", "linux", "windows", "mac",
-]);
+const DEFAULT_GENERIC_CAPITALIZED = new Set(createPolicyConfig().genericCapitalized.map(normalizeForMatch));
 
-export const checkGrounding = ({ text = "", webResults = [], userText = "" } = {}) => {
+export const checkGrounding = ({ text = "", webResults = [], userText = "", policyConfig } = {}) => {
+	const config = policyConfig ?? createPolicyConfig();
+	const genericCapitalized = policyConfig && policyConfig.genericCapitalized
+		? new Set(policyConfig.genericCapitalized.map((word) => normalizeForMatch(word)))
+		: DEFAULT_GENERIC_CAPITALIZED;
 	const rows = Array.isArray(webResults) ? webResults : [];
 	const normalizedUser = normalizeForMatch(userText);
 	const source = rows
@@ -482,7 +490,7 @@ export const checkGrounding = ({ text = "", webResults = [], userText = "" } = {
 		const words = normalizeForMatch(entity).split(/\s+/);
 		// A name that came from the user's own question is context, not a claim
 		// the model invented. The same applies to generic capitalized nouns.
-		if (words.length === 1 && GENERIC_CAPITALIZED.has(words[0])) continue;
+		if (words.length === 1 && genericCapitalized.has(words[0])) continue;
 		if (normalizedUser && normalizedUser.includes(words.join(" "))) continue;
 		let found = normalizedSource.includes(words.join(" "));
 		if (!found && words.length > 1) {
@@ -769,6 +777,10 @@ const PREFILTER_OPINION_RE = /\b(?:opinas?|opinar|opinion|crees|consideras|piens
 // even when the router would have believed the contaminated context again.
 const PREFILTER_CORRECTION_RE = /\b(?:no es correct[oa]s?|no es asi|no es cierto|no es verdad|no esta bien|esta mal|incorrect[oa]s?|busca otras fuentes|otras fuentes|borra lo que dije|busca de nuevo|busca otra vez|vuelve(?:me)?\s+(?:a\s+)?(?:q(?:ue)?\s+)?intentar(?:lo)?|intenta\s+(?:otra vez|nuevamente|de nuevo)|reintenta(?:r)?|prueba(?:r)?\s+(?:otra vez|nuevamente|de nuevo)|revisa de nuevo|verifica de nuevo|corrige(?:me)?|not correct|that.s wrong|that is wrong|is wrong|wrong answer|wrong information|incorrect|try again|check again|other sources|another source|correct this)\b/i;
 const PREFILTER_CORRECTION_STRIP_RE = new RegExp(PREFILTER_CORRECTION_RE.source, "gi");
+// "This code is wrong, fix it" is a code-review instruction, not a request to
+// verify a fact on the web. The distinction is contextual (code markers), so
+// it works in any language without a list of "wrong" phrasings.
+const codeCorrectionPattern = (config) => termsPattern(config.codeCorrectionMarkers, "i");
 
 // A correction names a fact, not a request to search for the word "correction".
 // Strip the scaffolding before building the query; keep the original text as a
@@ -818,7 +830,8 @@ const PREFILTER_MATH_RE = /^[¿¡\s]*(?:(?:cuanto es|calcula|what is|compute)\s+
  * @returns {{search: boolean, query: string, source: string}|null} `null` means
  *   the caller must ask the model; the other values skip that model call.
  */
-export const prefilterWebDecision = ({ text = "", quotedText = "", maxQueryChars = 300 } = {}) => {
+export const prefilterWebDecision = ({ text = "", quotedText = "", maxQueryChars = 300, policyConfig } = {}) => {
+	const config = policyConfigFrom({ policyConfig });
 	const own = String(text || "").trim();
 	const normalized = normalizeForMatch(own);
 	if (!normalized) return null;
@@ -829,9 +842,19 @@ export const prefilterWebDecision = ({ text = "", quotedText = "", maxQueryChars
 	const quoted = String(quotedText || "").trim();
 	// The user's own correction (or one in the message they reply to) skips the
 	// router: it is an explicit instruction to verify, not a debatable topic.
+	const quotedNormalized = quoted ? normalizeForMatch(quoted) : "";
 	const correction = PREFILTER_CORRECTION_RE.test(normalized)
-		|| (!!quoted && PREFILTER_CORRECTION_RE.test(normalizeForMatch(quoted)));
+		|| (!!quotedNormalized && PREFILTER_CORRECTION_RE.test(quotedNormalized));
 	if (correction) {
+		const codeReview = codeCorrectionPattern(config).test(normalized)
+			|| (!!quotedNormalized && codeCorrectionPattern(config).test(quotedNormalized));
+		const explicitLookup = PREFILTER_SEARCH_VERB_RE.test(normalized)
+			|| URL_RE.test(own)
+			|| PREFILTER_FRESH_RE.test(normalized)
+			|| (!!quotedNormalized && PREFILTER_SEARCH_VERB_RE.test(quotedNormalized));
+		// A code correction is a task for the model/repair loop. Sending it to
+		// a search engine produced queries like "This code fix it".
+		if (codeReview && !explicitLookup) return null;
 		// Keep both sides: the correction may be in our own message and the
 		// subject in the quote, or the other way round.
 		const base = quoted
@@ -855,7 +878,10 @@ export const prefilterWebDecision = ({ text = "", quotedText = "", maxQueryChars
 	if (!explicit && !fresh && !identity && !url) return null;
 
 	const query = short(
-		cleanWebQuery(url ? own : (explicit ? (isGenericWebInstruction(own) && quoted ? quoted : own) : own)),
+		cleanWebQuery(
+			url ? own : (explicit ? (isGenericWebInstruction(own) && quoted ? quoted : own) : own),
+			{ policyConfig: config },
+		),
 		maxQueryChars,
 	);
 	if (!query) return null;

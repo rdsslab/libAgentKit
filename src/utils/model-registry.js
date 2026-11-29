@@ -36,28 +36,30 @@ export const MODEL_RECOMMENDATIONS = [
 ];
 
 /**
- * Ranks models by score for a task and environment.
+ * Creates a registry from measurements supplied by the host. The built-in
+ * entries are only a baseline: no core decision depends on a model name.
  *
- * @param {object} [options]
- * @param {string} [options.taskType=chat]
- * @param {string} [options.environment=local] `local`, `remote` or `any`.
- * @param {number} [options.limit=3]
- * @returns {Array<object>} Matching recommendations, highest score first.
+ * @param {Array<object>} [entries]
  */
-export function recommendModels({ taskType = "chat", environment = "local", limit = 3 } = {}) {
-	return MODEL_RECOMMENDATIONS
-		.filter((entry) => entry.tasks.includes(taskType))
-		.filter((entry) => environment === "any" || entry.environment === environment)
-		.sort((left, right) => right.score - left.score)
-		.slice(0, Math.max(1, Number(limit) || 3));
+export function createModelRegistry(entries = MODEL_RECOMMENDATIONS) {
+	const list = Array.isArray(entries) ? [...entries] : [];
+	return {
+		entries: list,
+		/**
+		 * @param {object} [options]
+		 * @param {string} [options.taskType=chat]
+		 * @param {string} [options.environment=local] `local`, `remote` or `any`.
+		 * @param {number} [options.limit=3]
+		 * @returns {Array<object>} Matching recommendations, highest score first.
+		 */
+		recommend({ taskType = "chat", environment = "local", limit = 3 } = {}) {
+			return list
+				.filter((entry) => (entry?.tasks || []).includes(taskType))
+				.filter((entry) => environment === "any" || entry.environment === environment)
+				.sort((left, right) => (Number(right.score) || 0) - (Number(left.score) || 0))
+				.slice(0, Math.max(1, Number(limit) || 3));
+		},
+	};
 }
 
-/**
- * @param {object} [options] Same options as `recommendModels()`.
- * @returns {object|null} Best recommendation, or null when none matches.
- */
-export function recommendModel(options = {}) {
-	return recommendModels(options)[0] || null;
-}
-
-export default { MODEL_RECOMMENDATIONS, recommendModels, recommendModel };
+export default { MODEL_RECOMMENDATIONS, createModelRegistry };

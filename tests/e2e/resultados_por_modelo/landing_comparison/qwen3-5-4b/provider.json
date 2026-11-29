@@ -1,0 +1,14 @@
+{
+  "provider": "ollama-native",
+  "model": "qwen3.5:4b",
+  "baseUrl": "http://127.0.0.1:11434",
+  "temperature": 0.2,
+  "top_p": 0.9,
+  "seed": 42,
+  "num_predict": 6144,
+  "num_ctx": 16384,
+  "think": false,
+  "keep_alive": "10m",
+  "timeout": 1800000,
+  "responseTimeout": 1800000
+}

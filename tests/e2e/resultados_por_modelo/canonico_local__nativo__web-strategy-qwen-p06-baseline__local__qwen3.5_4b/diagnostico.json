@@ -1,0 +1,65 @@
+[
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "html_con_formulario",
+    "clasificacion": "modelo",
+    "senal": "check_fallido",
+    "detalle": "",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "js_escucha_eventos",
+    "clasificacion": "modelo",
+    "senal": "check_fallido",
+    "detalle": "",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "js_referencia_dom",
+    "clasificacion": "modelo",
+    "senal": "selectores_ausentes",
+    "detalle": "0 selectores referenciados",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "selectores_coinciden",
+    "clasificacion": "modelo",
+    "senal": "selectores_ausentes",
+    "detalle": "todos existen",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "enlaza_css",
+    "clasificacion": "modelo",
+    "senal": "check_fallido",
+    "detalle": "",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "enlaza_js",
+    "clasificacion": "modelo",
+    "senal": "check_fallido",
+    "detalle": "",
+    "tipo": "fallo"
+  },
+  {
+    "prueba": "P06",
+    "sub": "landing",
+    "check": "css_con_reglas",
+    "clasificacion": "modelo",
+    "senal": "check_fallido",
+    "detalle": "",
+    "tipo": "fallo"
+  }
+]

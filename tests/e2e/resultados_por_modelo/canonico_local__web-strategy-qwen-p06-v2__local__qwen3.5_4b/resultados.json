@@ -1,0 +1,264 @@
+{
+  "metadata": {
+    "fecha": "2026-11-29T14:47:11.470Z",
+    "coreVersion": "0.4.0",
+    "commit": "1f4ca57",
+    "node": "v24.21.0",
+    "presets": [
+      "chat",
+      "code",
+      "web",
+      "longContext",
+      "reasoning"
+    ],
+    "suite": "local",
+    "modo": "real",
+    "provider": "ollama",
+    "repetitions": 1,
+    "temperature": null,
+    "runId": "web-strategy-qwen-p06-v2",
+    "retryTruncation": false,
+    "decomposeSteps": false,
+    "showSteps": false,
+    "maxSteps": 8,
+    "requireSelfContained": false,
+    "continueWeb": true,
+    "maxContinuationTokens": 3072,
+    "webStrategy": {
+      "generation": "per-file",
+      "continueWebTruncation": true,
+      "requireSelfContained": false,
+      "source": "profile",
+      "reason": "web probe 197203ms (threshold 120000ms), closedDocument=false, selfContained=true",
+      "measuredDurationMs": 197203
+    },
+    "runtimeProfile": {
+      "source": "probe",
+      "hiddenReasoning": true,
+      "guidanceLines": 3
+    },
+    "taskScopedGuidance": false,
+    "only": "P06"
+  },
+  "target": {
+    "label": "local",
+    "model": "qwen3.5:4b",
+    "baseUrl": "http://localhost:11434"
+  },
+  "pruebas": {
+    "repeticiones": 1,
+    "p06": {
+      "exito": false,
+      "modoGeneracion": "por-archivo",
+      "duracionMs": 540350,
+      "porArchivo": [
+        {
+          "language": "html",
+          "duracionMs": 180329,
+          "error": "Request was aborted."
+        },
+        {
+          "language": "css",
+          "duracionMs": 180010,
+          "error": "Request was aborted."
+        },
+        {
+          "language": "js",
+          "duracionMs": 180011,
+          "error": "Request was aborted."
+        }
+      ],
+      "continuacion": null,
+      "continuacionWeb": null,
+      "selfContained": null,
+      "funcional": {
+        "soportado": true,
+        "ok": false,
+        "puntuacion": 0,
+        "casos": [
+          {
+            "name": "html_con_formulario",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "js_escucha_eventos",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "js_referencia_dom",
+            "passed": false,
+            "detail": "0 selectores referenciados"
+          },
+          {
+            "name": "selectores_coinciden",
+            "passed": false,
+            "detail": "todos existen"
+          },
+          {
+            "name": "enlaza_css",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "enlaza_js",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "css_con_reglas",
+            "passed": false,
+            "detail": ""
+          }
+        ]
+      },
+      "bloquesEncontrados": [],
+      "archivosEvaluados": {
+        "html": false,
+        "css": false,
+        "js": false,
+        "cssIncrustado": false,
+        "jsIncrustado": false,
+        "cssTruncado": false,
+        "jsTruncado": false
+      },
+      "calidad": {
+        "html": null,
+        "css": null,
+        "js": null
+      },
+      "puntuacionMedia": 0,
+      "codigo": {
+        "css": null,
+        "js": null
+      },
+      "respuestaCruda": "",
+      "error": "Request was aborted.",
+      "systemPromptEnviado": false
+    },
+    "rangos": {
+      "p06.duracionMs": {
+        "min": 540350,
+        "max": 540350
+      },
+      "p06.funcional.puntuacion": {
+        "min": 0,
+        "max": 0
+      },
+      "p06.puntuacionMedia": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    "valoresCrudos": {
+      "p06.exito": [
+        false
+      ],
+      "p06.duracionMs": [
+        540350
+      ],
+      "p06.funcional.soportado": [
+        true
+      ],
+      "p06.funcional.ok": [
+        false
+      ],
+      "p06.funcional.puntuacion": [
+        0
+      ],
+      "p06.archivosEvaluados.html": [
+        false
+      ],
+      "p06.archivosEvaluados.css": [
+        false
+      ],
+      "p06.archivosEvaluados.js": [
+        false
+      ],
+      "p06.archivosEvaluados.cssIncrustado": [
+        false
+      ],
+      "p06.archivosEvaluados.jsIncrustado": [
+        false
+      ],
+      "p06.archivosEvaluados.cssTruncado": [
+        false
+      ],
+      "p06.archivosEvaluados.jsTruncado": [
+        false
+      ],
+      "p06.puntuacionMedia": [
+        0
+      ],
+      "p06.systemPromptEnviado": [
+        false
+      ]
+    }
+  },
+  "diagnostico": [
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "html_con_formulario",
+      "clasificacion": "modelo",
+      "senal": "check_fallido",
+      "detalle": "",
+      "tipo": "fallo"
+    },
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "js_escucha_eventos",
+      "clasificacion": "modelo",
+      "senal": "check_fallido",
+      "detalle": "",
+      "tipo": "fallo"
+    },
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "js_referencia_dom",
+      "clasificacion": "modelo",
+      "senal": "selectores_ausentes",
+      "detalle": "0 selectores referenciados",
+      "tipo": "fallo"
+    },
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "selectores_coinciden",
+      "clasificacion": "modelo",
+      "senal": "selectores_ausentes",
+      "detalle": "todos existen",
+      "tipo": "fallo"
+    },
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "enlaza_css",
+      "clasificacion": "modelo",
+      "senal": "check_fallido",
+      "detalle": "",
+      "tipo": "fallo"
+    },
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "enlaza_js",
+      "clasificacion": "modelo",
+      "senal": "check_fallido",
+      "detalle": "",
+      "tipo": "fallo"
+    },
+    {
+      "prueba": "P06",
+      "sub": "landing",
+      "check": "css_con_reglas",
+      "clasificacion": "modelo",
+      "senal": "check_fallido",
+      "detalle": "",
+      "tipo": "fallo"
+    }
+  ]
+}

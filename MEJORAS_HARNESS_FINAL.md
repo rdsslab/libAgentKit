@@ -1,12 +1,11 @@
 # Mejoras del harness — estado canónico
 
-> Este documento reemplaza las conclusiones de los runners antiguos. Datos:
-> `tests/e2e/run_canonical.mjs` (suites `local`, `remote`, `idioma`, `quality`),
-> core v0.4.0 (`67570fd`), 2026-11-20, Node v24.21.0.
-> Tests unitarios: **42/42 pasan** (`npm test`).
-> Nota: la Tabla 3 de resultados se obtuvo antes de la "segunda ronda" de la
-> sección 6; las cifras siguen siendo válidas como línea base, pero no reflejan
-> los cambios de esa ronda.
+> Este documento reemplaza las conclusiones de los runners antiguos. Las secciones
+> 1–11 son el histórico de las rondas anteriores (core v0.4.0, `67570fd`,
+> 2026-11-20, Node v24.21.0; en su momento 42/42 → 78/78 tests).
+> **Estado actual (2026-11-29):** core v0.5.0, commit base `1f4ca57`, Node v24.21.0;
+> `npm test`: **215/215 pasan**. La sección 12 documenta la ronda del roadmap y sus
+> resultados E2E comparativos, publicados en la release v0.5.0.
 
 ## 1. Correcciones aplicadas
 
@@ -147,10 +146,10 @@ import { generateMultiFile, MULTI_FILE_TEMPLATES } from "@rdsslab/agentkit";
 const resultado = await generateMultiFile({
   provider: getModelConfig("lfm3-omni:2b", "web", { baseUrl: "http://localhost:11434" }),
   brief: "Landing responsive para una clínica veterinaria",
-  files: MULTI_FILE_TEMPLATES.landing,
+  files: MULTI_FILE_TEMPLATES.webTriad,
   validators: { css: (texto) => validarCSSSalida(texto) },
 });
-// resultado.archivos.html / .css / .js, resultado.faltantes, resultado.texto
+// resultado.files.html / .css / .js, resultado.missing, resultado.text
 ```
 
 Prueba real con `lfm3-omni:2b` local: **3/3 archivos** (HTML 1.604 chars,
@@ -206,7 +205,7 @@ nuevo (en ese momento 43/43; la revisión actual tiene 51/51, ver §8).
 
 ## 8. Ronda 3: métrica funcional, seguridad, estabilidad y adapter nativo
 
-Se implementaron las cinco áreas pendientes. Todo sigue sin commit ni push.
+Se implementaron las cinco áreas pendientes; quedaron incluidas en la release v0.5.0.
 
 | Mejora | Dónde | Resultado |
 |---|---|---|
@@ -544,3 +543,386 @@ El modelo fuerte no se degradó. Las corridas intermedias se conservaron en
 `npm test`: **78/78**. Las mejoras que se descartaron por el propio ciclo de
 medición: colapsar identificadores repetidos (creaba nombres duplicados) y
 aceptar el último bloque generado sin comparar (un reintento podía empeorar).
+
+## 12. Ronda 5: arquitectura inyectable y comparación de modelos pequeños
+
+### 12.1 Cambios aplicados (P0–P3)
+
+| Prioridad | Cambio | Archivos |
+|---|---|---|
+| P0 | `short()` respeta el presupuesto contando la elipsis; `prefilterWebDecision()` distingue una corrección de código de una disputa factual; `detectPromptLanguage()` usa puntuación y marcadores inyectables; las imágenes pasan por un gate de capacidades; los `catch {}` vacíos del cierre MCP emiten telemetría. | `src/policies.js`, `src/utils/system-prompts-en.js`, `src/media-context.js`, `src/ia.js`, `src/utils/internal-errors.js` |
+| P1 | Configuración de políticas, router de intenciones y registro de validadores inyectables; `MULTI_FILE_TEMPLATES.webTriad`; registro de modelos creable por el host. | `src/utils/policy-config.js`, `src/utils/intent-router.js`, `src/utils/validator-registry.js`, `src/utils/harness-improvements.js`, `src/utils/multi-file-generator.js`, `src/utils/model-registry.js` |
+| P2 | Un único cálculo de presupuesto para web/recall/tools con reserva de salida; grounding con `minConfidence`; proveedores `http-json` prioritizados en modo `auto`; modelo de embeddings inyectable. | `src/utils/injection-budget.js`, `src/session.js`, `src/websearch.js`, `src/memory.js` |
+| P3 | El runner canónico acepta `deepseek-r1:1.5b` en `--suite=local`, valida `--models` y permite resúmenes separados por modelo con `--output=`. | `tests/e2e/run_canonical.mjs` |
+
+Todas las listas nuevas son **sugerencias por defecto** que el host puede
+sustituir; ninguna decisión depende de un nombre de modelo quemado. La API se
+quedó solo con los nombres canónicos (ver §12.5).
+
+`package.json` declara `engines.node: ">=22"` porque `pdfjs-dist` v6 usa
+`Promise.withResolvers`. Se añadieron 16 tests de regresión en
+`tests/roadmap.test.js` y uno más de preferencia de bloques completos en
+`tests/harness.test.js`: **`npm test` 169/169**, 0 fallos, ~2 s. `node --check`
+pasa en todos los archivos JS/MJS modificados o nuevos.
+
+### 12.2 Suite local completa, modelo por modelo
+
+Mismo runner, mismo prompt, mismo proveedor (`ollama`), una sola muestra por
+celda. Los tiempos son informativos: la máquina es una iGPU sin GPU dedicada y
+7,5 GB de RAM, con el modelo cargado bajo demanda.
+
+| Modelo | P01 | P02 | P03 | P04 | P05 | P06 |
+|---|---|---|---|---|---|---|
+| `lfm3-omni:2b` | ✓ 12.543 ms, 3,97 tok/s | ip ✓ 6.270 ms / web ✓ 15.046 ms, DuckDuckGo, sin forzar `toolChoice` | ✓ 4/4 turnos; recuerda nombre, clínica y servicios | ✓ 35,99 % del contexto, 93→6 mensajes, recuerda el dato | 75 / func 100 (JS y Python con sintaxis válida y casos funcionales correctos) | 83 / func 86 %, 3/3 bloques, 128.728 ms; único fallo funcional: no enlaza `script.js` |
+
+`lfm3-omni:2b` mantuvo su papel de línea base: respondió en español, llamó a
+`get_local_ip` y `web_search` sin empujones, conservó el historial y entregó
+HTML+CSS+JS. La penalización de P06 no fue de sintaxis: el HTML no incluía
+`<script src="script.js">`, aunque el bloque JS existía y era válido. Es una
+medición útil del validador de *wiring*, no un error del extractor.
+
+**Primera corrida de `deepseek-r1:1.5b`** (conservada como
+`canonico_local__local__deepseek-r1_1.5b_baseline_pre_merge`):
+
+| Modelo | P01 | P02 | P03 | P04 | P05 | P06 |
+|---|---|---|---|---|---|---|
+| `deepseek-r1:1.5b` (baseline) | ✓ 25.407 ms, 9,16 tok/s | ip ✗ / web ✗, 105.042 ms + 60.259 ms, ninguna llamada a tool ni siquiera con `toolChoice` forzado | ✓ 4/4 turnos, pero mezcla español e inglés y reformula los servicios | compact ✓ 93→6, pero responde «green» en vez de `verdeota-73` | 63 / func 0; JS con regex `\A` inválida y Python con `import exceptions` inexistente | 12 / func 0 %, solo bloque `html`, truncado dentro de `<style>` |
+
+La diferencia no es solo velocidad: `deepseek-r1:1.5b` respondió más rápido por
+token (9,16 tok/s) pero tardó el doble en P01 y **no ejecutó ninguna herramienta**
+en P02. En P03 y P04 el historial llegó correctamente al modelo (el harness
+compactó y sumarizó como en `lfm3`), así que la pérdida del dato clave es de
+seguimiento de instrucciones del modelo, no de memoria. En P05 y P06 los fallos
+son de sintaxis y de formato: no hay una lista quemada del harness que explique
+`\A` en JavaScript ni `import exceptions` en Python.
+
+Sí apareció un fallo real del harness: la continuación de P06 devolvió un HTML
+más completo que el inicial, con CSS y JS incrustados, pero `mergeBlocks()`
+conservaba siempre el primer bloque. El modelo no entregó los tres archivos, pero
+el harness tampoco aprovechó el material recuperable.
+
+### 12.3 P4: preferir bloques completos al fusionar (mejora derivada del E2E)
+
+`mergeBlocks()` eligía siempre el **primer** bloque de cada idioma. Ahora aplica
+una heurística puramente estructural —sin listas de dominios ni de modelos—:
+`</html>` para HTML, llaves balanceadas para CSS, y llaves, paréntesis y corchetes
+balanceados para JS. Solo se sustituye el bloque anterior cuando está truncado y
+el nuevo está completo; un reintento peor no reemplaza a uno bueno (la lección
+de la ronda 4). El cambio vive en `tests/utils/e2e-helpers.js` con su test en
+`tests/harness.test.js`, y `npm test` subió a **169/169**.
+
+`deepseek-r1:1.5b` se ejecutó de nuevo con la corrección; la primera corrida se
+conservó en `canonico_local__local__deepseek-r1_1.5b_baseline_pre_merge` y en
+`RESUMEN_DEEPSEEK.baseline.md`. `lfm3-omni:2b` no necesita rerun: su P06 no tuvo
+continuación (`continuacion: null`), por lo que la ruta modificada nunca se
+ejecutó en su caso.
+
+| `deepseek-r1:1.5b` | P01 | P02 | P03 | P04 | P05 | P06 |
+|---|---|---|---|---|---|---|
+| Baseline pre-P4 | ✓ 25.407 ms, 9,16 tok/s | ✗ / ✗ | ✓ 4/4, `memoria` parcial | compact ✓, `recuerda=false` | 63 / func 0 | 12 / func 0 %, `cssIncrustado=false`, `jsIncrustado=false` |
+| Final tras P4 | ✓ 18.660 ms, 11,61 tok/s | ✗ / ✗ (126.343 ms + 43.564 ms) | ✓ 4/4 pero `memoria=false` | compact ✓, `recuerda=true` | 63 / func 0 | **58 / func 29 %**, `cssIncrustado=true`, `jsIncrustado=true` |
+
+El modelo produjo **exactamente la misma continuación** (157 s, HTML con
+`</html>`, `<style>` y `<script>`). Antes se descartaba; ahora se reutiliza: el
+CSS incrustado puntúa 100 y el JS incrustado 37, con `eventListener` y
+`dom` correctos. `bloquesEncontrados` sigue siendo `["html"]` —el modelo no
+entregó bloques `css`/`js` separados— pero los archivos evaluados aprovechan el
+material real. La mejora es del harness, no una ilusión de puntuación: los
+casos funcionales `js_escucha_eventos` y `css_con_reglas` pasaron de `false` a
+`true`.
+
+### 12.4 Conclusiones comparativas
+
+| Dimensión | `lfm3-omni:2b` | `deepseek-r1:1.5b` |
+|---|---|---|
+| Velocidad P01 | 12.543 ms, 3,97 tok/s | 18.660 ms, 11,61 tok/s |
+| Tools (P02) | ✓ IP y web, sin forzar nada | ✗ ninguna llamada, ni con `toolChoice: "required"` |
+| Memoria (P03) | recuerda nombre, clínica y servicios | historial enviado; no recuerda, mezcla español/inglés/chino |
+| Compactación (P04) | 93→6, dato preservado | 93→6, dato preservado en el rerun |
+| Código (P05) | 75 / func 100 | 63 / func 0 (regex `\A`, `import exceptions`) |
+| Multipágina (P06) | 83 / func 86 %, 3 bloques | 58 / func 29 %, HTML con CSS/JS incrustados |
+
+- `lfm3-omni:2b` sigue siendo la línea base válida para la suite local: es más
+  lento por token, pero es el único que usa herramientas de forma autónoma,
+  mantiene el hilo en español y entrega los tres archivos con sintaxis válida.
+- `deepseek-r1:1.5b` es un caso extremo útil, no un sustituto: declara
+  `capabilities: tools` en `ollama show`, pero no emite `tool_calls` aunque el
+  runner fuerce `toolChoice`. Es un fallo de seguimiento de instrucciones del
+  modelo de 1,5 B, no del registro de herramientas ni del provider: el mismo
+  pipeline con `lfm3-omni:2b` llama a las tools sin empujones.
+- La compactación y el suministro de historial son correctos en ambos modelos
+  (93→6 mensajes y 35,99 % del contexto en los dos). Las respuestas erróneas
+  («green», chino) son del modelo: el resumen inyectado contiene `verdeota-73`.
+- El único defecto atribuible al harness fue la fusión de bloques; quedó
+  corregido y medido antes/después con la misma corrida del modelo.
+- El vídeo demo sigue sin transcribirse (no hay `faster-whisper`); no forma
+  parte de `--suite=local` y no bloquea esta comparación.
+
+### 12.5 Recomendaciones finales aplicadas y limpieza de compatibilidad
+
+| Mejora | Cambio verificable |
+|---|---|
+| Timeouts por tarea | `TimeoutPolicy.record()/get()` separan muestras por `modelo:tarea`; un tools de 100 s ya no infla el chat de 1 s, y `--suite=web-complex` puede subir su techo a 420 s. |
+| `firstBlock()` estricto | Un bloque `html` ya no se puntúa como JavaScript; el texto plano sin cercos sigue aceptándose. |
+| Targets inyectables | `--targets=modelo@url[@etiqueta]` y `--base-url=` sustituyen a las listas quemadas; `tokensFor()` usa la configuración local como default para etiquetas nuevas. |
+| Repeticiones y reproducibilidad | `--repeat`, `--temperature` y `--run-id`; la celda se reporta como mediana con rango min–max y las corridas crudas se guardan en `resultados.json`. |
+| Diagnóstico de tools | P02 registra `herramientasAnunciadas`, `toolsOfrecidos`, `hasTools` y `toolChoice` por intento: permite distinguir «no se ofreció» de «se ofreció y no se llamó». |
+| Fusión multipágina | `mergePathBlocks()` prefiere bloques completos y `blocksByPath()` conserva las seis rutas; `fenceBalance()` cuenta líneas de cerco, no coincidencias de texto. |
+| Completitud robusta | `isCompleteBlock()` ignora llaves dentro de literales y comentarios; P06 solo acepta un bloque estructuralmente cerrado. |
+| Checks de memoria inyectables | `--memory-checks=archivo.mjs` reemplaza las cuatro regex por defecto sin editar el runner. |
+| Compatibilidad eliminada | Desaparecen aliases y wrappers sin uso real: `askAgentText`, `askAIWithTools`, `askIAWithMCP`, `getSystemPromptEN/ES`, `recommendModels/recommendModel`, `PROJECT_CONFIG_LEGACY`, `VALIDADORES_POR_TIPO`, `MULTI_FILE_TEMPLATES.landing`, los aliases españoles de `generateMultiFile()`, `descripcion` en `listTaskTypes()` y las grafías legacy de tipos de tarea. Llamadores, tests y docs usan los nombres canónicos. |
+
+`getSystemPrompt(taskType, idioma)` sustituye a los dos wrappers por idioma; la
+cláusula de idioma de respuesta se añade en `chat`/`reasoning` para que el system
+prompt no fuerce español en una pregunta en inglés. `resolveValidators()` resuelve
+el validador por `taskType` cuando no hay preset, sin tabla hard-codeada en
+`enhancedAskAgent()`.
+
+### 12.6 Ronda final de validación (recomendaciones aplicadas)
+
+Corrida canónica completa con `--repeat=2 --temperature=0 --run-id=final` sobre
+`lfm3-omni:2b` local, después de todas las mejoras y la limpieza de alias. Los
+valores son medianas de dos ejecuciones; el rango de P01 se muestra en el
+resumen y todos los rangos quedan en `resultados.json`.
+
+| Prueba | Resultado |
+|---|---|
+| P01 | ✓ 5.194 ms [5.130–5.258], 9,63 tok/s |
+| P02 | ip ✓ 5.538 ms / web ✓ 9.496 ms (DuckDuckGo), sin forzar `toolChoice` |
+| P03 | ✓ 4/4 turnos; recuerda nombre, clínica y servicios |
+| P04 | compact ✓ 35,99 % del contexto, 93→6 mensajes, recuerda el dato |
+| P05 | 75 / func 100 (JS y Python válidos y funcionales) |
+| P06 | 83 / func 57 %, 3/3 bloques `html,css,js`, 116.640 ms |
+
+La puntuación de calidad de P06 se mantuvo en 83 y los tres bloques siguen
+presentes. La funcionalidad bajó de 86 % a 57 % respecto a la corrida de la
+sección 12.2 porque el JS usa `querySelector('form')`, `input` y `button` en vez
+de IDs: fallaban `js_referencia_ids`, `ids_coinciden` y `enlaza_js`. En aquel
+momento se atribuyó a variación del modelo; la ronda 6 (§12.7) demostró que los
+dos primeros eran **falsos negativos del harness**. Solo `enlaza_js` sigue siendo
+fallo del modelo: el HTML de esa respuesta no incluye `<script src="script.js">`.
+
+Estado de esta ronda: artefactos en
+`tests/e2e/resultados_por_modelo/`, resúmenes en `RESUMEN_LFM3.md`,
+`RESUMEN_LFM3_FINAL__final.md`, `RESUMEN_DEEPSEEK.md` y
+`RESUMEN_DEEPSEEK.baseline.md`.
+
+### 12.7 Ronda 6: tres modelos locales, fallos del modelo frente a fallos del harness
+
+Se evaluaron tres perfiles distintos con condiciones idénticas:
+`--suite=local --repeat=1 --temperature=0 --run-id=eval-local` (antes) y
+`--run-id=eval-local2` (después), un modelo cargado a la vez por RAM.
+
+| Modelo | Perfil | P01 | P02 | P03 | P04 | P05 antes → después | P06 antes → después |
+|---|---|---|---|---|---|---|---|
+| `lfm3-omni:2b` | baseline | ✓ 9,7 s → 9,0 s (5,2→5,6 tok/s) | ip ✓ / web ✓ | ✓, recuerda | compact ✓, recuerda | 75 / 100 → 75 / 100 | 83 / 57 % → 83 / **86 %** |
+| `deepseek-r1:1.5b` | razonamiento | ✓ 28,4 s → 26,0 s (10,1→11,0 tok/s) | ip ✗ / web ✗ | turnos ✓, sin memoria | compact ✓, olvida | 75 / 0 → 75 / 0 | 43 / 29 % → **56 / 57 %**, JS rescatado |
+| `qwen2.5-coder:3b` | código | ✓ 13,2 s → 12,1 s (3,7→4,1 tok/s) | ip ✓ / web ✓ | ✓, recuerda | compact ✓, recuerda | 88 / 25 → **100 / 100** | 87 / 100 → 87 / 100 |
+
+#### Fallos atribuidos al harness (corregidos y verificados)
+
+| Síntoma observado | Causa real | Corrección | Evidencia antes → después |
+|---|---|---|---|
+| lfm3 P06 funcional 57 % con JS correcto | `validateLandingWiring()` solo reconocía IDs (`getElementById`, `#id`) | Acepta ID, clase, etiqueta y atributo; checks renombrados a `js_referencia_dom` / `selectores_coinciden` | 2/7 checks → 4/7; funcional 57 % → 86 % con el mismo código y la misma calidad 83 |
+| qwen P05 JS inválido por 23 `console.log` truncados | Los ejemplos de uso se pegaban al final de la función y rompían la sintaxis | `stripTrailingTopLevelCalls()` en `repararRespuesta()`, aplicado en `postProcess` y al puntuar | Reparar el artefacto antiguo da **byte a byte** el código nuevo (2.554→230 chars); sintaxis y funcionalidad 0 → 100 |
+| qwen P05 Python funcional 50 % | `leer_archivo()` devuelve `readlines()` (lista de líneas) y el driver solo aceptaba `str` | `as_text()` normaliza `str`/`list`/`tuple` | Mismo código de 610 chars: funcionalidad 50 % → 100 % |
+| deepseek P06 sin JS (`js=null`) | `extractEmbeddedAssets()` exigía `</script>`; el modelo se cortó dentro de una regex | Captura el `<script>` sin cierre y marca `jsTruncado` | JS de 3.413 chars rescatado del artefacto anterior; calidad 43 → 56, funcionalidad 29 % → 57 % |
+
+Además, `trailingOpenFence()` detecta cercos abiertos cuando la paridad de ```
+engaña (dos bloques abiertos seguidos) y `repararRespuesta()` los cierra sin
+perder la señal de truncamiento.
+
+#### Fallos atribuidos al modelo (no los arregla el harness)
+
+- **deepseek P02**: ofrece `get_local_ip` y `web_search`, e incluso fuerza
+  `toolChoice`, pero nunca emite `tool_calls`. El runner lo distingue con
+  `herramientasAnunciadas`, `toolsOfrecidos`, `hasTools` y `toolChoice` por intento.
+- **deepseek P05**: ambos bloques se cortan a mitad de sentencia (`return`,
+  `os mode='r'`). No hay Ejemplos que recortar: la reparación no puede inventar
+  el resto. La suite `quality` (con `enhancedAskAgent`) es la vía de corrección,
+  no la suite `local` de baseline.
+- **deepseek P03/P04**: responde y compacta, pero no conserva el dato ni el
+  nombre; es fallo de memoria del modelo.
+- **lfm3 P06 `enlaza_js=false`**: el HTML generado no contiene
+  `<script src="script.js">`; el harness no debe inyectarlo.
+- **deepseek P06 `js_escucha_eventos=false`**: el JS rescatado define
+  `validarContraseña()` pero no registra ningún `addEventListener` ni `on*`.
+
+`npm test` 176/176 y `node --check` limpio. Resúmenes de esta ronda:
+`RESUMEN_EVAL_LFM3__eval-local2.md`, `RESUMEN_EVAL_DEEPSEEK__eval-local2.md` y
+`RESUMEN_EVAL_QWEN_CODER__eval-local2.md`; los crudos de `eval-local` y
+`eval-local2` están en `tests/e2e/resultados_por_modelo/`.
+
+### 12.8 Tercera mejora derivada: replay, reintento acotado y diagnóstico estructurado
+
+Tras la ronda 6 quedaban tres preguntas sin respuesta mecanizada: ¿las mejoras
+vinieron del modelo o del scorer?, ¿se puede compensar un corte de tokens sin
+alterar los baselines? y ¿quién falla realmente, el modelo o el harness? Se
+añadió una capacidad para cada una, sin tocar el core.
+
+#### Replay de artefactos (`--replay`)
+
+`node tests/e2e/run_canonical.mjs --replay=dir1,dir2 --output=RESUMEN_REPLAY.md
+--run-id=eval-local` vuelve a puntuar los `resultados.json` guardados con las
+reglas actuales. No llama a ningún modelo ni usa red: `runReplay()` hace un
+early return en `main()` antes de `selectTargets()`. Escribe
+`tests/e2e/RESUMEN_REPLAY__<runid>.md` y
+`resultados_por_modelo/resumen_replay_<runid>.json`, con calidad antes → ahora,
+funcional antes → ahora, diferencias de checks y señales de truncamiento.
+
+Sobre los seis artefactos de `eval-local` + `eval-local2` reprodujo exactamente
+el efecto de las correcciones (y confirmó que `eval-local2` ya era idempotente):
+
+| Modelo | Prueba | Antes → ahora |
+|---|---|---|
+| `lfm3-omni:2b` | P06 funcional | 57 % → **86 %** (+`js_referencia_dom`, +`selectores_coinciden`) |
+| `qwen2.5-coder:3b` | P05 JS funcional | 0 → **100** (seis casos recuperados) |
+| `qwen2.5-coder:3b` | P05 Python funcional | 50 → **100** (`archivo_existente`) |
+| `deepseek-r1:1.5b` | P06 calidad / funcional | 43 → **56** / 29 % → **57 %** (JS rescatado) |
+
+Esto cierra la duda abierta en §12.6: el mismo texto antiguo, re-puntuado sin
+regenerarlo, produce la puntuación nueva. La mejora es del harness, no de una
+variación del modelo.
+
+#### Reintento por truncamiento (`--retry-truncation`, opt-in)
+
+`callAgent()` reconstruye la configuración por intento y, solo para tareas
+`code`, puede hacer un segundo intento con `2× maxTokens` (tope 8192). La
+decisión está en `debeReintentarPorTruncamiento()`
+(`tests/utils/e2e-helpers.js`): habilitado, primer intento, señales presentes y
+techo que pueda crecer; cualquier otra combinación devuelve `null`. Las señales
+unan `diagnostics.respuestaTruncada` del proveedor con
+`detectarTruncamiento()` sobre el texto devuelto, porque el `postProcess` puede
+cerrar un cerco antes de reportar el corte. Cada intento tiene su propio reloj
+para que un primer intento lento no aborte el segundo. La bandera está
+desactivada por defecto y se registra en `metadata.retryTruncation` y en el
+resumen Markdown.
+
+Corrida real `eval-retry` con deepseek (`--retry-truncation`, temperatura 0):
+P01 ✓ 28.920 ms, P02 ip✗/web✗, P03 ✓ sin memoria, P04 compact/olvida, P05
+63 % / func 0 %, P06 56 % / func 57 % (`truncado=js`). El reintento **no se
+disparó**: el JS terminó en `E2E global timeout` y el Python era código
+malformado (`os mode='r'`), no un corte; `detectarTruncamiento()` devolvió
+`{truncado:false, senales:[]}` para ambos. Es el comportamiento esperado: no se
+gasta un segundo intento cuando no hay señal de corte. La política está cubierta
+por tests unitarios (habilitación, señales vacías, segundo intento, tope 8192 y
+techo ya superior al tope).
+
+#### Diagnóstico estructurado (`diagnostico.json`)
+
+`tests/utils/e2e-diagnostico.js` exporta `diagnosticarP02()`,
+`diagnosticarP05()`, `diagnosticarP06()`, `buildDiagnostico()` y
+`resumirDiagnostico()`. Cada corrida escribe `diagnostico.json` junto a
+`resultados.json` y añade una sección al resumen. Cada entrada tiene `prueba`,
+`sub`, `check`, `clasificacion` (`modelo`/`harness`), `senal`, `detalle` y
+`tipo`. `tipo: "fallo"` cuenta para el resumen; `tipo: "accion"` documenta una
+reparación del harness y **no** se contabiliza como fallo del modelo.
+
+En `eval-retry` el diagnóstico dio 8 fallos (8 del modelo, 0 del harness) y 2
+acciones del harness: `sin_tool_calls` en P02, cortes y sintaxis inválida en
+P05, y `js_truncado` / `js_rescatado` / `sin_enlace_js` en P06. Así, la frase
+«el modelo falló» deja de depender de leer artefactos a mano.
+
+#### Verificación y estado
+
+`npm test` 180/180, `node --check` limpio en todos los JS/MJS tocados. Nuevos
+artefactos: `RESUMEN_REPLAY__eval-local.md`,
+`resultados_por_modelo/resumen_replay_eval-local.json` y
+`canonico_local__eval-retry__local__deepseek-r1_1.5b/` (con `diagnostico.json`).
+Incluido en la release v0.5.0; la medición se hizo sobre `1f4ca57`.
+
+### 12.9 Cuarta mejora derivada: descomposición de tareas en pasos pequeños
+
+La petición era que el harness pudiera pedir al modelo que una tarea grande se
+resolviera en pasos pequeños y detallados, sin degradar las respuestas de código.
+Se añadió como **opt-in** en la capa de harness, no en el core:
+
+- `getDecompositionPrompt(language, { visible, maxSteps, template })` en
+  `src/utils/system-prompts-en.js` construye el protocolo en inglés o español.
+  Cada paso exige `goal`, `input`, `action`, `expected result` y `verification`.
+  El modo por defecto es **interno**: el modelo planifica y verifica, pero no
+  imprime el plan.
+- `addSystemInstruction(messages, instruction)` en `src/utils/task-enhancer.js`
+  fusiona la instrucción en el último mensaje `system` sin duplicados.
+- `enhancedAskAgent()` acepta `decomposeIntoTasks`, `maxSteps`, `showSteps`,
+  `stepTemplate` y `stepTemplateId`. El resultado expone
+  `stepDecomposition: { enabled, showSteps, maxSteps, templateId, promptChars }`
+  y registra `step_decomposition_internal` o `step_decomposition_visible` en
+  `mejorasAplicadas`.
+- `createCacheKey()` incluye las nuevas opciones; una función `stepTemplate` se
+  identifica por su nombre o por `stepTemplateId`, no por su cuerpo.
+- El runner canónico añade `--decompose-steps`, `--max-steps=N` y `--show-steps`.
+  Solo afectan a la corrida `quality` y se registran en `metadata` y en el
+  resumen Markdown. Por defecto siguen desactivados.
+
+El modo visible existe para `chat`/`reasoning`. En `code`/`web` se mantiene el
+plan interno porque los validadores esperan solo código: imprimir el plan
+contaminaría la salida y reduciría la puntuación. Para tareas muy grandes, el
+siguiente nivel sería orquestar `planificar → ejecutar paso → validar`, con un
+`validarPaso` inyectable; eso cambia el número de llamadas y no se activó en la
+suite canónica.
+
+`npm test` 184/184 y `node --check` limpio. Incluido en la release v0.5.0; la
+medición se hizo sobre `1f4ca57`.
+
+### 12.10 Quinta mejora derivada: métricas, archivo único y continuación acotada
+
+Implementación de `PLAN_MEJORAS_HARNESS.md` (R1–R7), siempre sin alterar los
+baselines cuando los flags están apagados:
+
+- **R4/R5 (observabilidad):** `normalizeUsagePayload()` y `mergeUsageSamples()`
+  exponen `usage.timing.{loadDurationMs,promptEvalDurationMs,evalDurationMs}` a
+  partir de los nanosegundos nativos de Ollama. `createStreamedTextCollector()`
+  guarda `chars`, un `preview` de 512 caracteres y `truncatedBy` (`"tokens"` por
+  `finish_reason: length`, `"transport"` por abort) sin cambiar el contrato del
+  `onTextDelta` del llamador.
+- **R2 (archivo único):** `validateSelfContainedWeb()` detecta `<link
+  rel=stylesheet>`, `<script src>`, `url(...)` y URLs absolutas. El namespace
+  SVG y los `data:` / `blob:` / `#` no cuentan como dependencias. El preset
+  `webSelfContained` lo registra como validador `web`. `requireSelfContained`
+  añade el campo `selfContained` y una columna en el resumen del runner.
+- **R3 (continuación acotada):** `shouldContinueWeb()` sólo actúa en `web`, una
+  vez y con señales de corte; `createContinuationMessages()` reconstruye el turno
+  sin mensajes `tool`; `repairContinuationJoin()` elimina cercos, duplicados
+  verificados y fragmentos de etiqueta partidos por el corte;
+  `normalizeRoleForm()` convierte `role="form"` en `<form>` real cuando no hay
+  uno. `mergeContinuationUsage()` conserva el consumo del primer intento.
+  El flag `--continue-web` usa `--max-continuation-tokens=N` (3072 por defecto).
+- **R6 (API en inglés):** `enhancedAskAgent()` añade `diagnostics`,
+  `appliedImprovements` y `attempts` como alias del mismo objeto/array que
+  `diagnosticos`, `mejorasAplicadas` e `intentos`. `createCacheKey()` incluye los
+  flags nuevos para que dos corridas con distinta política no compartan caché.
+- **R7 (perfil de runtime):** `runtime-profile.js` resuelve capacidades sin leer
+  nombres de modelo: `provider.runtime` → detectores registrados → señales
+  observadas → defaults por adaptador. `AgentSession` lo resuelve al construirse
+  y lo refresca con `setProvider()`; `profileModel()` y `runtimeProfiling.probe`
+  son opcionales. `taskType` elige un default semántico de razonamiento y cada
+  adaptador lo traduce a su campo de cableado (`think` en Ollama nativo).
+  `isQwen35()` / `resolveThinkOption()` se eliminaron sin alias de compatibilidad.
+  El perfilador explícito (`src/utils/model-profiler.js`,
+  `tools/profile-model.mjs`) ejecuta siete sondas acotadas, guarda las medidas y
+  genera `guidance.system`; `parseRuntimeProfile()` lo carga en `runtimeProfile`
+  o `provider.runtime` y el harness lo aplica una sola vez. No corre en `npm test`.
+
+**Medición (detalle en `tests/e2e/RESUMEN_MEJORAS_MEDICION.md`):**
+
+- `npm test` **215/215** (31 tests nuevos, incluidos los del perfilador, puente
+  textual, guías filtradas y estrategia web),
+  `node --check` y `git diff --check` limpios.
+- Replay de 3 modelos: P06 de lfm3 **57 → 86** funcional; P06 de deepseek
+  **43 → 56** calidad y **29 → 57** funcional; P05 JS de qwen2.5-coder
+  **75 → 100** calidad y **0 → 100** funcional; P05 python **50 → 100**
+  funcional. Ninguna corrida empeoró.
+- Artefactos de la comparación: LFM3 (score 65) cierra `</html>` pero **sí
+  depende** de `style.css`/`script.js`; el validador nuevo lo detecta donde el
+  rubric antiguo decía `noExternalUrls: true`. Qwen crudo (score 80 con el
+  falso positivo SVG excluido) no cierra `html`/`body`; la continuación lo deja
+  en **95**, con etiquetas balanceadas, `<form>`, `<script>`, 5 labels y 8
+  secciones, a coste de 2.288 tokens y 884.744 ms adicionales.
+- Smoke real con flags activados (`--suite=quality`, `lfm3-omni:2b`): 75% ·
+  func 100%, 0 fallos; metadata registra `requireSelfContained: true`,
+  `continueWeb: true` y `maxContinuationTokens: 3072`.
+
+La suite local completa no se repitió con generación nueva: la primera respuesta
+de la landing con Qwen ya tardó ~28 min. La comparación de modelos sigue en
+`tests/e2e/RESUMEN_LANDING_COMPARISON.md`. Publicado en v0.5.0; medición sobre `1f4ca57`.

@@ -108,6 +108,42 @@ export function trimRepeatedTail(texto = "") {
   return { text: valor, repetido: false };
 }
 
+const TOP_LEVEL_CALL = /^(?:console\.(?:log|info|warn|error|debug)|print|assert)\s*\(/;
+const ES_COMENTARIO = /^\s*(?:\/\/|#|\/\*|\*)/;
+
+/**
+ * Quita llamadas de ejemplo en la raíz (`console.log`, `print`, `assert`) que
+ * los modelos añaden después de la función pedida. Suelen quedar truncadas y
+ * convierten en inválido un código que sí cumple. Nunca toca llamadas dentro de
+ * funciones (van indentadas) ni sentencias que no sean ejemplos.
+ *
+ * @param {string} [texto]
+ * @returns {{text: string, removidas: number}}
+ */
+export function stripTrailingTopLevelCalls(texto = "") {
+  const valor = String(texto ?? "");
+  const lineas = valor.split(/\r?\n/);
+  let inicio = -1;
+  for (let indice = 0; indice < lineas.length; indice += 1) {
+    if (TOP_LEVEL_CALL.test(lineas[indice])) {
+      inicio = indice;
+      break;
+    }
+  }
+  if (inicio < 0) return { text: valor, removidas: 0 };
+
+  const cola = lineas.slice(inicio);
+  const soloEjemplos = cola.every((linea) => (
+    !linea.trim() || TOP_LEVEL_CALL.test(linea) || ES_COMENTARIO.test(linea) || /^\s*\)?\s*;?\s*$/.test(linea)
+  ));
+  if (!soloEjemplos) return { text: valor, removidas: 0 };
+
+  // El encabezado "Ejemplos de uso:" es parte del bloque que se descarta.
+  while (inicio > 0 && ES_COMENTARIO.test(lineas[inicio - 1])) inicio -= 1;
+  const removidas = lineas.slice(inicio).filter((linea) => linea.trim()).length;
+  return { text: lineas.slice(0, inicio).join("\n").replace(/\s+$/, ""), removidas };
+}
+
 /**
  * Los modelos que alcanzan su techo repiten un fragmento DENTRO de una
  * palabra (`ToggleToggleToggleToggle`). Solo se detecta: reescribir el
@@ -182,20 +218,38 @@ export function balanceLlaves(texto = "") {
 }
 
 /**
+ * Detecta un cerco abierto aunque el número de líneas ``` sea par: el modelo
+ * puede abrir dos bloques seguidos (```html … ```js …) y cortarse antes de
+ * cerrar el segundo. La paridad sola daba falso negativo en ese caso.
+ *
+ * @param {string} [texto]
+ * @returns {boolean}
+ */
+export function trailingOpenFence(texto = "") {
+  const lineas = String(texto || "").trimEnd().split(/\r?\n/);
+  for (let indice = lineas.length - 1; indice >= 0; indice -= 1) {
+    if (!FENCE_LINE.test(lineas[indice])) continue;
+    return /^\s*```[\w-]+/.test(lineas[indice]);
+  }
+  return false;
+}
+
+/**
  * Señales genéricas de que la salida fue cortada por el límite de tokens.
  * None is conclusive alone; they are returned to the caller for a retry decision.
  *
  * @param {string} [texto]
- * @param {object} [options] `repetido`, `tokenRepetido`, `incompleta`.
+ * @param {object} [options] `repetido`, `tokenRepetido`, `incompleta`, `ejemplos`.
  * @returns {{truncado: boolean, senales: string[]}}
  */
 export function detectarTruncamiento(texto = "", options = {}) {
-  const { repetido = false, tokenRepetido = false, incompleta = false } = options;
+  const { repetido = false, tokenRepetido = false, incompleta = false, ejemplos = false } = options;
   const senales = [];
-  if (fenceBalance(texto) === 1) senales.push("cerco_sin_cerrar");
+  if (fenceBalance(texto) === 1 || trailingOpenFence(texto)) senales.push("cerco_sin_cerrar");
   if (repetido) senales.push("bucle_repeticion");
   if (tokenRepetido) senales.push("identificador_repetido");
   if (incompleta) senales.push("declaracion_incompleta");
+  if (ejemplos) senales.push("ejemplos_recortados");
   // El desequilibrio de llaves es universal en los lenguajes con bloques y no
   // depende de la etiqueta concreta que use el llamador.
   if (balanceLlaves(texto)) senales.push("llaves_sin_cerrar");
@@ -238,6 +292,12 @@ export function repararRespuesta(texto = "", options = {}) {
     reparaciones.push("repeticion_recortada");
   }
 
+  const sinEjemplos = stripTrailingTopLevelCalls(resultado);
+  if (sinEjemplos.removidas) {
+    resultado = sinEjemplos.text;
+    reparaciones.push(`ejemplos_eliminados:${sinEjemplos.removidas}`);
+  }
+
   const tokenRepetido = detectarIdentificadorRepetido(resultado).repetido;
 
   const sinCola = dropIncompleteTail(resultado);
@@ -258,8 +318,9 @@ export function repararRespuesta(texto = "", options = {}) {
     repetido: sinRepeticion.repetido,
     tokenRepetido,
     incompleta: sinCola.incompleta,
+    ejemplos: sinEjemplos.removidas > 0,
   });
-  if (fenceBalance(resultado) === 1) {
+  if (fenceBalance(resultado) === 1 || trailingOpenFence(resultado)) {
     resultado = `${resultado.replace(/\s+$/, "")}\n\`\`\``;
     reparaciones.push("cerco_cerrado");
   }
@@ -273,10 +334,12 @@ export default {
   unwrapTag,
   stripPreamble,
   trimRepeatedTail,
+  stripTrailingTopLevelCalls,
   detectarIdentificadorRepetido,
   dropIncompleteTail,
   dropDuplicateBlocks,
   balanceLlaves,
+  trailingOpenFence,
   detectarTruncamiento,
   repararRespuesta,
 };

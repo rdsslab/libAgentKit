@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VetLife - Clínica Veterinaria de Confianza</title>
+    
+    <!-- Enlace a CSS -->
+    <link rel="stylesheet" href="style.css">
+
+    <!-- Iconos (FontAwesome CDN para demostración) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+    <!-- Header / Navegación -->
+    <header class="main-header">
+        <div class="container header-container">
+            <a href="#" class="logo" aria-label="VetLife Inicio">
+                <i class="fa-solid fa-paw"></i> Vet<span class="text-accent">Life</span>
+            </a>
+            
+            <!-- Botón Menú Móvil -->
+            <button class="mobile-menu-btn" id="menuBtn" aria-label="Abrir menú">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+
+            <nav class="main-nav" id="navbar">
+                <ul class="nav-list">
+                    <li><a href="#inicio" class="active">Inicio</a></li>
+                    <li><a href="#servicios">Servicios</a></li>
+                    <li><a href="#nosotros">Nosotros</a></li>
+                    <li><a href="#contacto" class="btn-nav">Agendar Cita</a></li>
+                </ul>
+            </nav>
+
+            <!-- Barra de búsqueda (Decorativa) -->
+            <div class="search-container">
+                <form action="#" method="GET" role="search">
+                    <input type="text" placeholder="Buscar servicios..." aria-label="Buscar en la clínica">
+                    <button type="submit"><i class="fa-solid fa-magnifying-glass"></i></button>
+                </form>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hero Section -->
+    <section id="inicio" class="hero-section">
+        <div class="container hero-content">
+            <h1>Cuidamos de tu mejor amigo con amor y ciencia</h1>
+            <p>Especialistas en medicina veterinaria, cirugía y rehabilitación. Tu tranquilidad es nuestra prioridad.</p>
+            
+            <!-- Formulario Rápido -->
+            <div class="quick-booking">
+                <form id="heroForm" action="#" method="POST">
+                    <div class="input-group">
+                        <label for="petName">Nombre del mascota</label>
+                        <input type="text" name="nombre_pet" id="petName" required placeholder="Ej. Max">
+                    </div>
+                    <div class="input-group">
+                        <label for="serviceType">Servicio</label>
+                        <select name="servicio" id="serviceType">
+                            <option value="">Selecciona una opción...</option>
+                            <option value="consulta">Consulta General</option>
+                            <option value="vacunas">Vacunación</option>
+                            <option value="cirugia">Cirugía</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn-primary btn-hero">

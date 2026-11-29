@@ -1,0 +1,211 @@
+{
+  "date": "2026-11-29T00:37:46.080Z",
+  "conditions": {
+    "brief": "identical for both models",
+    "providerAdapter": "ollama-native",
+    "baseUrl": "http://127.0.0.1:11434",
+    "temperature": 0.2,
+    "topP": 0.9,
+    "seed": 42,
+    "maxTokens": 6144,
+    "contextTokens": 16384,
+    "think": false,
+    "streaming": true,
+    "decomposition": "disabled",
+    "webSearch": "disabled",
+    "autoCorrect": "disabled"
+  },
+  "results": [
+    {
+      "model": "lfm3-omni:2b-q8_0",
+      "label": "LFM3 Omni 2B (Q8_0)",
+      "ok": true,
+      "wallMs": 223334,
+      "attempts": 1,
+      "usage": {
+        "promptTokens": 875,
+        "completionTokens": 1796,
+        "totalTokens": 2671,
+        "reportedTokensPerSecond": 8.05,
+        "providerTimingMs": 223035,
+        "context": {
+          "used_tokens": 2671,
+          "limit_tokens": 16384,
+          "used_percent": 16.3,
+          "estimated": false
+        }
+      },
+      "effectiveTokensPerSecond": 8.04,
+      "html": {
+        "bytes": 5619,
+        "lines": 161,
+        "headings": {
+          "h1": 1,
+          "h2": 7,
+          "h3": 3
+        },
+        "sections": 7,
+        "styleBlocks": 0,
+        "scriptBlocks": 1,
+        "mediaQueries": 0,
+        "cssVariables": 0,
+        "inlineSvg": 1,
+        "formLabels": 4,
+        "ariaLabels": 5,
+        "externalUrls": [],
+        "checks": {
+          "doctype": true,
+          "langEs": true,
+          "viewport": true,
+          "singleH1": true,
+          "sections": true,
+          "cssVariables": false,
+          "mediaQueries": false,
+          "inlineSvg": true,
+          "palette": false,
+          "reducedMotion": false,
+          "numberedServices": true,
+          "formLabels": true,
+          "skipLink": false,
+          "focusVisible": false,
+          "ariaLabels": true,
+          "noExternalUrls": true,
+          "noLoremIpsum": true,
+          "noFrameworks": true,
+          "embeddedCss": false,
+          "embeddedJs": true
+        },
+        "objectiveScore": 65
+      },
+      "diagnostics": {
+        "taskType": "web",
+        "intent": {
+          "taskType": "web",
+          "language": "es",
+          "source": "caller",
+          "confidence": "explicit",
+          "scores": {}
+        },
+        "idiomaEfectivo": "es",
+        "stepDecomposition": {
+          "enabled": false,
+          "showSteps": false,
+          "maxSteps": 8,
+          "templateId": "default",
+          "promptChars": 0
+        },
+        "mejorasAplicadas": [
+          "system_prompt_web_es",
+          "fewshot_html"
+        ],
+        "finishReason": null,
+        "answerWasTruncated": false,
+        "reparacionesAplicadas": []
+      },
+      "artifacts": {
+        "html": "tests/e2e/resultados_por_modelo/landing_comparison/lfm3-omni-2b-q8_0/index.html",
+        "response": "tests/e2e/resultados_por_modelo/landing_comparison/lfm3-omni-2b-q8_0/response.txt",
+        "provider": "tests/e2e/resultados_por_modelo/landing_comparison/lfm3-omni-2b-q8_0/provider.json"
+      }
+    },
+    {
+      "model": "qwen3.5:4b",
+      "label": "Qwen3.5 4B (Q4_K_M)",
+      "ok": true,
+      "wallMs": 1673379,
+      "streamedChars": 23694,
+      "attempts": 1,
+      "usage": {
+        "promptTokens": 862,
+        "completionTokens": 6144,
+        "totalTokens": 7006,
+        "reportedTokensPerSecond": 3.67,
+        "providerTimingMs": 1673054,
+        "context": {
+          "used_tokens": 7006,
+          "limit_tokens": 16384,
+          "used_percent": 42.76,
+          "estimated": false
+        }
+      },
+      "effectiveTokensPerSecond": 3.67,
+      "html": {
+        "bytes": 23740,
+        "lines": 657,
+        "headings": {
+          "h1": 1,
+          "h2": 5,
+          "h3": 5
+        },
+        "sections": 5,
+        "styleBlocks": 1,
+        "scriptBlocks": 0,
+        "mediaQueries": 10,
+        "cssVariables": 11,
+        "inlineSvg": 1,
+        "formLabels": 0,
+        "ariaLabels": 9,
+        "externalUrls": [
+          "http://www.w3.org/2000/svg"
+        ],
+        "checks": {
+          "doctype": true,
+          "langEs": true,
+          "viewport": true,
+          "singleH1": true,
+          "sections": false,
+          "cssVariables": true,
+          "mediaQueries": true,
+          "inlineSvg": true,
+          "palette": true,
+          "reducedMotion": false,
+          "numberedServices": true,
+          "formLabels": false,
+          "skipLink": true,
+          "focusVisible": true,
+          "ariaLabels": true,
+          "noExternalUrls": false,
+          "noLoremIpsum": true,
+          "noFrameworks": true,
+          "embeddedCss": true,
+          "embeddedJs": false
+        },
+        "objectiveScore": 75
+      },
+      "diagnostics": {
+        "taskType": "web",
+        "intent": {
+          "taskType": "web",
+          "language": "es",
+          "source": "caller",
+          "confidence": "explicit",
+          "scores": {}
+        },
+        "idiomaEfectivo": "es",
+        "stepDecomposition": {
+          "enabled": false,
+          "showSteps": false,
+          "maxSteps": 8,
+          "templateId": "default",
+          "promptChars": 0
+        },
+        "mejorasAplicadas": [
+          "system_prompt_web_es",
+          "fewshot_html",
+          "reparacion_determinista:cerco_cerrado",
+          "truncamiento_detectado:cerco_sin_cerrar"
+        ],
+        "finishReason": null,
+        "answerWasTruncated": true,
+        "reparacionesAplicadas": [
+          "cerco_cerrado"
+        ]
+      },
+      "artifacts": {
+        "html": "tests/e2e/resultados_por_modelo/landing_comparison/qwen3-5-4b/index.html",
+        "response": "tests/e2e/resultados_por_modelo/landing_comparison/qwen3-5-4b/response.txt",
+        "provider": "tests/e2e/resultados_por_modelo/landing_comparison/qwen3-5-4b/provider.json"
+      }
+    }
+  ]
+}

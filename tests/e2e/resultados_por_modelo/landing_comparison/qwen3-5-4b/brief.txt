@@ -1,0 +1,28 @@
+Crea una landing page de una sola página para "Nodo Sur", estudio de ingeniería de software con sede en Quito que diseña y construye sistemas críticos para empresas de LATAM.
+
+Entrega un único archivo index.html completo (desde <!doctype html> hasta </html>) con HTML, CSS y JavaScript embebidos. Sin frameworks, sin Bootstrap/Tailwind, sin librerías externas, sin fuentes remotas, sin imágenes externas y sin placeholders "lorem ipsum". Usa SVG inline o CSS para cualquier elemento gráfico.
+
+Dirección visual (evita el aspecto SaaS genérico):
+- Estilo editorial-técnico: cuadrícula sutil, reglas finas, numeración de secciones en monoespaciado, jerarquía tipográfica agresiva y asimetría controlada.
+- Paleta: tinta casi negra #101418, papel cálido #F3F0E8, acento verde ácido #C7F464 y acento terracota #D96C4A. Sin degradados brillantes ni tarjetas redondeadas por defecto.
+- El hero debe sentirse como una portada de revista técnica, no como un banner de plantilla: titular grande, subcopia concreta, dos CTA y un panel lateral tipo "estado del sistema" con métricas reales y un diagrama de nodos en SVG.
+
+Contenido obligatorio (redactado en español, con copy específico, no genérico):
+1. Header fijo con marca, navegación y CTA "Agendar diagnóstico".
+2. Hero con titular, subcopia, CTA primario y secundario, y panel de métricas/diagrama.
+3. Franja de confianza con 4 nombres de clientes ficticios en tipografía, no logos de stock.
+4. Servicios: 3 bloques numerados 01/02/03 (Arquitectura y backend, Producto digital, Integraciones y datos) con entregables concretos.
+5. Proceso: 4 pasos en línea de tiempo con duraciones.
+6. Caso de estudio destacado con antes/después y 3 métricas.
+7. Testimonio con nombre, cargo y empresa ficticia.
+8. Modelos de trabajo (no precios genéricos): "Squad dedicado", "Proyecto cerrado", "Auditoría exprés".
+9. CTA final con formulario accesible (nombre, empresa, correo, mensaje) y consentimiento.
+10. Footer con contacto, enlaces y nota legal.
+
+Requisitos técnicos y de accesibilidad:
+- HTML semántico, meta viewport, lang="es", skip link, etiquetas en todos los campos, aria-label donde haga falta, estados :focus-visible.
+- Responsive real de 320px a 1440px con al menos dos media queries.
+- Respeta prefers-reduced-motion.
+- El JavaScript debe ser mínimo y útil: menú móvil, validación del formulario y año dinámico en el footer; sin animaciones dependientes de librerías.
+
+Devuelve SOLO un bloque de código Markdown con el HTML completo. No escribas explicaciones, títulos ni texto fuera del bloque.

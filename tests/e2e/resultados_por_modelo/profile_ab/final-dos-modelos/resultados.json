@@ -1,0 +1,919 @@
+{
+  "lfm3-omni:2b": {
+    "profile": {
+      "schemaVersion": 1,
+      "generatedAt": "2026-11-29T11:48:36.541Z",
+      "generator": {
+        "name": "@rdsslab/agentkit/model-profiler",
+        "version": "0.4.0"
+      },
+      "source": "probe",
+      "adapter": "ollama-native",
+      "model": "lfm3-omni:2b",
+      "hiddenReasoning": false,
+      "reasoning": {
+        "mode": "unknown",
+        "chars": 0,
+        "confidence": "medium"
+      },
+      "tools": {
+        "nativeToolCall": false,
+        "confidence": "medium"
+      },
+      "output": {
+        "strictJson": true,
+        "exactFormat": true,
+        "selfContainedWeb": true,
+        "completeCode": true
+      },
+      "context": {
+        "shortRangeRecall": true
+      },
+      "streaming": {
+        "observedDeltas": true,
+        "streamedChars": 142
+      },
+      "measurements": {
+        "reasoning": {
+          "ok": true,
+          "durationMs": 7805,
+          "hiddenReasoning": false,
+          "chars": 0,
+          "visibleChars": 142,
+          "streamedChars": 142,
+          "confidence": "medium"
+        },
+        "json": {
+          "ok": true,
+          "durationMs": 3586,
+          "strictJson": true,
+          "confidence": "high",
+          "preview": "{\"summary\": \"The user requested a JSON object with exactly two keys: 'summary' and 'confidence', containing no markdown or commentary.\", \"confidence\": 1}"
+        },
+        "instruction": {
+          "ok": true,
+          "durationMs": 1179,
+          "exactFormat": true,
+          "confidence": "high",
+          "preview": "READY"
+        },
+        "tools": {
+          "ok": true,
+          "durationMs": 5365,
+          "nativeToolCall": false,
+          "confidence": "medium",
+          "attempts": 1,
+          "preview": "PROBE-EXACTLY"
+        },
+        "web": {
+          "ok": true,
+          "durationMs": 74311,
+          "selfContained": true,
+          "closedDocument": false,
+          "hasForm": true,
+          "problems": [],
+          "confidence": "medium"
+        },
+        "code": {
+          "ok": true,
+          "durationMs": 5857,
+          "completeFunction": true,
+          "confidence": "medium",
+          "preview": "```javascript\nfunction isValidEmail(email) {\n  const regex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/;\n  return regex.test(email);\n}\n```"
+        },
+        "context": {
+          "ok": true,
+          "durationMs": 1784,
+          "shortRangeRecall": true,
+          "confidence": "high",
+          "preview": "ALFA-731"
+        }
+      },
+      "guidance": {
+        "system": [
+          "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog.",
+          "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+        ],
+        "suffix": ""
+      },
+      "confidence": {
+        "overall": "complete"
+      },
+      "generatedFrom": "2026-11-29T11:46:56.651Z",
+      "reason": null
+    },
+    "baseline": {
+      "json": {
+        "puntuacion": 100,
+        "checks": {
+          "jsonValido": true,
+          "sinFences": true,
+          "clavesCorrectas": true
+        },
+        "error": null,
+        "duracionMs": 6377,
+        "texto": "{\"ok\": true, \"temas\": [\"A\", \"B\"]}",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 44,
+          "completion_tokens": 15,
+          "total_tokens": 59,
+          "tokens_per_second": 10.75,
+          "timing_ms": 6115,
+          "timing": {
+            "loadDurationMs": 4276.41,
+            "promptEvalDurationMs": 436.99,
+            "evalDurationMs": 1395.03
+          },
+          "context": {
+            "used_tokens": 59,
+            "limit_tokens": 128000,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "instruction": {
+        "puntuacion": 100,
+        "checks": {
+          "respuestaExacta": true
+        },
+        "error": null,
+        "duracionMs": 1167,
+        "texto": "LISTO",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 31,
+          "completion_tokens": 3,
+          "total_tokens": 34,
+          "tokens_per_second": 16.14,
+          "timing_ms": 582,
+          "timing": {
+            "loadDurationMs": 0.59,
+            "promptEvalDurationMs": 390.11,
+            "evalDurationMs": 185.91
+          },
+          "context": {
+            "used_tokens": 34,
+            "limit_tokens": 128000,
+            "used_percent": 0.03,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "tools": {
+        "puntuacion": 50,
+        "checks": {
+          "herramientaLlamada": false,
+          "valorDevuelto": true
+        },
+        "error": null,
+        "duracionMs": 6966,
+        "texto": "HOLA-987",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 667,
+          "completion_tokens": 24,
+          "total_tokens": 691,
+          "tokens_per_second": 13.11,
+          "timing_ms": 4993,
+          "timing": {
+            "loadDurationMs": 1.14,
+            "promptEvalDurationMs": 2904.05,
+            "evalDurationMs": 2079.03
+          },
+          "context": {
+            "used_tokens": 691,
+            "limit_tokens": 128000,
+            "used_percent": 0.54,
+            "estimated": false
+          },
+          "rounds": 2
+        }
+      },
+      "web": {
+        "puntuacion": 33,
+        "checks": {
+          "sinDependencias": true,
+          "cierraHtml": false,
+          "tieneFormulario": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45012,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "code": {
+        "puntuacion": 100,
+        "checks": {
+          "funcionPresente": true,
+          "tieneReturn": true,
+          "sintaxisValida": true
+        },
+        "error": null,
+        "duracionMs": 2515,
+        "texto": "```javascript\nfunction duplicar(a) {\n  return a * 2;\n}\n```",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 37,
+          "completion_tokens": 19,
+          "total_tokens": 56,
+          "tokens_per_second": 10.81,
+          "timing_ms": 2358,
+          "timing": {
+            "loadDurationMs": 1.62,
+            "promptEvalDurationMs": 476.02,
+            "evalDurationMs": 1757.87
+          },
+          "context": {
+            "used_tokens": 56,
+            "limit_tokens": 128000,
+            "used_percent": 0.04,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "context": {
+        "puntuacion": 100,
+        "checks": {
+          "recuerdaCodigo": true
+        },
+        "error": null,
+        "duracionMs": 1993,
+        "texto": "GAMMA-552",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 60,
+          "completion_tokens": 6,
+          "total_tokens": 66,
+          "tokens_per_second": 12.52,
+          "timing_ms": 986,
+          "timing": {
+            "loadDurationMs": 1.06,
+            "promptEvalDurationMs": 486.72,
+            "evalDurationMs": 479.4
+          },
+          "context": {
+            "used_tokens": 66,
+            "limit_tokens": 128000,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "profiled": {
+      "json": {
+        "puntuacion": 100,
+        "checks": {
+          "jsonValido": true,
+          "sinFences": true,
+          "clavesCorrectas": true
+        },
+        "error": null,
+        "duracionMs": 2545,
+        "texto": "{\n  \"ok\": true,\n  \"temas\": [\"red\", \"blue\"]\n}",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 95,
+          "completion_tokens": 19,
+          "total_tokens": 114,
+          "tokens_per_second": 10.99,
+          "timing_ms": 2533,
+          "timing": {
+            "loadDurationMs": 2.53,
+            "promptEvalDurationMs": 790.09,
+            "evalDurationMs": 1728.22
+          },
+          "context": {
+            "used_tokens": 114,
+            "limit_tokens": 128000,
+            "used_percent": 0.09,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "instruction": {
+        "puntuacion": 100,
+        "checks": {
+          "respuestaExacta": true
+        },
+        "error": null,
+        "duracionMs": 1986,
+        "texto": "LISTO",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 82,
+          "completion_tokens": 3,
+          "total_tokens": 85,
+          "tokens_per_second": 15.36,
+          "timing_ms": 994,
+          "timing": {
+            "loadDurationMs": 0.88,
+            "promptEvalDurationMs": 786.21,
+            "evalDurationMs": 195.25
+          },
+          "context": {
+            "used_tokens": 85,
+            "limit_tokens": 128000,
+            "used_percent": 0.07,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "tools": {
+        "puntuacion": 50,
+        "checks": {
+          "herramientaLlamada": false,
+          "valorDevuelto": true
+        },
+        "error": null,
+        "duracionMs": 9610,
+        "texto": "HOLA-987",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 759,
+          "completion_tokens": 24,
+          "total_tokens": 783,
+          "tokens_per_second": 11.81,
+          "timing_ms": 6704,
+          "timing": {
+            "loadDurationMs": 2.27,
+            "promptEvalDurationMs": 4527.62,
+            "evalDurationMs": 2161.23
+          },
+          "context": {
+            "used_tokens": 783,
+            "limit_tokens": 128000,
+            "used_percent": 0.61,
+            "estimated": false
+          },
+          "rounds": 2
+        }
+      },
+      "web": {
+        "puntuacion": 33,
+        "checks": {
+          "sinDependencias": true,
+          "cierraHtml": false,
+          "tieneFormulario": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45006,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "code": {
+        "puntuacion": 100,
+        "checks": {
+          "funcionPresente": true,
+          "tieneReturn": true,
+          "sintaxisValida": true
+        },
+        "error": null,
+        "duracionMs": 2722,
+        "texto": "```javascript\nfunction duplicar(a) {\n  return a * 2;\n}\n```",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 88,
+          "completion_tokens": 19,
+          "total_tokens": 107,
+          "tokens_per_second": 11,
+          "timing_ms": 2656,
+          "timing": {
+            "loadDurationMs": 2.43,
+            "promptEvalDurationMs": 823.13,
+            "evalDurationMs": 1726.59
+          },
+          "context": {
+            "used_tokens": 107,
+            "limit_tokens": 128000,
+            "used_percent": 0.08,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "context": {
+        "puntuacion": 100,
+        "checks": {
+          "recuerdaCodigo": true
+        },
+        "error": null,
+        "duracionMs": 2627,
+        "texto": "GAMMA-552",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 6,
+          "total_tokens": 117,
+          "tokens_per_second": 12.48,
+          "timing_ms": 1294,
+          "timing": {
+            "loadDurationMs": 1.88,
+            "promptEvalDurationMs": 805.9,
+            "evalDurationMs": 480.7
+          },
+          "context": {
+            "used_tokens": 117,
+            "limit_tokens": 128000,
+            "used_percent": 0.09,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "average": {
+      "before": 81,
+      "after": 81,
+      "delta": 0
+    }
+  },
+  "qwen3.5:4b": {
+    "profile": {
+      "schemaVersion": 1,
+      "generatedAt": "2026-11-29T12:08:20.422Z",
+      "generator": {
+        "name": "@rdsslab/agentkit/model-profiler",
+        "version": "0.4.0"
+      },
+      "source": "probe",
+      "adapter": "ollama-native",
+      "model": "qwen3.5:4b",
+      "hiddenReasoning": true,
+      "reasoning": {
+        "mode": "hidden",
+        "chars": 370,
+        "confidence": "high"
+      },
+      "tools": {
+        "nativeToolCall": false,
+        "confidence": "medium"
+      },
+      "output": {
+        "strictJson": true,
+        "exactFormat": true,
+        "selfContainedWeb": true,
+        "completeCode": true
+      },
+      "context": {
+        "shortRangeRecall": true
+      },
+      "streaming": {
+        "observedDeltas": false,
+        "streamedChars": 0
+      },
+      "measurements": {
+        "reasoning": {
+          "ok": true,
+          "durationMs": 48785,
+          "hiddenReasoning": true,
+          "chars": 370,
+          "visibleChars": 0,
+          "streamedChars": 0,
+          "confidence": "high"
+        },
+        "json": {
+          "ok": true,
+          "durationMs": 4550,
+          "strictJson": true,
+          "confidence": "high",
+          "preview": "{\"summary\": \"\", \"confidence\": 0}"
+        },
+        "instruction": {
+          "ok": true,
+          "durationMs": 2172,
+          "exactFormat": true,
+          "confidence": "high",
+          "preview": "READY"
+        },
+        "tools": {
+          "ok": true,
+          "durationMs": 12707,
+          "nativeToolCall": false,
+          "confidence": "medium",
+          "attempts": 1,
+          "preview": "PROBE-EXACTLY"
+        },
+        "web": {
+          "ok": true,
+          "durationMs": 197203,
+          "selfContained": true,
+          "closedDocument": false,
+          "hasForm": false,
+          "problems": [],
+          "confidence": "medium"
+        },
+        "code": {
+          "ok": true,
+          "durationMs": 12971,
+          "completeFunction": true,
+          "confidence": "medium",
+          "preview": "```javascript\nfunction isValidEmail(email) {\n  const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  return emailRegex.test(email);\n}\n```"
+        },
+        "context": {
+          "ok": true,
+          "durationMs": 5602,
+          "shortRangeRecall": true,
+          "confidence": "high",
+          "preview": "ALFA-731"
+        }
+      },
+      "guidance": {
+        "system": [
+          "For short non-reasoning tasks, answer directly and do not spend the output budget on hidden deliberation.",
+          "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog.",
+          "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+        ],
+        "suffix": ""
+      },
+      "confidence": {
+        "overall": "complete"
+      },
+      "generatedFrom": "2026-11-29T12:03:36.428Z",
+      "reason": null
+    },
+    "baseline": {
+      "json": {
+        "puntuacion": 33,
+        "checks": {
+          "jsonValido": false,
+          "sinFences": true,
+          "clavesCorrectas": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45001,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "instruction": {
+        "puntuacion": 0,
+        "checks": {
+          "respuestaExacta": false
+        },
+        "error": null,
+        "duracionMs": 18261,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 116,
+          "chunks": 27,
+          "detected": true
+        },
+        "usage": {
+          "prompt_tokens": 28,
+          "completion_tokens": 32,
+          "total_tokens": 60,
+          "tokens_per_second": 4.07,
+          "timing_ms": 9842,
+          "timing": {
+            "loadDurationMs": 2.04,
+            "promptEvalDurationMs": 1538.11,
+            "evalDurationMs": 7854.54
+          },
+          "context": {
+            "used_tokens": 60,
+            "limit_tokens": 262144,
+            "used_percent": 0.02,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "tools": {
+        "puntuacion": 0,
+        "checks": {
+          "herramientaLlamada": false,
+          "valorDevuelto": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45006,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "web": {
+        "puntuacion": 33,
+        "checks": {
+          "sinDependencias": true,
+          "cierraHtml": false,
+          "tieneFormulario": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45001,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "code": {
+        "puntuacion": 0,
+        "checks": {
+          "funcionPresente": false,
+          "tieneReturn": false,
+          "sintaxisValida": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45003,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "context": {
+        "puntuacion": 0,
+        "checks": {
+          "recuerdaCodigo": false
+        },
+        "error": null,
+        "duracionMs": 34652,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 255,
+          "chunks": 56,
+          "detected": true
+        },
+        "usage": {
+          "prompt_tokens": 58,
+          "completion_tokens": 64,
+          "total_tokens": 122,
+          "tokens_per_second": 4,
+          "timing_ms": 18137,
+          "timing": {
+            "loadDurationMs": 9.7,
+            "promptEvalDurationMs": 1821.44,
+            "evalDurationMs": 15983.01
+          },
+          "context": {
+            "used_tokens": 122,
+            "limit_tokens": 262144,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "profiled": {
+      "json": {
+        "puntuacion": 100,
+        "checks": {
+          "jsonValido": true,
+          "sinFences": true,
+          "clavesCorrectas": true
+        },
+        "error": null,
+        "duracionMs": 7606,
+        "texto": "{\"ok\": true, \"temas\": [\"programación\", \"desarrollo web\"]}",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 116,
+          "completion_tokens": 20,
+          "total_tokens": 136,
+          "tokens_per_second": 4.02,
+          "timing_ms": 7592,
+          "timing": {
+            "loadDurationMs": 0.8,
+            "promptEvalDurationMs": 2611.93,
+            "evalDurationMs": 4972.88
+          },
+          "context": {
+            "used_tokens": 136,
+            "limit_tokens": 262144,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "instruction": {
+        "puntuacion": 100,
+        "checks": {
+          "respuestaExacta": true
+        },
+        "error": null,
+        "duracionMs": 4256,
+        "texto": "LISTO",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 105,
+          "completion_tokens": 3,
+          "total_tokens": 108,
+          "tokens_per_second": 6.04,
+          "timing_ms": 3214,
+          "timing": {
+            "loadDurationMs": 1.21,
+            "promptEvalDurationMs": 2710.78,
+            "evalDurationMs": 496.79
+          },
+          "context": {
+            "used_tokens": 108,
+            "limit_tokens": 262144,
+            "used_percent": 0.04,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "tools": {
+        "puntuacion": 50,
+        "checks": {
+          "herramientaLlamada": false,
+          "valorDevuelto": true
+        },
+        "error": null,
+        "duracionMs": 25779,
+        "texto": "HOLA-987",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 1259,
+          "completion_tokens": 38,
+          "total_tokens": 1297,
+          "tokens_per_second": 4.16,
+          "timing_ms": 23713,
+          "timing": {
+            "loadDurationMs": 2.84,
+            "promptEvalDurationMs": 14233.8,
+            "evalDurationMs": 9418.34
+          },
+          "context": {
+            "used_tokens": 1297,
+            "limit_tokens": 262144,
+            "used_percent": 0.49,
+            "estimated": false
+          },
+          "rounds": 2
+        }
+      },
+      "web": {
+        "puntuacion": 33,
+        "checks": {
+          "sinDependencias": true,
+          "cierraHtml": false,
+          "tieneFormulario": false
+        },
+        "error": "wall-clock timeout after 45000ms",
+        "duracionMs": 45002,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "code": {
+        "puntuacion": 100,
+        "checks": {
+          "funcionPresente": true,
+          "tieneReturn": true,
+          "sintaxisValida": true
+        },
+        "error": null,
+        "duracionMs": 8456,
+        "texto": "```javascript\nfunction duplicar(num) {\n  return num * 2;\n}\n```",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 110,
+          "completion_tokens": 22,
+          "total_tokens": 132,
+          "tokens_per_second": 4.11,
+          "timing_ms": 8376,
+          "timing": {
+            "loadDurationMs": 2.64,
+            "promptEvalDurationMs": 2678.14,
+            "evalDurationMs": 5352.76
+          },
+          "context": {
+            "used_tokens": 132,
+            "limit_tokens": 262144,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "context": {
+        "puntuacion": 100,
+        "checks": {
+          "recuerdaCodigo": true
+        },
+        "error": null,
+        "duracionMs": 7674,
+        "texto": "GAMMA-552",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 135,
+          "completion_tokens": 8,
+          "total_tokens": 143,
+          "tokens_per_second": 4.43,
+          "timing_ms": 5375,
+          "timing": {
+            "loadDurationMs": 1.87,
+            "promptEvalDurationMs": 3558.44,
+            "evalDurationMs": 1807.48
+          },
+          "context": {
+            "used_tokens": 143,
+            "limit_tokens": 262144,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "average": {
+      "before": 11,
+      "after": 81,
+      "delta": 70
+    }
+  }
+}

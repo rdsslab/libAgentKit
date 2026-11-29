@@ -1,0 +1,495 @@
+{
+  "metadata": {
+    "fecha": "2026-11-28T12:29:40.475Z",
+    "coreVersion": "0.4.0",
+    "commit": "1f4ca57",
+    "node": "v24.21.0",
+    "presets": [
+      "chat",
+      "code",
+      "web",
+      "longContext",
+      "reasoning"
+    ],
+    "suite": "local",
+    "modo": "real",
+    "provider": "ollama",
+    "repetitions": 2,
+    "temperature": 0,
+    "runId": "final"
+  },
+  "target": {
+    "label": "local",
+    "model": "lfm3-omni:2b",
+    "baseUrl": "http://localhost:11434"
+  },
+  "pruebas": {
+    "p01": {
+      "exito": true,
+      "duracionMs": 5130,
+      "tokensPorSegundo": 9.55,
+      "respuesta": "React es una biblioteca de JavaScript que permite crear interfaces de usuario interactivas y dinámicas en aplicaciones web. Sirve como un framework para construir componentes reutilizables y gestionar el flujo de datos en aplicaciones modernas.",
+      "error": null,
+      "systemPromptEnviado": true,
+      "config": {
+        "model": "lfm3-omni:2b",
+        "baseUrl": "http://localhost:11434",
+        "taskType": "chat",
+        "presetTaskType": "chat",
+        "maxTokens": 512,
+        "timeoutMs": 105639,
+        "temperature": 0,
+        "top_p": 0.9,
+        "top_k": 40,
+        "repeat_penalty": 1.1,
+        "num_ctx": 8192,
+        "toolChoice": null
+      }
+    },
+    "p02": {
+      "exito": true,
+      "ip": {
+        "exito": true,
+        "duracionMs": 6070,
+        "ipEsperada": "192.168.100.129",
+        "herramientaLlamada": true,
+        "herramientaOk": true,
+        "respuestaIncluyeIp": true,
+        "herramientasAnunciadas": [
+          "get_local_ip"
+        ],
+        "toolsOfrecidos": [
+          "get_local_ip"
+        ],
+        "toolChoiceForzado": false,
+        "respuesta": "192.168.100.129",
+        "ejecuciones": [
+          {
+            "tool": "get_local_ip",
+            "toolName": "get_local_ip",
+            "ok": true,
+            "deduplicated": false,
+            "arguments": {},
+            "result": {
+              "ok": true,
+              "ip": "192.168.100.129"
+            }
+          }
+        ],
+        "intentos": [
+          {
+            "duracionMs": 6070,
+            "exito": true,
+            "herramientasAnunciadas": [
+              "get_local_ip"
+            ],
+            "toolsOfrecidos": [
+              "get_local_ip"
+            ],
+            "hasTools": true,
+            "toolChoice": null,
+            "toolChoiceForzado": false,
+            "error": null
+          }
+        ],
+        "error": null,
+        "config": {
+          "model": "lfm3-omni:2b",
+          "baseUrl": "http://localhost:11434",
+          "taskType": "tools",
+          "presetTaskType": "chat",
+          "maxTokens": 384,
+          "timeoutMs": 189228,
+          "temperature": 0,
+          "top_p": 0.9,
+          "top_k": 40,
+          "repeat_penalty": 1.1,
+          "num_ctx": 8192,
+          "toolChoice": null
+        }
+      },
+      "web": {
+        "exito": true,
+        "duracionMs": 10046,
+        "datoEsperado": "Quito",
+        "herramientaLlamada": true,
+        "herramientaOk": true,
+        "resultadosContienenDato": true,
+        "respuestaContieneDato": true,
+        "herramientasAnunciadas": [
+          "web_search"
+        ],
+        "toolsOfrecidos": [
+          "web_search"
+        ],
+        "usedWeb": true,
+        "webQuery": "capital of Ecuador",
+        "webSource": "duckduckgo",
+        "toolChoiceForzado": false,
+        "respuesta": "Quito (https://en.wikipedia.org/wiki/Quito)",
+        "resultadosWeb": [
+          {
+            "title": "Quito - Wikipedia",
+            "url": "https://en.wikipedia.org/wiki/Quito",
+            "snippet": "Quito is the political and cultural center of Ecuador as the country's major governmental, administrative, and cultural institutions are within the city. The majority of transnational companies with a presence in Ecuador are headquartered there."
+          },
+          {
+            "title": "Quito - Wikipedia, la enciclopedia libre",
+            "url": "https://es.wikipedia.org/wiki/Quito",
+            "snippet": "Quito, oficialmente San Francisco de Quito, es la capital de la República del Ecuador . Asimismo, es la capital de la provincia de Pichincha y cabecera cantonal del Distrito Metropolitano de Quito."
+          },
+          {
+            "title": "Ecuador - Wikipedia",
+            "url": "https://en.wikipedia.org/wiki/Ecuador",
+            "snippet": "The country's capital is Quito, and the largest city is Guayaquil. The land that comprises modern-day Ecuador was once home to several groups of indigenous peoples that were gradually incorporated into the Inca Empire during the 15th century."
+          }
+        ],
+        "ejecuciones": [
+          {
+            "tool": "web_search",
+            "toolName": "web_search",
+            "ok": true,
+            "deduplicated": false,
+            "arguments": {
+              "query": "capital of Ecuador"
+            },
+            "result": {
+              "ok": true,
+              "source": "duckduckgo",
+              "results": [
+                {
+                  "title": "Quito - Wikipedia",
+                  "url": "https://en.wikipedia.org/wiki/Quito",
+                  "snippet": "Quito is the political and cultural center of Ecuador as the country's major governmental, administrative, and cultural institutions are within the city. The majority of transnational companies with a presence in Ecuador are headquartered there."
+                },
+                {
+                  "title": "Quito - Wikipedia, la enciclopedia libre",
+                  "url": "https://es.wikipedia.org/wiki/Quito",
+                  "snippet": "Quito, oficialmente San Francisco de Quito, es la capital de la República del Ecuador . Asimismo, es la capital de la provincia de Pichincha y cabecera cantonal del Distrito Metropolitano de Quito."
+                },
+                {
+                  "title": "Ecuador - Wikipedia",
+                  "url": "https://en.wikipedia.org/wiki/Ecuador",
+                  "snippet": "The country's capital is Quito, and the largest city is Guayaquil. The land that comprises modern-day Ecuador was once home to several groups of indigenous peoples that were gradually incorporated into the Inca Empire during the 15th century."
+                }
+              ],
+              "note": "",
+              "query": "capital of Ecuador",
+              "content": "WEB SEARCH RESULTS (duckduckgo, automatica):\n1. Quito - Wikipedia\n   https://en.wikipedia.org/wiki/Quito\n   Quito is the political and cultural center of Ecuador as the country's major governmental, administrative, and cultural institutions are within the city. The majority of transnational companies with a presence in Ecuador are headquartered there.\n2. Quito - Wikipedia, la enciclopedia libre\n   https://es.wikipedia.org/wiki/Quito\n   Quito, oficialmente San Francisco de Quito, es la capital de la República del Ecuador . Asimismo, es la capital de la provincia de Pichincha y cabecera cantonal del Distrito Metropolitano de Quito.\n3. Ecuador - Wikipedia\n   https://en.wikipedia.org/wiki/Ecuador\n   The country's capital is Quito, and the largest city is Guayaquil. The land that comprises modern-day Ecuador was once home to several groups of indigenous peoples that were gradually incorporated into the Inca Empire during the 15th century.\n\nUse these results to answer and cite the source (title or URL). Do not claim you lack internet access: the data is here. If they do not answer the question, say so."
+            }
+          }
+        ],
+        "intentos": [
+          {
+            "duracionMs": 10046,
+            "exito": true,
+            "herramientasAnunciadas": [
+              "web_search"
+            ],
+            "toolsOfrecidos": [
+              "web_search"
+            ],
+            "hasTools": true,
+            "toolChoice": null,
+            "toolChoiceForzado": false,
+            "error": null
+          }
+        ],
+        "error": null,
+        "config": {
+          "model": "lfm3-omni:2b",
+          "baseUrl": "http://localhost:11434",
+          "taskType": "tools",
+          "presetTaskType": "chat",
+          "maxTokens": 384,
+          "timeoutMs": 203407,
+          "temperature": 0,
+          "top_p": 0.9,
+          "top_k": 40,
+          "repeat_penalty": 1.1,
+          "num_ctx": 8192,
+          "toolChoice": null
+        }
+      }
+    },
+    "p03": {
+      "exito": true,
+      "historialEnviado": true,
+      "recuerdaNombre": true,
+      "recuerdaClinica": true,
+      "recuerdaServicios": true,
+      "turnos": [
+        {
+          "usuario": "Mi nombre es María y tengo una clínica veterinaria llamada Patitas Felices.",
+          "respuesta": "¡Hola María! Me alegra conocer a ti y a tu clínica, Patitas Felices. ¿En qué puedo ayudarte hoy?",
+          "exito": true,
+          "duracionMs": 3183,
+          "error": null
+        },
+        {
+          "usuario": "Atendemos perros, gatos, aves y conejos. Ofrecemos consultas, cirugías y hospitalización.",
+          "respuesta": "¡Perfecto! Eso suena como un servicio completo para todos los animales. ¿Hay algo en particular que necesites ayuda hoy?",
+          "exito": true,
+          "duracionMs": 3704,
+          "error": null
+        },
+        {
+          "usuario": "¿Puedes recordar cuál es mi nombre y el nombre de mi clínica?",
+          "respuesta": "¡Claro! Mi nombre es María y mi clínica se llama Patitas Felices.",
+          "exito": true,
+          "duracionMs": 2983,
+          "error": null
+        },
+        {
+          "usuario": "¿Qué servicios ofrecemos en la clínica?",
+          "respuesta": "En nuestra clínica ofrecemos consultas, cirugías y hospitalización para perros, gatos, aves y conejos.",
+          "exito": true,
+          "duracionMs": 4123,
+          "error": null
+        }
+      ]
+    },
+    "p04": {
+      "exito": true,
+      "compactionTriggered": true,
+      "compaction": {
+        "triggered": true,
+        "thresholdPercent": 25,
+        "contextLimit": 16384,
+        "estimatedTokens": 5897,
+        "usedPercent": 35.99,
+        "before": 93,
+        "after": 6,
+        "strategy": "summary"
+      },
+      "recuerdaDato": true,
+      "respuesta": "Verdeota-73",
+      "error": null
+    },
+    "p05": {
+      "exito": true,
+      "puntuacionMedia": 75,
+      "funcionalMedia": 100,
+      "funcionalOk": true,
+      "salidas": {
+        "javascript": {
+          "exito": true,
+          "duracionMs": 4546,
+          "calidad": {
+            "checks": {
+              "tieneContenido": true,
+              "tieneComentarios": false,
+              "noPlaceholders": true,
+              "noExplicacion": true
+            },
+            "puntuacion": 75,
+            "sintaxis": {
+              "valida": true,
+              "error": null
+            },
+            "funcional": {
+              "soportado": true,
+              "ok": true,
+              "puntuacion": 100,
+              "casos": [
+                {
+                  "name": "email_valido",
+                  "passed": true,
+                  "detail": "devolvió true"
+                },
+                {
+                  "name": "email_con_punto_y_tag",
+                  "passed": true,
+                  "detail": "devolvió true"
+                },
+                {
+                  "name": "sin_arroba",
+                  "passed": true,
+                  "detail": "devolvió false"
+                },
+                {
+                  "name": "sin_dominio_punto",
+                  "passed": true,
+                  "detail": "devolvió false"
+                },
+                {
+                  "name": "vacio",
+                  "passed": true,
+                  "detail": "devolvió false"
+                },
+                {
+                  "name": "con_espacio",
+                  "passed": true,
+                  "detail": "devolvió false"
+                }
+              ]
+            }
+          },
+          "codigo": "function isValidEmail(email) {\n  const re = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  return re.test(email);\n}",
+          "error": null,
+          "systemPromptEnviado": true
+        },
+        "python": {
+          "exito": true,
+          "duracionMs": 6615,
+          "calidad": {
+            "checks": {
+              "tieneContenido": true,
+              "tieneComentarios": false,
+              "noPlaceholders": true,
+              "noExplicacion": true
+            },
+            "puntuacion": 75,
+            "sintaxis": {
+              "valida": true,
+              "error": null
+            },
+            "funcional": {
+              "soportado": true,
+              "ok": true,
+              "puntuacion": 100,
+              "casos": [
+                {
+                  "name": "archivo_existente",
+                  "passed": true,
+                  "detail": "devolvió 'contenido de prueba\\n'"
+                },
+                {
+                  "name": "archivo_ausente",
+                  "passed": true,
+                  "detail": "devolvió 'Error: El archivo no fue encontrado.'"
+                }
+              ]
+            }
+          },
+          "codigo": "def leer_archivo(ruta):\n    try:\n        with open(ruta, 'r') as f:\n            return f.read()\n    except FileNotFoundError:\n        return \"Error: El archivo no fue encontrado.\"\n    except Exception as e:\n        return f\"Error: {e}\"",
+          "error": null,
+          "systemPromptEnviado": true
+        }
+      }
+    },
+    "p06": {
+      "exito": true,
+      "duracionMs": 116471,
+      "continuacion": {
+        "faltantes": [
+          "js"
+        ],
+        "ok": true,
+        "duracionMs": 18197,
+        "maxTokens": 1800,
+        "texto": "```js\ndocument.addEventListener('DOMContentLoaded', function() {\n  const form = document.querySelector('form');\n  const input = document.querySelector('input');\n  const button = document.querySelector('button');\n\n  form.addEventListener('submit', function(e) {\n    e.preventDefault();\n    const email = input.value.trim();\n    if (!email) {\n      alert('Por favor, introduzca un correo electrónico válido.');\n      return;\n    }\n    const pattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n    if (!pattern.test(email)) {\n      alert('El correo electrónico no es válido.');\n      return;\n    }\n    alert('Correo electrónico válido. ¡Enviar!');\n  });\n\n  button.addEventListener('click', function() {\n    alert('Botón activado.');\n  });\n});\n```",
+        "error": null
+      },
+      "funcional": {
+        "soportado": true,
+        "ok": false,
+        "puntuacion": 57,
+        "casos": [
+          {
+            "name": "html_con_formulario",
+            "passed": true,
+            "detail": ""
+          },
+          {
+            "name": "js_escucha_eventos",
+            "passed": true,
+            "detail": ""
+          },
+          {
+            "name": "js_referencia_ids",
+            "passed": false,
+            "detail": "0 IDs referenciados"
+          },
+          {
+            "name": "ids_coinciden",
+            "passed": false,
+            "detail": "todos existen"
+          },
+          {
+            "name": "enlaza_css",
+            "passed": true,
+            "detail": ""
+          },
+          {
+            "name": "enlaza_js",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "css_con_reglas",
+            "passed": true,
+            "detail": ""
+          }
+        ]
+      },
+      "bloquesEncontrados": [
+        "html",
+        "css",
+        "js"
+      ],
+      "archivosEvaluados": {
+        "html": true,
+        "css": true,
+        "js": true,
+        "cssIncrustado": false,
+        "jsIncrustado": false
+      },
+      "calidad": {
+        "html": {
+          "checks": {
+            "doctype": true,
+            "html": true,
+            "head": true,
+            "body": true,
+            "header": true,
+            "form": true,
+            "linkCSS": true,
+            "linkJS": false,
+            "accesible": true,
+            "cssSeparado": true,
+            "jsSeparado": true
+          },
+          "puntuacion": 91
+        },
+        "css": {
+          "checks": {
+            "body": true,
+            "hover": true,
+            "mediaQuery": false,
+            "variables": true,
+            "boxSizing": true,
+            "hexColor": true,
+            "transicion": false,
+            "noHTML": true
+          },
+          "puntuacion": 75
+        },
+        "js": {
+          "checks": {
+            "eventListener": true,
+            "dom": true,
+            "funcion": false,
+            "validacion": true,
+            "noJQuery": true,
+            "noHTML": true
+          },
+          "puntuacion": 83,
+          "sintaxis": {
+            "valida": true,
+            "error": null
+          }
+        }
+      },
+      "puntuacionMedia": 83,
+      "codigo": {
+        "html": "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n    <header>\n        <nav>\n            <a href=\"#\" class=\"logo\">Clínica Veterinaria</a>\n            <ul class=\"nav-links\">\n                <li><a href=\"#home\">Información</a></li>\n                <li><a href=\"#services\">Servicios</a></li>\n                <li><a href=\"#contact\">Contacto</a></li>\n            </ul>\n        </nav>\n    </header>\n\n    <main>\n        <section id=\"home\">\n            <h1>Bienvenidos a nuestra Clínica Veterinaria</h1>\n            <p>Ofrecemos cuidados de alta calidad para tu animal de mascota.</p>\n            <form id=\"veterinarianForm\">\n                <div class=\"form-group\">\n                    <label for=\"name\">Nombre:</label>\n                    <input type=\"text\" id=\"name\" name=\"name\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"email\">Correo:</label>\n                    <input type=\"email\" id=\"email\" name=\"email\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"phone\">Teléfono:</label>\n                    <input type=\"tel\" id=\"phone\" name=\"phone\" required>\n                </div>\n                <button type=\"submit\" class=\"submit-btn\">Solicitar Consultación</button>\n            </form>\n        </section>\n\n        <section id=\"services\">\n            <h2>Servicios</h2>\n            <ul>\n                <li><a href=\"#\">Chequeo Médico</a></li>\n                <li><a href=\"#\">Vacunación</a></li>\n                <li><a href=\"#\">Examen Fisico</a></li>\n                <li><a href=\"#\">Análisis de Sangre</a></li>\n                <li><a href=\"#\">Terapia Física</a></li>\n            </ul>\n        </section>\n\n        <section id=\"contact\">\n            <h2>Contacto</h2>\n            <form id=\"contactForm\">\n                <div class=\"form-group\">\n                    <label for=\"name\">Nombre:</label>\n                    <input type=\"text\" id=\"name\" name=\"name\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"email\">Correo:</label>\n                    <input type=\"email\" id=\"email\" name=\"email\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"phone\">Teléfono:</label>\n                    <input type=\"tel\" id=\"phone\" name=\"phone\" required>\n                </div>\n                <button type=\"submit\" class=\"submit-btn\">Enviar Consulta</button>\n            </form>\n        </section>\n    </main>\n\n    <footer>\n        <p>&copy; 2024 Clínica Veterinaria. Todos los derechos reservados.</p>\n    </footer>\n</body>\n</html>",
+        "css": ":root {\n    --primary-color: #4a5568;\n    --secondary-color: #e9e9e9;\n    --text-color: #333;\n    --button-color: #4a5568;\n}\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    margin: 0;\n    font-family: Arial, sans-serif;\n    background-color: #f8f9fa;\n    color: var(--text-color);\n}\n\nheader {\n    background-color: var(--primary-color);\n    color: #fff;\n    padding: 1.5rem 2rem;\n    text-align: center;\n}\n\nnav {\n    margin: 0;\n    padding: 0 1rem;\n}\n\nnav ul {\n    list-style: none;\n    display: flex;\n    justify-content: center;\n    gap: 1.5rem;\n}\n\nnav a {\n    color: #fff;\n    text-decoration: none;\n    font-size: 1.1rem;\n}\n\nnav a:hover {\n    text-decoration: underline;\n}\n\nmain {\n    padding: 2rem;\n}\n\nsection {\n    margin-bottom: 2rem;\n}\n\nh1, h2 {\n    margin: 0 0 1rem 0;\n}\n\nform {\n    display: flex;\n    flex-direction: column;\n    gap: 1rem;\n}\n\nform-group {\n    margin-bottom: 1rem;\n}\n\nlabel {\n    display: block;\n    margin-bottom: 0.5rem;\n    font-weight: bold;\n}\n\ninput {\n    padding: 0.5rem;\n    border: 1px solid #ccc;\n    border-radius: 4px;\n    font-size: 1rem;\n}\n\nbutton {\n    background-color: var(--button-color);\n    color: #fff;\n    border: none;\n    padding: 0.75rem 1.5rem;\n    border-radius: 4px;\n    font-size: 1rem;\n    cursor: pointer;\n}\n\nbutton:hover {\n    background-color: #5a6368;\n}\n\n.submit-btn {\n    display: block;\n}\n\nfooter {\n    background-color: #f8f9fa;\n    text-align: center;\n    padding: 1rem;\n    font-size:",
+        "js": "document.addEventListener('DOMContentLoaded', function() {\n  const form = document.querySelector('form');\n  const input = document.querySelector('input');\n  const button = document.querySelector('button');\n\n  form.addEventListener('submit', function(e) {\n    e.preventDefault();\n    const email = input.value.trim();\n    if (!email) {\n      alert('Por favor, introduzca un correo electrónico válido.');\n      return;\n    }\n    const pattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n    if (!pattern.test(email)) {\n      alert('El correo electrónico no es válido.');\n      return;\n    }\n    alert('Correo electrónico válido. ¡Enviar!');\n  });\n\n  button.addEventListener('click', function() {\n    alert('Botón activado.');\n  });\n});"
+      },
+      "respuestaCruda": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n    <header>\n        <nav>\n            <a href=\"#\" class=\"logo\">Clínica Veterinaria</a>\n            <ul class=\"nav-links\">\n                <li><a href=\"#home\">Información</a></li>\n                <li><a href=\"#services\">Servicios</a></li>\n                <li><a href=\"#contact\">Contacto</a></li>\n            </ul>\n        </nav>\n    </header>\n\n    <main>\n        <section id=\"home\">\n            <h1>Bienvenidos a nuestra Clínica Veterinaria</h1>\n            <p>Ofrecemos cuidados de alta calidad para tu animal de mascota.</p>\n            <form id=\"veterinarianForm\">\n                <div class=\"form-group\">\n                    <label for=\"name\">Nombre:</label>\n                    <input type=\"text\" id=\"name\" name=\"name\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"email\">Correo:</label>\n                    <input type=\"email\" id=\"email\" name=\"email\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"phone\">Teléfono:</label>\n                    <input type=\"tel\" id=\"phone\" name=\"phone\" required>\n                </div>\n                <button type=\"submit\" class=\"submit-btn\">Solicitar Consultación</button>\n            </form>\n        </section>\n\n        <section id=\"services\">\n            <h2>Servicios</h2>\n            <ul>\n                <li><a href=\"#\">Chequeo Médico</a></li>\n                <li><a href=\"#\">Vacunación</a></li>\n                <li><a href=\"#\">Examen Fisico</a></li>\n                <li><a href=\"#\">Análisis de Sangre</a></li>\n                <li><a href=\"#\">Terapia Física</a></li>\n            </ul>\n        </section>\n\n        <section id=\"contact\">\n            <h2>Contacto</h2>\n            <form id=\"contactForm\">\n                <div class=\"form-group\">\n                    <label for=\"name\">Nombre:</label>\n                    <input type=\"text\" id=\"name\" name=\"name\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"email\">Correo:</label>\n                    <input type=\"email\" id=\"email\" name=\"email\" required>\n                </div>\n                <div class=\"form-group\">\n                    <label for=\"phone\">Teléfono:</label>\n                    <input type=\"tel\" id=\"phone\" name=\"phone\" required>\n                </div>\n                <button type=\"submit\" class=\"submit-btn\">Enviar Consulta</button>\n            </form>\n        </section>\n    </main>\n\n    <footer>\n        <p>&copy; 2024 Clínica Veterinaria. Todos los derechos reservados.</p>\n    </footer>\n</body>\n</html>\n```\n\n```css\n:root {\n    --primary-color: #4a5568;\n    --secondary-color: #e9e9e9;\n    --text-color: #333;\n    --button-color: #4a5568;\n}\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    margin: 0;\n    font-family: Arial, sans-serif;\n    background-color: #f8f9fa;\n    color: var(--text-color);\n}\n\nheader {\n    background-color: var(--primary-color);\n    color: #fff;\n    padding: 1.5rem 2rem;\n    text-align: center;\n}\n\nnav {\n    margin: 0;\n    padding: 0 1rem;\n}\n\nnav ul {\n    list-style: none;\n    display: flex;\n    justify-content: center;\n    gap: 1.5rem;\n}\n\nnav a {\n    color: #fff;\n    text-decoration: none;\n    font-size: 1.1rem;\n}\n\nnav a:hover {\n    text-decoration: underline;\n}\n\nmain {\n    padding: 2rem;\n}\n\nsection {\n    margin-bottom: 2rem;\n}\n\nh1, h2 {\n    margin: 0 0 1rem 0;\n}\n\nform {\n    display: flex;\n    flex-direction: column;\n    gap: 1rem;\n}\n\nform-group {\n    margin-bottom: 1rem;\n}\n\nlabel {\n    display: block;\n    margin-bottom: 0.5rem;\n    font-weight: bold;\n}\n\ninput {\n    padding: 0.5rem;\n    border: 1px solid #ccc;\n    border-radius: 4px;\n    font-size: 1rem;\n}\n\nbutton {\n    background-color: var(--button-color);\n    color: #fff;\n    border: none;\n    padding: 0.75rem 1.5rem;\n    border-radius: 4px;\n    font-size: 1rem;\n    cursor: pointer;\n}\n\nbutton:hover {\n    background-color: #5a6368;\n}\n\n.submit-btn {\n    display: block;\n}\n\nfooter {\n    background-color: #f8f9fa;\n    text-align: center;\n    padding: 1rem;\n    font-size:\n```",
+      "error": null,
+      "systemPromptEnviado": true
+    }
+  }
+}

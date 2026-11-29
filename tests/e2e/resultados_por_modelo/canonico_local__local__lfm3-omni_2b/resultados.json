@@ -1,8 +1,8 @@
 {
   "metadata": {
-    "fecha": "2026-11-21T10:45:27.736Z",
+    "fecha": "2026-11-28T06:22:41.975Z",
     "coreVersion": "0.4.0",
-    "commit": "6b822d1",
+    "commit": "1f4ca57",
     "node": "v24.21.0",
     "presets": [
       "chat",
@@ -23,9 +23,9 @@
   "pruebas": {
     "p01": {
       "exito": true,
-      "duracionMs": 4094,
-      "tokensPorSegundo": 10.85,
-      "respuesta": "React es una biblioteca de JavaScript que permite crear componentes reutilizables y gestionar el estado de una aplicación. Sirve para simplificar el desarrollo de interfaces de usuario interactivas y modulares.",
+      "duracionMs": 12543,
+      "tokensPorSegundo": 3.97,
+      "respuesta": "React es una biblioteca de JavaScript que permite crear interfaces de usuario interactivas y dinámicas en aplicaciones web. Sirve como un framework para construir componentes reutilizables y gestionar el flujo de datos en aplicaciones modernas.",
       "error": null,
       "systemPromptEnviado": true,
       "config": {
@@ -47,7 +47,7 @@
       "exito": true,
       "ip": {
         "exito": true,
-        "duracionMs": 5558,
+        "duracionMs": 6270,
         "ipEsperada": "192.168.100.129",
         "herramientaLlamada": true,
         "herramientaOk": true,
@@ -69,7 +69,7 @@
         ],
         "intentos": [
           {
-            "duracionMs": 5558,
+            "duracionMs": 6270,
             "exito": true,
             "toolChoiceForzado": false,
             "error": null
@@ -82,7 +82,7 @@
           "taskType": "tools",
           "presetTaskType": "chat",
           "maxTokens": 384,
-          "timeoutMs": 120000,
+          "timeoutMs": 159761,
           "temperature": 0.7,
           "top_p": 0.9,
           "top_k": 40,
@@ -93,14 +93,14 @@
       },
       "web": {
         "exito": true,
-        "duracionMs": 11592,
+        "duracionMs": 15046,
         "datoEsperado": "Quito",
         "herramientaLlamada": true,
         "herramientaOk": true,
         "resultadosContienenDato": true,
         "respuestaContieneDato": true,
         "usedWeb": true,
-        "webQuery": "capital de Ecuador",
+        "webQuery": "capital of Ecuador",
         "webSource": "duckduckgo",
         "toolChoiceForzado": false,
         "respuesta": "Quito",
@@ -108,17 +108,17 @@
           {
             "title": "Quito - Wikipedia",
             "url": "https://en.wikipedia.org/wiki/Quito",
-            "snippet": "Quito (Spanish pronunciation: [ˈkito] ⓘ; Quechua: Kitu), officially San Francisco de Quito, is the capital of Ecuador , and the province of Pichincha. It is the largest city in Pichincha and the second-largest city in Ecuador , with an estimated population of 1.7 million in the city and 2.8 million..."
+            "snippet": "Quito is the political and cultural center of Ecuador as the country's major governmental, administrative, and cultural institutions are within the city. The majority of transnational companies with a presence in Ecuador are headquartered there."
           },
           {
-            "title": "Conoce las 24 provincias y capitales del Ecuador (Mapa)",
-            "url": "https://www.tramitesbasicos.com/provincias-y-capitales-del-ecuador/",
-            "snippet": "Encuentra las 24 provincias y capitales del Ecuador , repartidas en cuatro regiones geográficas. La capital del Ecuador es Quito, que también es la segunda capital más alta del mundo."
+            "title": "Quito - Wikipedia, la enciclopedia libre",
+            "url": "https://es.wikipedia.org/wiki/Quito",
+            "snippet": "Quito, oficialmente San Francisco de Quito, es la capital de la República del Ecuador . Asimismo, es la capital de la provincia de Pichincha y cabecera cantonal del Distrito Metropolitano de Quito."
           },
           {
-            "title": "Ecuador - Wikipedia, la enciclopedia libre",
-            "url": "https://es.wikipedia.org/wiki/Ecuador",
-            "snippet": "Ecuador , a oficialmente República del Ecuador , b es un país soberano ubicado en la región noroccidental de América del Sur. Está constituido como un Estado social, democrático, de derecho y plurinacional, cuya forma de gobierno es la de una república presidencialista, unitaria y descentralizada. ..."
+            "title": "Quito | History, Map, Population, & Facts | Britannica",
+            "url": "https://www.britannica.com/place/Quito",
+            "snippet": "Quito, city and capital of Ecuador . It is situated on the lower slopes of the volcano Pichincha, which last erupted in 1666, in a narrow Andean valley at an elevation of 9,350 feet (2,850 meters), just south of the Equator."
           }
         ],
         "ejecuciones": [
@@ -128,7 +128,7 @@
             "ok": true,
             "deduplicated": false,
             "arguments": {
-              "query": "capital de Ecuador"
+              "query": "capital of Ecuador"
             },
             "result": {
               "ok": true,
@@ -137,27 +137,28 @@
                 {
                   "title": "Quito - Wikipedia",
                   "url": "https://en.wikipedia.org/wiki/Quito",
-                  "snippet": "Quito (Spanish pronunciation: [ˈkito] ⓘ; Quechua: Kitu), officially San Francisco de Quito, is the capital of Ecuador , and the province of Pichincha. It is the largest city in Pichincha and the second-largest city in Ecuador , with an estimated population of 1.7 million in the city and 2.8 million..."
+                  "snippet": "Quito is the political and cultural center of Ecuador as the country's major governmental, administrative, and cultural institutions are within the city. The majority of transnational companies with a presence in Ecuador are headquartered there."
                 },
                 {
-                  "title": "Conoce las 24 provincias y capitales del Ecuador (Mapa)",
-                  "url": "https://www.tramitesbasicos.com/provincias-y-capitales-del-ecuador/",
-                  "snippet": "Encuentra las 24 provincias y capitales del Ecuador , repartidas en cuatro regiones geográficas. La capital del Ecuador es Quito, que también es la segunda capital más alta del mundo."
+                  "title": "Quito - Wikipedia, la enciclopedia libre",
+                  "url": "https://es.wikipedia.org/wiki/Quito",
+                  "snippet": "Quito, oficialmente San Francisco de Quito, es la capital de la República del Ecuador . Asimismo, es la capital de la provincia de Pichincha y cabecera cantonal del Distrito Metropolitano de Quito."
                 },
                 {
-                  "title": "Ecuador - Wikipedia, la enciclopedia libre",
-                  "url": "https://es.wikipedia.org/wiki/Ecuador",
-                  "snippet": "Ecuador , a oficialmente República del Ecuador , b es un país soberano ubicado en la región noroccidental de América del Sur. Está constituido como un Estado social, democrático, de derecho y plurinacional, cuya forma de gobierno es la de una república presidencialista, unitaria y descentralizada. ..."
+                  "title": "Quito | History, Map, Population, & Facts | Britannica",
+                  "url": "https://www.britannica.com/place/Quito",
+                  "snippet": "Quito, city and capital of Ecuador . It is situated on the lower slopes of the volcano Pichincha, which last erupted in 1666, in a narrow Andean valley at an elevation of 9,350 feet (2,850 meters), just south of the Equator."
                 }
               ],
               "note": "",
-              "query": "capital de Ecuador"
+              "query": "capital of Ecuador",
+              "content": "WEB SEARCH RESULTS (duckduckgo, automatica):\n1. Quito - Wikipedia\n   https://en.wikipedia.org/wiki/Quito\n   Quito is the political and cultural center of Ecuador as the country's major governmental, administrative, and cultural institutions are within the city. The majority of transnational companies with a presence in Ecuador are headquartered there.\n2. Quito - Wikipedia, la enciclopedia libre\n   https://es.wikipedia.org/wiki/Quito\n   Quito, oficialmente San Francisco de Quito, es la capital de la República del Ecuador . Asimismo, es la capital de la provincia de Pichincha y cabecera cantonal del Distrito Metropolitano de Quito.\n3. Quito | History, Map, Population, & Facts | Britannica\n   https://www.britannica.com/place/Quito\n   Quito, city and capital of Ecuador . It is situated on the lower slopes of the volcano Pichincha, which last erupted in 1666, in a narrow Andean valley at an elevation of 9,350 feet (2,850 meters), just south of the Equator.\n\nUse these results to answer and cite the source (title or URL). Do not claim you lack internet access: the data is here. If they do not answer the question, say so."
             }
           }
         ],
         "intentos": [
           {
-            "duracionMs": 11592,
+            "duracionMs": 15046,
             "exito": true,
             "toolChoiceForzado": false,
             "error": null
@@ -170,7 +171,7 @@
           "taskType": "tools",
           "presetTaskType": "chat",
           "maxTokens": 384,
-          "timeoutMs": 120000,
+          "timeoutMs": 193466,
           "temperature": 0.7,
           "top_p": 0.9,
           "top_k": 40,
@@ -189,30 +190,30 @@
       "turnos": [
         {
           "usuario": "Mi nombre es María y tengo una clínica veterinaria llamada Patitas Felices.",
-          "respuesta": "Hola María, ¡me alegra conocerte! Patitas Felices suena como un nombre muy cariñoso para una clínica veterinaria. ¿En qué puedo ayudarte hoy?",
+          "respuesta": "¡Hola María! Me alegra conocer a ti y a tu clínica, Patitas Felices. ¿En qué puedo ayudarte hoy?",
           "exito": true,
-          "duracionMs": 4154,
+          "duracionMs": 3704,
           "error": null
         },
         {
           "usuario": "Atendemos perros, gatos, aves y conejos. Ofrecemos consultas, cirugías y hospitalización.",
-          "respuesta": "¡Perfecto! Esa es una amplia gama de servicios. ¿Hay algo en particular que necesites hoy?",
+          "respuesta": "¡Excelente! Eso suena como un servicio completo para todos los animales. ¿Hay algo en particular que necesites ayuda hoy?",
           "exito": true,
-          "duracionMs": 3708,
+          "duracionMs": 4064,
           "error": null
         },
         {
           "usuario": "¿Puedes recordar cuál es mi nombre y el nombre de mi clínica?",
           "respuesta": "¡Claro! Mi nombre es María y mi clínica se llama Patitas Felices.",
           "exito": true,
-          "duracionMs": 3352,
+          "duracionMs": 3328,
           "error": null
         },
         {
           "usuario": "¿Qué servicios ofrecemos en la clínica?",
-          "respuesta": "Ofrecemos consultas, cirugías y hospitalización para perros, gatos, aves y conejos.",
+          "respuesta": "En nuestra clínica ofrecemos consultas, cirugías y hospitalización para perros, gatos, aves y conejos.",
           "exito": true,
-          "duracionMs": 4112,
+          "duracionMs": 4664,
           "error": null
         }
       ]
@@ -224,14 +225,14 @@
         "triggered": true,
         "thresholdPercent": 25,
         "contextLimit": 16384,
-        "estimatedTokens": 5900,
-        "usedPercent": 36.01,
+        "estimatedTokens": 5897,
+        "usedPercent": 35.99,
         "before": 93,
         "after": 6,
         "strategy": "summary"
       },
       "recuerdaDato": true,
-      "respuesta": "verdeota-73",
+      "respuesta": "Verdeota-73",
       "error": null
     },
     "p05": {
@@ -242,7 +243,7 @@
       "salidas": {
         "javascript": {
           "exito": true,
-          "duracionMs": 5494,
+          "duracionMs": 5193,
           "calidad": {
             "checks": {
               "tieneContenido": true,
@@ -293,13 +294,13 @@
               ]
             }
           },
-          "codigo": "function isValidEmail(email) {\n  const regex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  return regex.test(email);\n}",
+          "codigo": "function isValidEmail(email) {\n  const re = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  return re.test(email);\n}",
           "error": null,
           "systemPromptEnviado": true
         },
         "python": {
           "exito": true,
-          "duracionMs": 10083,
+          "duracionMs": 7170,
           "calidad": {
             "checks": {
               "tieneContenido": true,
@@ -325,12 +326,12 @@
                 {
                   "name": "archivo_ausente",
                   "passed": true,
-                  "detail": "devolvió None"
+                  "detail": "devolvió 'Error: El archivo no fue encontrado.'"
                 }
               ]
             }
           },
-          "codigo": "def leer_archivo(ruta):\n    try:\n        with open(ruta, 'r') as archivo:\n            return archivo.read()\n    except FileNotFoundError:\n        print(f\"Error: El archivo '{ruta}' no fue encontrado.\")\n    except PermissionError:\n        print(f\"Error: No se tiene permiso para leer '{ruta}'.\")\n    except Exception as e:\n        print(f\"Ocurrió un error inesperado al leer el archivo: {e}\")\n    return None",
+          "codigo": "def leer_archivo(ruta):\n    try:\n        with open(ruta, 'r') as f:\n            return f.read()\n    except FileNotFoundError:\n        return \"Error: El archivo no fue encontrado.\"\n    except Exception as e:\n        return f\"Error: {e}\"",
           "error": null,
           "systemPromptEnviado": true
         }
@@ -338,12 +339,12 @@
     },
     "p06": {
       "exito": true,
-      "duracionMs": 57393,
+      "duracionMs": 128728,
       "continuacion": null,
       "funcional": {
         "soportado": true,
-        "ok": true,
-        "puntuacion": 100,
+        "ok": false,
+        "puntuacion": 86,
         "casos": [
           {
             "name": "html_con_formulario",
@@ -358,7 +359,7 @@
           {
             "name": "js_referencia_ids",
             "passed": true,
-            "detail": "3 IDs referenciados"
+            "detail": "5 IDs referenciados"
           },
           {
             "name": "ids_coinciden",
@@ -372,7 +373,7 @@
           },
           {
             "name": "enlaza_js",
-            "passed": true,
+            "passed": false,
             "detail": ""
           },
           {
@@ -404,10 +405,10 @@
             "header": true,
             "form": true,
             "linkCSS": true,
-            "linkJS": true,
+            "linkJS": false,
             "accesible": true,
             "cssSeparado": true,
-            "jsSeparado": false
+            "jsSeparado": true
           },
           "puntuacion": 91
         },
@@ -415,14 +416,14 @@
           "checks": {
             "body": true,
             "hover": true,
-            "mediaQuery": true,
+            "mediaQuery": false,
             "variables": true,
             "boxSizing": true,
             "hexColor": true,
             "transicion": false,
             "noHTML": true
           },
-          "puntuacion": 88
+          "puntuacion": 75
         },
         "js": {
           "checks": {
@@ -440,13 +441,13 @@
           }
         }
       },
-      "puntuacionMedia": 87,
+      "puntuacionMedia": 83,
       "codigo": {
-        "html": "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n    <script src=\"script.js\" defer></script>\n</head>\n<body>\n    <header>\n        <h1>Clínica Veterinaria</h1>\n    </header>\n    <form action=\"/formulario\" method=\"post\">\n        <label for=\"nombre\">Nombre:</label>\n        <input type=\"text\" id=\"nombre\" name=\"nombre\" required>\n        <label for=\"edad\">Edad:</label>\n        <input type=\"number\" id=\"edad\" name=\"edad\" required>\n        <label for=\"contacto\">Contacto:</label>\n        <input type=\"text\" id=\"contacto\" name=\"contacto\" required>\n        <button type=\"submit\">Solicitar Consulta</button>\n    </form>\n</body>\n</html>",
-        "css": ":root {\n    --color-primary: #4CAF50;\n    --color-secondary: #f44336;\n    --color-accent: #FF9800;\n}\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    font-family: Arial, sans-serif;\n    background-color: #f4f4f9;\n    color: #333;\n    margin: 0;\n    padding: 20px;\n}\n\nheader {\n    text-align: center;\n    margin-bottom: 30px;\n}\n\nform {\n    display: flex;\n    flex-direction: column;\n    gap: 15px;\n}\n\nlabel {\n    display: block;\n    margin-bottom: 5px;\n}\n\ninput {\n    padding: 8px;\n    border: 1px solid #ccc;\n    border-radius: 4px;\n}\n\nbutton {\n    padding: 10px 20px;\n    background-color: #4CAF50;\n    color: white;\n    border: none;\n    border-radius: 4px;\n    cursor: pointer;\n}\n\nbutton:hover {\n    background-color: #45a049;\n}\n\n@media (max-width: 600px) {\n    form {\n        flex-direction: column;\n    }\n}",
-        "js": "document.addEventListener('DOMContentLoaded', function() {\n    const form = document.querySelector('form');\n    form.addEventListener('submit', function(e) {\n        e.preventDefault();\n        const nombre = document.getElementById('nombre').value;\n        const edad = document.getElementById('edad').value;\n        const contacto = document.getElementById('contacto').value;\n\n        if (nombre && edad && contacto) {\n            alert(`¡Hola, ${nombre}! A ${edad} años. Contacto: ${contacto}`);\n        } else {\n            alert('Por favor, complete todos los campos.');\n        }\n    });\n});"
+        "html": "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n    <header>\n        <nav>\n            <ul class=\"nav-links\">\n                <li><a href=\"#home\">Inicio</a></li>\n                <li><a href=\"#services\">Servicios</a></li>\n                <li><a href=\"#contact\">Contacto</a></li>\n            </ul>\n        </nav>\n    </header>\n\n    <main>\n        <section id=\"home\">\n            <h1>Clínica Veterinaria</h1>\n            <p>Ofrecemos cuidados de alta calidad para tu animal de mascota.</p>\n        </section>\n\n        <section id=\"services\">\n            <h2>Servicios</h2>\n            <ul>\n                <li>Chequeos de salud preventivos</li>\n                <li>Vacunaciones y inmunizaciones</li>\n                <li>Exámenes clínicos y diagnósticos</li>\n                <li>Alimentación y nutrición</li>\n            </ul>\n        </section>\n\n        <section id=\"contact\">\n            <h2>Contacto</h2>\n            <form id=\"contactForm\">\n                <label for=\"nombre\">Nombre:</label>\n                <input type=\"text\" id=\"nombre\" name=\"nombre\" required>\n\n                <label for=\"telefono\">Teléfono:</label>\n                <input type=\"text\" id=\"telefono\" name=\"telefono\" required>\n\n                <label for=\"email\">Correo:</label>\n                <input type=\"email\" id=\"email\" name=\"email\" required>\n\n                <button type=\"submit\" id=\"submitBtn\">Enviar Formulario</button>\n            </form>\n        </section>\n    </main>\n\n    <footer>\n        <p>&copy; 2024 Clínica Veterinaria. Todos los derechos reservados.</p>\n    </footer>\n</body>\n</html>",
+        "css": ":root {\n    --primary-color: #4a5568;\n    --secondary-color: #e9e9e9;\n    --text-color: #333;\n    --border-color: #ccc;\n}\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    margin: 0;\n    font-family: Arial, sans-serif;\n    background-color: #f5f5f5;\n    color: var(--text-color);\n}\n\nheader {\n    background-color: var(--primary-color);\n    color: #fff;\n    padding: 1rem 2rem;\n    text-align: center;\n}\n\nnav ul {\n    list-style: none;\n    display: flex;\n    justify-content: center;\n    gap: 1.5rem;\n}\n\nnav a {\n    color: #fff;\n    text-decoration: none;\n    font-weight: bold;\n}\n\nnav a:hover {\n    text-decoration: underline;\n}\n\nmain {\n    padding: 2rem;\n}\n\nsection {\n    margin-bottom: 2rem;\n}\n\nh1, h2 {\n    color: var(--primary-color);\n}\n\nform {\n    display: flex;\n    flex-direction: column;\n    gap: 1rem;\n}\n\nlabel {\n    display: block;\n    margin-bottom: 0.5rem;\n    font-weight: bold;\n}\n\ninput {\n    padding: 0.5rem;\n    border: 1px solid var(--border-color);\n    border-radius: 4px;\n    font-size: 1rem;\n}\n\nbutton {\n    padding: 0.8rem 1.5rem;\n    background-color: var(--primary-color);\n    color: #fff;\n    border: none;\n    border-radius: 4px;\n    cursor: pointer;\n}\n\nbutton:hover {\n    background-color: #5a4a3a;\n}\n\nfooter {\n    text-align: center;\n    padding: 1rem;\n    color: var(--secondary-color);\n}",
+        "js": "document.addEventListener('DOMContentLoaded', () => {\n    const contactForm = document.getElementById('contactForm');\n    const submitBtn = document.getElementById('submitBtn');\n\n    // Validación del formulario\n    contactForm.addEventListener('submit', (e) => {\n        e.preventDefault();\n\n        const nombre = document.getElementById('nombre').value.trim();\n        const telefono = document.getElementById('telefono').value.trim();\n        const email = document.getElementById('email').value.trim();\n\n        if (!nombre || !telefono || !email) {\n            alert('Por favor, complete todos los campos del formulario.');\n            return;\n        }\n\n        // Enviar el formulario (simulando una petición)\n        fetch('https://example.com/submit', {\n            method: 'POST',\n            headers: {\n                'Content-Type': 'application/x-www-form-urlencoded'\n            },\n            body: `nombre=${nombre}&telefono=${telefono}&email=${email}`\n        })\n        .then(response => response.json())\n        .then(data => {\n            alert('Formulario enviado exitosamente: ' + data);\n        })\n        .catch(error => {\n            alert('Error al enviar el formulario: ' + error.message);\n        });\n    });\n\n    submitBtn.addEventListener('click', () => {\n        contactForm.submit();\n    });\n});"
       },
-      "respuestaCruda": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n    <script src=\"script.js\" defer></script>\n</head>\n<body>\n    <header>\n        <h1>Clínica Veterinaria</h1>\n    </header>\n    <form action=\"/formulario\" method=\"post\">\n        <label for=\"nombre\">Nombre:</label>\n        <input type=\"text\" id=\"nombre\" name=\"nombre\" required>\n        <label for=\"edad\">Edad:</label>\n        <input type=\"number\" id=\"edad\" name=\"edad\" required>\n        <label for=\"contacto\">Contacto:</label>\n        <input type=\"text\" id=\"contacto\" name=\"contacto\" required>\n        <button type=\"submit\">Solicitar Consulta</button>\n    </form>\n</body>\n</html>\n```\n\n```css\n:root {\n    --color-primary: #4CAF50;\n    --color-secondary: #f44336;\n    --color-accent: #FF9800;\n}\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    font-family: Arial, sans-serif;\n    background-color: #f4f4f9;\n    color: #333;\n    margin: 0;\n    padding: 20px;\n}\n\nheader {\n    text-align: center;\n    margin-bottom: 30px;\n}\n\nform {\n    display: flex;\n    flex-direction: column;\n    gap: 15px;\n}\n\nlabel {\n    display: block;\n    margin-bottom: 5px;\n}\n\ninput {\n    padding: 8px;\n    border: 1px solid #ccc;\n    border-radius: 4px;\n}\n\nbutton {\n    padding: 10px 20px;\n    background-color: #4CAF50;\n    color: white;\n    border: none;\n    border-radius: 4px;\n    cursor: pointer;\n}\n\nbutton:hover {\n    background-color: #45a049;\n}\n\n@media (max-width: 600px) {\n    form {\n        flex-direction: column;\n    }\n}\n```\n\n```js\ndocument.addEventListener('DOMContentLoaded', function() {\n    const form = document.querySelector('form');\n    form.addEventListener('submit', function(e) {\n        e.preventDefault();\n        const nombre = document.getElementById('nombre').value;\n        const edad = document.getElementById('edad').value;\n        const contacto = document.getElementById('contacto').value;\n\n        if (nombre && edad && contacto) {\n            alert(`¡Hola, ${nombre}! A ${edad} años. Contacto: ${contacto}`);\n        } else {\n            alert('Por favor, complete todos los campos.');\n        }\n    });\n});\n```",
+      "respuestaCruda": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica Veterinaria</title>\n    <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n    <header>\n        <nav>\n            <ul class=\"nav-links\">\n                <li><a href=\"#home\">Inicio</a></li>\n                <li><a href=\"#services\">Servicios</a></li>\n                <li><a href=\"#contact\">Contacto</a></li>\n            </ul>\n        </nav>\n    </header>\n\n    <main>\n        <section id=\"home\">\n            <h1>Clínica Veterinaria</h1>\n            <p>Ofrecemos cuidados de alta calidad para tu animal de mascota.</p>\n        </section>\n\n        <section id=\"services\">\n            <h2>Servicios</h2>\n            <ul>\n                <li>Chequeos de salud preventivos</li>\n                <li>Vacunaciones y inmunizaciones</li>\n                <li>Exámenes clínicos y diagnósticos</li>\n                <li>Alimentación y nutrición</li>\n            </ul>\n        </section>\n\n        <section id=\"contact\">\n            <h2>Contacto</h2>\n            <form id=\"contactForm\">\n                <label for=\"nombre\">Nombre:</label>\n                <input type=\"text\" id=\"nombre\" name=\"nombre\" required>\n\n                <label for=\"telefono\">Teléfono:</label>\n                <input type=\"text\" id=\"telefono\" name=\"telefono\" required>\n\n                <label for=\"email\">Correo:</label>\n                <input type=\"email\" id=\"email\" name=\"email\" required>\n\n                <button type=\"submit\" id=\"submitBtn\">Enviar Formulario</button>\n            </form>\n        </section>\n    </main>\n\n    <footer>\n        <p>&copy; 2024 Clínica Veterinaria. Todos los derechos reservados.</p>\n    </footer>\n</body>\n</html>\n```\n\n```css\n:root {\n    --primary-color: #4a5568;\n    --secondary-color: #e9e9e9;\n    --text-color: #333;\n    --border-color: #ccc;\n}\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    margin: 0;\n    font-family: Arial, sans-serif;\n    background-color: #f5f5f5;\n    color: var(--text-color);\n}\n\nheader {\n    background-color: var(--primary-color);\n    color: #fff;\n    padding: 1rem 2rem;\n    text-align: center;\n}\n\nnav ul {\n    list-style: none;\n    display: flex;\n    justify-content: center;\n    gap: 1.5rem;\n}\n\nnav a {\n    color: #fff;\n    text-decoration: none;\n    font-weight: bold;\n}\n\nnav a:hover {\n    text-decoration: underline;\n}\n\nmain {\n    padding: 2rem;\n}\n\nsection {\n    margin-bottom: 2rem;\n}\n\nh1, h2 {\n    color: var(--primary-color);\n}\n\nform {\n    display: flex;\n    flex-direction: column;\n    gap: 1rem;\n}\n\nlabel {\n    display: block;\n    margin-bottom: 0.5rem;\n    font-weight: bold;\n}\n\ninput {\n    padding: 0.5rem;\n    border: 1px solid var(--border-color);\n    border-radius: 4px;\n    font-size: 1rem;\n}\n\nbutton {\n    padding: 0.8rem 1.5rem;\n    background-color: var(--primary-color);\n    color: #fff;\n    border: none;\n    border-radius: 4px;\n    cursor: pointer;\n}\n\nbutton:hover {\n    background-color: #5a4a3a;\n}\n\nfooter {\n    text-align: center;\n    padding: 1rem;\n    color: var(--secondary-color);\n}\n```\n\n```js\ndocument.addEventListener('DOMContentLoaded', () => {\n    const contactForm = document.getElementById('contactForm');\n    const submitBtn = document.getElementById('submitBtn');\n\n    // Validación del formulario\n    contactForm.addEventListener('submit', (e) => {\n        e.preventDefault();\n\n        const nombre = document.getElementById('nombre').value.trim();\n        const telefono = document.getElementById('telefono').value.trim();\n        const email = document.getElementById('email').value.trim();\n\n        if (!nombre || !telefono || !email) {\n            alert('Por favor, complete todos los campos del formulario.');\n            return;\n        }\n\n        // Enviar el formulario (simulando una petición)\n        fetch('https://example.com/submit', {\n            method: 'POST',\n            headers: {\n                'Content-Type': 'application/x-www-form-urlencoded'\n            },\n            body: `nombre=${nombre}&telefono=${telefono}&email=${email}`\n        })\n        .then(response => response.json())\n        .then(data => {\n            alert('Formulario enviado exitosamente: ' + data);\n        })\n        .catch(error => {\n            alert('Error al enviar el formulario: ' + error.message);\n        });\n    });\n\n    submitBtn.addEventListener('click', () => {\n        contactForm.submit();\n    });\n});\n```",
       "error": null,
       "systemPromptEnviado": true
     }

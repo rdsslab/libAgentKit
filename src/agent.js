@@ -49,6 +49,8 @@ import { compactMessages, shouldAutoCompact } from "./compaction.js";
 import { extractCodeBlock, detectRefusal, validateMinimumContent } from "./utils/response-cleaner.js";
 import { repararRespuesta } from "./utils/response-repair.js";
 import { normalizeToolArguments } from "./utils/tool-arguments.js";
+import { detectIntent } from "./utils/intent-router.js";
+import { resolveRuntimeGuidance } from "./utils/runtime-profile.js";
 
 const DEFAULT_MAX_TOOL_ROUNDS = 4;
 const DEFAULT_MAX_INJECTED_CONTEXT_CHARS = 12000;
@@ -65,6 +67,69 @@ const notify = (callback, event) => {
 	try {
 		callback(event);
 	} catch {}
+};
+
+/**
+ * Builds the opt-in textual protocol for profiles that report no native tool
+ * calling. It only lists handlers already secured by the harness.
+ */
+const buildTextToolInstruction = (handlers = {}) => {
+	const tools = Object.entries(handlers).map(([name, definition]) => {
+		const description = String(definition?.description ?? definition?.title ?? `Tool ${name}.`).trim();
+		const schema = definition?.inputSchema ?? definition?.parameters ?? definition?.schema;
+		const args = Object.keys(isPlainObject(schema) ? (schema.properties ?? {}) : {});
+		return `- ${name}: ${description}${args.length ? ` (arguments: ${args.join(", ")})` : ""}`;
+	});
+	return [
+		"Native tool calling is unavailable for this model.",
+		"When a listed tool is needed, reply with exactly one line: TOOL_CALL:<tool>:<json arguments>.",
+		"Do not add commentary, markdown or extra lines to that call.",
+		...tools,
+	].join("\n");
+};
+
+const firstSchemaProperty = (definition) => {
+	const schema = definition?.inputSchema ?? definition?.parameters ?? definition?.schema;
+	const properties = isPlainObject(schema) ? (schema.properties ?? {}) : {};
+	return Object.keys(properties)[0] ?? null;
+};
+
+/**
+ * Parses `TOOL_CALL:name:{...}`, `name:{...}` and the tolerant variants some
+ * small models emit (`TOOL_CALL:<name>:raw value`).
+ */
+const parseTextToolCall = (text, handlers = {}) => {
+	const cleaned = String(text ?? "")
+		.replace(/^```[a-z]*\s*/i, "")
+		.replace(/```\s*$/i, "")
+		.trim();
+	for (const line of cleaned.split(/\r?\n/)) {
+		const match = /^(?:TOOL_CALL:)?<?([A-Za-z0-9_.-]+)>?:\s*(.*)$/.exec(line.trim());
+		if (!match) continue;
+		const raw = String(match[2] ?? "").trim();
+		if (!raw) continue;
+		let args = null;
+		try {
+			args = JSON.parse(raw);
+		} catch {
+			args = raw;
+		}
+		if (!isPlainObject(args)) {
+			const key = firstSchemaProperty(handlers[match[1]]);
+			if (!key) continue;
+			args = { [key]: args };
+		}
+		return { tool: match[1], args };
+	}
+	return null;
+};
+
+const textToolResultToText = (result) => {
+	if (typeof result === "string") return result;
+	for (const key of ["text", "valor", "value", "result", "message"]) {
+		if (typeof result?.[key] === "string") return result[key];
+	}
+	return JSON.stringify(result ?? null);
 };
 
 const truncateInjectedText = (text, maxChars = DEFAULT_MAX_INJECTED_CONTEXT_CHARS, label = "context") => {
@@ -357,8 +422,14 @@ const trimDocumentForTool = (document, maxChars = 20000) => ({
  * @param {number} [options.compactionThresholdPercent] Default threshold (25).
  * @param {number} [options.compactionKeepLastMessages] Recent messages to keep.
  * @param {boolean|object} [options.responseProcessing] Post-procesamiento opcional de la respuesta.
+ * @param {string} [options.taskType] Optional task hint ("web", "code", "reasoning") used by the semantic reasoning default.
+ * @param {object} [options.runtimeProfile] Capability profile resolved before the first prompt.
+ * @param {object} [options.runtimeSignals] Observed reasoning signals from earlier turns.
+ * @param {boolean} [options.toolCallFallback=false] Opt-in textual tool-call bridge, used only when `runtimeProfile.tools.nativeToolCall === false`.
+ * @param {boolean} [options.taskScopedGuidance=false] Opt-in: inject only profile guidance relevant to `taskType`/`guidanceTags`.
+ * @param {string[]} [options.guidanceTags=[]] Explicit guidance tags, used when `taskScopedGuidance` is enabled.
  * @param {AbortSignal} [options.signal]
- * @param {(delta: string, meta: object) => void} [options.onTextDelta] Optional streaming callback. When absent the provider uses its non-streaming path.
+ * @param {(delta: string, meta: object) => void} [options.onTextDelta] Optional streaming callback. When absent the provider uses its non-streaming path. With `ollama-native`, pass a callback (even a no-op) for generations over 300 s: undici aborts the non-streaming response at five minutes.
  * @param {(event: object) => void} [options.onToolStart] Optional tool-start notification.
  * @param {(event: object) => void} [options.onToolFinish] Optional tool-finish notification.
  * @param {object} options.provider Provider configuration passed to the IA layer.
@@ -430,6 +501,12 @@ export const askAgent = async ({
 	compactionStrategy = "summary",
 	responseProcessing = false,
 	postProcess,
+	taskType,
+	runtimeProfile,
+	runtimeSignals,
+	toolCallFallback = false,
+	taskScopedGuidance = false,
+	guidanceTags: guidanceTagsOption = [],
 	signal,
 	capabilities,
 	interactive = false,
@@ -494,6 +571,14 @@ export const askAgent = async ({
 	};
 	addSystemPart(system);
 	addSystemPart(providerSystem);
+	// Profiles produced by the model profiler can carry concrete prompt guidance.
+	// A profile without guidance adds nothing, so the default path is unchanged.
+	// Scoping is opt-in: the default still injects every recorded line.
+	addSystemPart(resolveRuntimeGuidance(runtimeProfile, {
+		taskScoped: taskScopedGuidance === true,
+		taskType,
+		tags: Array.isArray(guidanceTagsOption) ? guidanceTagsOption : [],
+	}).system.join("\n\n"));
 
 	const conversationMessages = [];
 	for (const message of conversation) {
@@ -903,6 +988,23 @@ export const askAgent = async ({
 	const effectiveMcpServers = capabilityEnabled(caps, "mcp") ? mcpServers : [];
 
 	const hasTools = Object.keys(securedHandlers).length > 0;
+	const textToolFallbackEnabled = toolCallFallback === true
+		&& runtimeProfile?.tools?.nativeToolCall === false
+		&& hasTools;
+	if (textToolFallbackEnabled) {
+		const instruction = buildTextToolInstruction(observedHandlers);
+		const systemMessage = promptMessages.find((message) => message.role === "system");
+		if (systemMessage) {
+			const content = typeof systemMessage.content === "string"
+				? systemMessage.content
+				: String(systemMessage.content ?? "");
+			if (!content.includes(instruction)) {
+				systemMessage.content = `${content}\n\n${instruction}`;
+			}
+		} else {
+			promptMessages.unshift({ role: "system", content: instruction });
+		}
+	}
 
 	// Best-effort: enrich Ollama provider with model context length for metrics.
 	const effectiveProvider = await withResolvedContextLimit(provider, { signal });
@@ -954,6 +1056,10 @@ export const askAgent = async ({
 		}
 	}
 
+	// Resolve once: the same hint drives the semantic reasoning default and the
+	// optional response processing. Model-specific policy lives in the profile.
+	const effectiveTaskType = taskType || _inferTaskTypeFromPrompt(promptMessages);
+
 	// The provider layer is loaded on demand: importing the package must not
 	// pull the OpenAI/Anthropic/Google/MCP SDKs when the caller only needs the
 	// policies, the buffers or the web search. The module instance is the same
@@ -973,11 +1079,40 @@ export const askAgent = async ({
 		maxToolRounds,
 		includeDiagnostics,
 		signal,
+		taskType: effectiveTaskType,
+		runtimeProfile,
+		runtimeSignals,
 	});
 
 	const diagnostics = isPlainObject(result) ? result : { text: String(result ?? "") };
 	let text = typeof diagnostics.text === "string" ? diagnostics.text : "";
-	const toolExecutionsRaw = Array.isArray(diagnostics.toolExecutions) ? diagnostics.toolExecutions : [];
+	let toolExecutionsRaw = Array.isArray(diagnostics.toolExecutions) ? diagnostics.toolExecutions : [];
+	let textToolFallbackInfo = null;
+	if (textToolFallbackEnabled && toolExecutionsRaw.length === 0) {
+		const call = parseTextToolCall(text, observedHandlers);
+		const definition = call ? observedHandlers[call.tool] : null;
+		const fn = typeof definition === "function"
+			? definition
+			: (definition?.handler ?? definition?.run ?? definition?.execute);
+		if (typeof fn === "function") {
+			try {
+				const rawResult = await fn(call.args, { toolName: call.tool, runtime: "text-fallback" });
+				const resultText = textToolResultToText(rawResult);
+				toolExecutionsRaw = [...toolExecutionsRaw, {
+					toolName: call.tool,
+					serverName: "local",
+					isError: rawResult?.ok === false || rawResult?.isError === true,
+					textResult: resultText,
+					rawResult,
+					viaTextFallback: true,
+				}];
+				text = resultText;
+				textToolFallbackInfo = { used: true, tool: call.tool, ok: rawResult?.ok !== false };
+			} catch (error) {
+				textToolFallbackInfo = { used: true, tool: call.tool, ok: false, error: String(error?.message ?? error) };
+			}
+		}
+	}
 	const usageInfo = isPlainObject(diagnostics.usage) ? diagnostics.usage : null;
 	injectedBreakdown.tools = toolExecutionsRaw.reduce(
 		(sum, execution) => sum + String(execution?.textResult ?? "").length,
@@ -988,17 +1123,16 @@ export const askAgent = async ({
 	// Post-procesamiento OPCIONAL: extraer markdown solo cuando se pide
 	// explícitamente (típicamente tareas de código/web). En chat se conserva
 	// el texto original aunque contenga bloques de código legítimos.
-	const taskType = _inferTaskTypeFromPrompt(promptMessages);
 	const processing = normalizeResponseProcessing(
 		postProcess ?? responseProcessing,
-		taskType,
+		effectiveTaskType,
 	);
 	if (text) {
 		// Reparación determinista y genérica: cerrar cercos, quitar envolventes
 		// y recortar bucles de repetición antes de extraer código. No cambia el
 		// significado de la respuesta y evita gastar un reintento del modelo.
 		if (processing.repair) {
-			const reparado = repararRespuesta(text, { language: processing.language ?? taskType });
+			const reparado = repararRespuesta(text, { language: processing.language ?? effectiveTaskType });
 			text = reparado.text;
 			if (isPlainObject(diagnostics)) {
 				if (reparado.reparaciones.length) diagnostics.reparacionesAplicadas = reparado.reparaciones;
@@ -1007,13 +1141,13 @@ export const askAgent = async ({
 		}
 
 		if (processing.extractCodeBlocks) {
-			const cleaned = extractCodeBlock(text, processing.language ?? taskType);
+			const cleaned = extractCodeBlock(text, processing.language ?? effectiveTaskType);
 			if (cleaned && cleaned.length > 0) {
 				text = cleaned;
 			}
 		}
 
-		const refusal = processing.detectRefusal ? detectRefusal(text, taskType) : { refused: false };
+		const refusal = processing.detectRefusal ? detectRefusal(text, effectiveTaskType) : { refused: false };
 		if (refusal.refused) {
 			if (isPlainObject(diagnostics)) {
 				diagnostics.modelRefusal = true;
@@ -1079,7 +1213,8 @@ export const askAgent = async ({
 	}
 
 	const extra = {};
-	for (const key of ["incomplete", "reason", "stoppedAfterToolSuccess", "automaticToolFallbackUsed", "assistantDumpedToolCatalog", "lowConfidenceWebRetryUsed"]) {
+	if (textToolFallbackInfo) extra.textToolFallback = textToolFallbackInfo;
+	for (const key of ["incomplete", "reason", "stoppedAfterToolSuccess", "automaticToolFallbackUsed", "assistantDumpedToolCatalog", "lowConfidenceWebRetryUsed", "streamedOutput", "runtimeProfile", "runtimeSignals", "reasoning"]) {
 		if (diagnostics[key] != null) extra[key] = diagnostics[key];
 	}
 	if (compactionInfo) {
@@ -1107,6 +1242,7 @@ export const askAgent = async ({
 				server: execution.serverName,
 				ok: !execution.isError,
 				deduplicated: Boolean(execution.deduplicated),
+				viaTextFallback: Boolean(execution.viaTextFallback),
 			})),
 			hasTools,
 			mode: effectiveMode,
@@ -1126,6 +1262,13 @@ export const askAgent = async ({
 		webErrors: finalWebErrors,
 		documents: documentResults,
 		media: mediaContext.media,
+		toolExecutions: toolExecutionsRaw.map((execution) => ({
+			tool: execution.toolName,
+			server: execution.serverName,
+			ok: !execution.isError,
+			deduplicated: Boolean(execution.deduplicated),
+			viaTextFallback: Boolean(execution.viaTextFallback),
+		})),
 		hasTools,
 		mode: effectiveMode,
 		usage: usageInfo,
@@ -1147,25 +1290,7 @@ function _inferTaskTypeFromPrompt(prompts = []) {
 	const lastUser = [...prompts].reverse().find((m) => m.role === 'user');
 	if (!lastUser) return 'chat';
 	const content = typeof lastUser.content === 'string' ? lastUser.content : String(lastUser.content ?? '');
-	const lower = content.toLowerCase();
-
-	if (/landing page|html5|<html|<body|<header|<form/i.test(lower)) return 'html';
-	if (/css\b|stylesheet|:hover|@media|background-color/i.test(lower)) return 'css';
-	if (/javascript\b|addEventListener|getElementById|function\s+\w+/i.test(lower)) return 'js';
-	if (/escribe una función|código|script|programa|algoritmo/i.test(lower)) return 'code';
-	return 'chat';
+	return detectIntent({ text: content }).taskType;
 }
-
-/**
- * Convenience wrapper around `askAgent()`.
- *
- * @param {object} [options] Same options as `askAgent()`.
- * @returns {Promise<string>} Only the assistant answer; diagnostics, web results
- *   and tool executions are discarded. Use `askAgent()` when an agent needs them.
- */
-export const askAgentText = async (options = {}) => {
-	const result = await askAgent(options);
-	return result.text;
-};
 
 export default askAgent;

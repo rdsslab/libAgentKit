@@ -12,6 +12,8 @@
  *   - Idioma de la respuesta → el del prompt del usuario, nunca fijo en español
  */
 
+import { policyConfigFrom, termsPattern } from "./policy-config.js";
+
 /**
  * El idioma de la respuesta NO va fijo en el prompt: se añade en
  * `getSystemPrompt()` según el idioma detectado. Antes un prompt en inglés
@@ -117,16 +119,56 @@ const resolveTaskType = (taskType) => TASK_TYPE_ALIASES[String(taskType || "").t
  * @param {string} value User prompt.
  * @returns {"en"|"es"|null}
  */
-export function detectPromptLanguage(value) {
+export function detectPromptLanguage(value, options = {}) {
   const texto = String(value || "");
   if (!texto.trim()) return null;
 
-  const spanish = (texto.match(/\b(?:hola|por favor|crea|crear|genera|generar|escribe|escribir|devuelve|devolver|función|funcion|archivo|página|pagina|valide|básico|basico|codigo|código|ayuda|necesito|quiero|dame|lista|siguiente|clínica|clinica|veterinaria)\b/gi) || []).length;
-  const english = (texto.match(/\b(?:hello|please|create|generate|write|return|function|file|page|help|need|want|give|list|next|build|implement|email)\b/gi) || []).length;
+  // Punctuation is language-specific and needs no vocabulary at all.
+  if (/[¿¡]/.test(texto)) return "es";
+
+  const config = policyConfigFrom(options);
+  const normalized = texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  const spanish = (normalized.match(termsPattern(config.languageMarkers.es, "gi")) || []).length;
+  const english = (normalized.match(termsPattern(config.languageMarkers.en, "gi")) || []).length;
 
   if (spanish > english) return "es";
   if (english > spanish) return "en";
   return null;
+}
+
+/**
+ * Builds the opt-in instruction that asks the model to split a large task into
+ * small, verifiable steps. The default is internal: the model plans before
+ * answering but does not print the plan, so code/web validators still receive a
+ * clean answer. `template` replaces the built-in wording.
+ *
+ * @param {"en"|"es"} [language=en] Instruction language.
+ * @param {object} [options]
+ * @param {boolean} [options.visible=false] Include the plan in the final answer.
+ * @param {number} [options.maxSteps=8] Upper bound for the number of steps.
+ * @param {string} [options.template] Custom instruction template.
+ * @returns {string}
+ */
+export function getDecompositionPrompt(language = "en", options = {}) {
+  const { visible = false, maxSteps = 8, template } = options;
+  if (typeof template === "string" && template.trim()) return template.trim();
+
+  const parsed = Number(maxSteps);
+  const steps = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8;
+  const isSpanish = String(language).toLowerCase() === "es";
+
+  if (isSpanish) {
+    return visible
+      ? `PROTOCOLO DE DESCOMPOSICIÓN DE TAREA:\nDivide la tarea en un máximo de ${steps} pasos pequeños y numerados. Para cada paso escribe: objetivo, entrada, acción, resultado esperado y verificación. Verifica cada paso antes de continuar. Si falta información, declara el supuesto en lugar de inventarla. Devuelve el plan numerado y después la respuesta final.`
+      : `PROTOCOLO DE DESCOMPOSICIÓN DE TAREA (interno):\nAntes de responder, divide la tarea en un máximo de ${steps} pasos pequeños. Para cada paso define mentalmente: objetivo, entrada, acción, resultado esperado y verificación. Ejecuta y verifica los pasos en orden. Si falta información, declara el supuesto en lugar de inventarla. Mantén este plan en privado: devuelve solo la respuesta final, salvo que el usuario pida explícitamente el plan.`;
+  }
+
+  return visible
+    ? `TASK DECOMPOSITION PROTOCOL:\nBreak the task into at most ${steps} small numbered steps. For each step write: goal, input, action, expected result and verification. Verify each step before moving to the next one. If information is missing, state the assumption instead of inventing it. Return the numbered plan followed by the final answer.`
+    : `TASK DECOMPOSITION PROTOCOL (internal):\nBefore answering, break the task into at most ${steps} small steps. For each step define internally: goal, input, action, expected result and verification. Execute and verify the steps in order. If information is missing, state the assumption instead of inventing it. Keep this plan internal: return only the final answer unless the user explicitly asks for the plan.`;
 }
 
 /**
@@ -149,49 +191,24 @@ export function getSystemPrompt(taskType, idioma = "en", idiomaRespuesta = idiom
 }
 
 /**
- * Obtiene el system prompt en inglés (recomendado para instrucciones técnicas).
- *
- * @param {string} taskType - Tipo de tarea
- * @returns {string} System prompt en inglés
- */
-export function getSystemPromptEN(taskType) {
-  const key = resolveTaskType(taskType);
-  return SYSTEM_PROMPTS_EN[key] || SYSTEM_PROMPTS_EN.chat;
-}
-
-/**
- * Obtiene el system prompt en español.
- *
- * @param {string} taskType - Tipo de tarea
- * @returns {string} System prompt en español
- */
-export function getSystemPromptES(taskType) {
-  const key = resolveTaskType(taskType);
-  return SYSTEM_PROMPTS_ES[key] || SYSTEM_PROMPTS_ES.chat;
-}
-
-/**
  * Lista los tipos de tarea disponibles.
  *
- * @returns {Array<{key: string, description: string, descripcion: string}>}
+ * @returns {Array<{key: string, description: string}>}
  */
 export function listTaskTypes() {
-  const tasks = [
+  return [
     { key: "chat", description: "General chat, conversational answers" },
     { key: "code", description: "Code generation, functions, scripts" },
     { key: "web", description: "HTML, CSS, JavaScript for web pages" },
     { key: "longContext", description: "Long conversations, summarisation, extensive context analysis" },
     { key: "reasoning", description: "Complex reasoning, analysis, problem solving" },
   ];
-  // `descripcion` is kept as a deprecated alias for existing callers.
-  return tasks.map((task) => ({ ...task, descripcion: task.description }));
 }
 
 export default {
   SYSTEM_PROMPTS_EN,
   SYSTEM_PROMPTS_ES,
   getSystemPrompt,
-  getSystemPromptEN,
-  getSystemPromptES,
+  getDecompositionPrompt,
   listTaskTypes,
 };

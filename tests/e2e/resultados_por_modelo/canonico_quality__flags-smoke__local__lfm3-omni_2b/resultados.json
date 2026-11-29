@@ -1,0 +1,258 @@
+{
+  "metadata": {
+    "fecha": "2026-11-29T04:14:53.589Z",
+    "coreVersion": "0.4.0",
+    "commit": "1f4ca57",
+    "node": "v24.21.0",
+    "presets": [
+      "chat",
+      "code",
+      "web",
+      "longContext",
+      "reasoning"
+    ],
+    "suite": "quality",
+    "modo": "real",
+    "provider": "ollama",
+    "repetitions": 1,
+    "temperature": null,
+    "runId": "flags-smoke",
+    "retryTruncation": false,
+    "decomposeSteps": false,
+    "showSteps": false,
+    "maxSteps": 8,
+    "requireSelfContained": true,
+    "continueWeb": true,
+    "maxContinuationTokens": 3072
+  },
+  "target": {
+    "label": "local",
+    "model": "lfm3-omni:2b",
+    "baseUrl": "http://localhost:11434"
+  },
+  "pruebas": {
+    "repeticiones": 1,
+    "p05_enhanced": {
+      "exito": true,
+      "duracionMs": 17033,
+      "intentos": 2,
+      "mejoras": [
+        "system_prompt_code_es",
+        "fewshot_javascript",
+        "reintento_descartado_1"
+      ],
+      "comportamiento": {
+        "soportado": true,
+        "ok": true,
+        "puntuacion": 100,
+        "casos": [
+          {
+            "name": "email_valido",
+            "passed": true,
+            "detail": "devolvió true"
+          },
+          {
+            "name": "email_con_punto_y_tag",
+            "passed": true,
+            "detail": "devolvió true"
+          },
+          {
+            "name": "sin_arroba",
+            "passed": true,
+            "detail": "devolvió false"
+          },
+          {
+            "name": "sin_dominio_punto",
+            "passed": true,
+            "detail": "devolvió false"
+          },
+          {
+            "name": "vacio",
+            "passed": true,
+            "detail": "devolvió false"
+          },
+          {
+            "name": "con_espacio",
+            "passed": true,
+            "detail": "devolvió false"
+          }
+        ]
+      },
+      "calidad": {
+        "checks": {
+          "tieneContenido": true,
+          "tieneComentarios": false,
+          "noPlaceholders": true,
+          "noExplicacion": true
+        },
+        "puntuacion": 75,
+        "codigo": "function isValidEmail(email) {\n    const regex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n    return regex.test(email);\n}",
+        "reparaciones": [],
+        "senalesTruncamiento": [],
+        "sintaxis": {
+          "valida": true,
+          "error": null
+        },
+        "funcional": {
+          "soportado": true,
+          "ok": true,
+          "puntuacion": 100,
+          "casos": [
+            {
+              "name": "email_valido",
+              "passed": true,
+              "detail": "devolvió true"
+            },
+            {
+              "name": "email_con_punto_y_tag",
+              "passed": true,
+              "detail": "devolvió true"
+            },
+            {
+              "name": "sin_arroba",
+              "passed": true,
+              "detail": "devolvió false"
+            },
+            {
+              "name": "sin_dominio_punto",
+              "passed": true,
+              "detail": "devolvió false"
+            },
+            {
+              "name": "vacio",
+              "passed": true,
+              "detail": "devolvió false"
+            },
+            {
+              "name": "con_espacio",
+              "passed": true,
+              "detail": "devolvió false"
+            }
+          ]
+        }
+      },
+      "funcional": {
+        "soportado": true,
+        "ok": true,
+        "puntuacion": 100,
+        "casos": [
+          {
+            "name": "email_valido",
+            "passed": true,
+            "detail": "devolvió true"
+          },
+          {
+            "name": "email_con_punto_y_tag",
+            "passed": true,
+            "detail": "devolvió true"
+          },
+          {
+            "name": "sin_arroba",
+            "passed": true,
+            "detail": "devolvió false"
+          },
+          {
+            "name": "sin_dominio_punto",
+            "passed": true,
+            "detail": "devolvió false"
+          },
+          {
+            "name": "vacio",
+            "passed": true,
+            "detail": "devolvió false"
+          },
+          {
+            "name": "con_espacio",
+            "passed": true,
+            "detail": "devolvió false"
+          }
+        ]
+      },
+      "codigo": "function isValidEmail(email) {\n    const regex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n    return regex.test(email);\n}",
+      "error": null
+    },
+    "rangos": {
+      "p05_enhanced.duracionMs": {
+        "min": 17033,
+        "max": 17033
+      },
+      "p05_enhanced.intentos": {
+        "min": 2,
+        "max": 2
+      },
+      "p05_enhanced.comportamiento.puntuacion": {
+        "min": 100,
+        "max": 100
+      },
+      "p05_enhanced.calidad.puntuacion": {
+        "min": 75,
+        "max": 75
+      },
+      "p05_enhanced.calidad.funcional.puntuacion": {
+        "min": 100,
+        "max": 100
+      },
+      "p05_enhanced.funcional.puntuacion": {
+        "min": 100,
+        "max": 100
+      }
+    },
+    "valoresCrudos": {
+      "p05_enhanced.exito": [
+        true
+      ],
+      "p05_enhanced.duracionMs": [
+        17033
+      ],
+      "p05_enhanced.intentos": [
+        2
+      ],
+      "p05_enhanced.comportamiento.soportado": [
+        true
+      ],
+      "p05_enhanced.comportamiento.ok": [
+        true
+      ],
+      "p05_enhanced.comportamiento.puntuacion": [
+        100
+      ],
+      "p05_enhanced.calidad.checks.tieneContenido": [
+        true
+      ],
+      "p05_enhanced.calidad.checks.tieneComentarios": [
+        false
+      ],
+      "p05_enhanced.calidad.checks.noPlaceholders": [
+        true
+      ],
+      "p05_enhanced.calidad.checks.noExplicacion": [
+        true
+      ],
+      "p05_enhanced.calidad.puntuacion": [
+        75
+      ],
+      "p05_enhanced.calidad.sintaxis.valida": [
+        true
+      ],
+      "p05_enhanced.calidad.funcional.soportado": [
+        true
+      ],
+      "p05_enhanced.calidad.funcional.ok": [
+        true
+      ],
+      "p05_enhanced.calidad.funcional.puntuacion": [
+        100
+      ],
+      "p05_enhanced.funcional.soportado": [
+        true
+      ],
+      "p05_enhanced.funcional.ok": [
+        true
+      ],
+      "p05_enhanced.funcional.puntuacion": [
+        100
+      ]
+    }
+  },
+  "diagnostico": []
+}

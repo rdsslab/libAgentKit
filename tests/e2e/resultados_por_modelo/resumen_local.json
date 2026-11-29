@@ -1,8 +1,8 @@
 {
   "metadata": {
-    "fecha": "2026-11-21T10:45:27.736Z",
+    "fecha": "2026-11-28T06:40:22.123Z",
     "coreVersion": "0.4.0",
-    "commit": "6b822d1",
+    "commit": "1f4ca57",
     "node": "v24.21.0",
     "presets": [
       "chat",
@@ -17,15 +17,15 @@
   },
   "resumen": [
     {
-      "model": "lfm3-omni:2b",
+      "model": "deepseek-r1:1.5b",
       "entorno": "local",
       "suite": "local",
-      "p01": "✓ 4094ms",
-      "p02": "ip:✓ web:✓",
-      "p03": "✓ memoria",
+      "p01": "✓ 18660ms",
+      "p02": "ip:✗ web:✗",
+      "p03": "✓ sin memoria",
       "p04": "compact/recuerda",
-      "p05": "75% · func 100%",
-      "p06": "87% · func 100%"
+      "p05": "63% · func 0%",
+      "p06": "58% · func 29%"
     }
   ]
 }

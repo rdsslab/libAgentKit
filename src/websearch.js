@@ -528,8 +528,23 @@ export const webSearch = async (queryOrOptions, options = {}) => {
 	} else {
 		const defaultEngines = ["duckduckgo", "bing", "google-news", "duckduckgo-instant"];
 		const configuredNames = Object.keys(providers);
+		// A configured JSON endpoint is deterministic and usually authenticated;
+		// HTML scraping is challenged on many networks. Try JSON providers first
+		// in `auto` mode, then the built-in engines and any other provider.
+		const isJsonProvider = (name) => {
+			const provider = providers[name];
+			const type = isPlainObject(provider)
+				? String(provider.type ?? provider.engine ?? name)
+				: String(provider ?? name);
+			return type.toLowerCase() === "http-json";
+		};
+		const jsonNames = configuredNames.filter(isJsonProvider);
 		const names = configuredNames.length
-			? [...defaultEngines.filter((name) => !Object.prototype.hasOwnProperty.call(providers, name)), ...configuredNames]
+			? [
+				...jsonNames,
+				...defaultEngines.filter((name) => !Object.prototype.hasOwnProperty.call(providers, name)),
+				...configuredNames.filter((name) => !jsonNames.includes(name)),
+			]
 			: defaultEngines;
 
 		const seen = new Set();

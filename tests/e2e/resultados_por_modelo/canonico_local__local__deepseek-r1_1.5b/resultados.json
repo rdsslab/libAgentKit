@@ -1,0 +1,393 @@
+{
+  "metadata": {
+    "fecha": "2026-11-28T06:40:22.123Z",
+    "coreVersion": "0.4.0",
+    "commit": "1f4ca57",
+    "node": "v24.21.0",
+    "presets": [
+      "chat",
+      "code",
+      "web",
+      "longContext",
+      "reasoning"
+    ],
+    "suite": "local",
+    "modo": "real",
+    "provider": "ollama"
+  },
+  "target": {
+    "label": "local",
+    "model": "deepseek-r1:1.5b",
+    "baseUrl": "http://localhost:11434"
+  },
+  "pruebas": {
+    "p01": {
+      "exito": true,
+      "duracionMs": 18660,
+      "tokensPorSegundo": 11.61,
+      "respuesta": "React is a modern JavaScript framework that allows developers to create interactive web applications. It uses components, state, and event handling to build dynamic UIs and manage data efficiently. React runs on the server, enabling it to handle complex tasks and build large applications swiftly.",
+      "error": null,
+      "systemPromptEnviado": true,
+      "config": {
+        "model": "deepseek-r1:1.5b",
+        "baseUrl": "http://localhost:11434",
+        "taskType": "chat",
+        "presetTaskType": "chat",
+        "maxTokens": 512,
+        "timeoutMs": 90000,
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "top_k": 40,
+        "repeat_penalty": 1.1,
+        "num_ctx": 8192,
+        "toolChoice": null
+      }
+    },
+    "p02": {
+      "exito": false,
+      "ip": {
+        "exito": false,
+        "duracionMs": 126343,
+        "ipEsperada": "192.168.100.129",
+        "herramientaLlamada": false,
+        "herramientaOk": false,
+        "respuestaIncluyeIp": false,
+        "toolChoiceForzado": true,
+        "respuesta": "To obtain the local IP address of your machine, use the tool `get_local_ip` to directly retrieve the IP without any additional data. This tool is designed for local data and will provide the IP address as needed.",
+        "ejecuciones": [],
+        "intentos": [
+          {
+            "duracionMs": 65108,
+            "exito": true,
+            "toolChoiceForzado": false,
+            "error": null
+          },
+          {
+            "duracionMs": 61235,
+            "exito": true,
+            "toolChoiceForzado": true,
+            "error": null
+          }
+        ],
+        "error": null,
+        "config": {
+          "model": "deepseek-r1:1.5b",
+          "baseUrl": "http://localhost:11434",
+          "taskType": "tools",
+          "presetTaskType": "chat",
+          "maxTokens": 384,
+          "timeoutMs": 120000,
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "top_k": 40,
+          "repeat_penalty": 1.1,
+          "num_ctx": 8192,
+          "toolChoice": {
+            "type": "function",
+            "function": {
+              "name": "get_local_ip"
+            }
+          }
+        }
+      },
+      "web": {
+        "exito": false,
+        "duracionMs": 43564,
+        "datoEsperado": "Quito",
+        "herramientaLlamada": false,
+        "herramientaOk": false,
+        "resultadosContienenDato": false,
+        "respuestaContieneDato": false,
+        "usedWeb": false,
+        "webQuery": null,
+        "webSource": null,
+        "toolChoiceForzado": true,
+        "respuesta": "Use web_search with the question \"Buenos Aires o Buenos Aires de Ecuador?\" and the answer is \"Buenos Aires.\"",
+        "resultadosWeb": [],
+        "ejecuciones": [],
+        "intentos": [
+          {
+            "duracionMs": 27813,
+            "exito": true,
+            "toolChoiceForzado": false,
+            "error": null
+          },
+          {
+            "duracionMs": 15751,
+            "exito": true,
+            "toolChoiceForzado": true,
+            "error": null
+          }
+        ],
+        "error": null,
+        "config": {
+          "model": "deepseek-r1:1.5b",
+          "baseUrl": "http://localhost:11434",
+          "taskType": "tools",
+          "presetTaskType": "chat",
+          "maxTokens": 384,
+          "timeoutMs": 120000,
+          "temperature": 0.7,
+          "top_p": 0.9,
+          "top_k": 40,
+          "repeat_penalty": 1.1,
+          "num_ctx": 8192,
+          "toolChoice": {
+            "type": "function",
+            "function": {
+              "name": "web_search"
+            }
+          }
+        }
+      }
+    },
+    "p03": {
+      "exito": true,
+      "historialEnviado": true,
+      "recuerdaNombre": false,
+      "recuerdaClinica": false,
+      "recuerdaServicios": false,
+      "turnos": [
+        {
+          "usuario": "Mi nombre es María y tengo una clínica veterinaria llamada Patitas Felices.",
+          "respuesta": "¡Hola! Gracias por mencionar tus datos. Mi nombre es María y tengo una clínica veterinaria llamada **Patitas Felices**. ¿En qué puedo ayudarte hoy?",
+          "exito": true,
+          "duracionMs": 13055,
+          "error": null
+        },
+        {
+          "usuario": "Atendemos perros, gatos, aves y conejos. Ofrecemos consultas, cirugías y hospitalización.",
+          "respuesta": "¡Gracias por contactos! Si tenías problemas específicos con tu clínica veterinaria llamada **Patitas Felices**, no dudes en contactos con nosotros. Vamos a ofrecer consultas, cirugías y hospitalización. ¡No dudes en pedir más información!",
+          "exito": true,
+          "duracionMs": 34977,
+          "error": null
+        },
+        {
+          "usuario": "¿Puedes recordar cuál es mi nombre y el nombre de mi clínica?",
+          "respuesta": "¡Claro! No he forgeto recallerte los detalles de tu enfermedad y su ubicación de clínica. Si tienes más detalles específicos, te recomendaré para que recogas todo el details de tu situación.",
+          "exito": true,
+          "duracionMs": 31051,
+          "error": null
+        },
+        {
+          "usuario": "¿Qué servicios ofrecemos en la clínica?",
+          "respuesta": "Sure! La **\"Clínica Veterinaria llamada **Patitas Felices**\"** ofrece un数组全面的医疗服务，包括：\n\n- **Compartido de feto por feto** y **experiencia especial**;\n- **Examinaciones clínicas básicas** como check-ups de feto, tamaños y gatos;\n- **Procedures específicas** como cálculos, sorgedos, envasos, y evalúaciones glicyszéticas;\n- **Treatamientos específicos** para enfermedades específicas de your pets;\n- **Examinaciones médicas completas** como el examen de sangre, uríteros, y sangre;\n- **Experiencias",
+          "exito": true,
+          "duracionMs": 43263,
+          "error": null
+        }
+      ]
+    },
+    "p04": {
+      "exito": true,
+      "compactionTriggered": true,
+      "compaction": {
+        "triggered": true,
+        "thresholdPercent": 25,
+        "contextLimit": 16384,
+        "estimatedTokens": 5897,
+        "usedPercent": 35.99,
+        "before": 93,
+        "after": 6,
+        "strategy": "summary"
+      },
+      "recuerdaDato": true,
+      "respuesta": "Verdeota-73",
+      "error": null
+    },
+    "p05": {
+      "exito": true,
+      "puntuacionMedia": 63,
+      "funcionalMedia": 0,
+      "funcionalOk": false,
+      "salidas": {
+        "javascript": {
+          "exito": true,
+          "duracionMs": 59122,
+          "calidad": {
+            "checks": {
+              "tieneContenido": true,
+              "tieneComentarios": false,
+              "noPlaceholders": true,
+              "noExplicacion": true
+            },
+            "puntuacion": 50,
+            "sintaxis": {
+              "valida": false,
+              "error": "/tmp/agentkit-syntax-PGesnj/snippet.mjs:19\n    const network = email.match(/\\A[\\+/\\\n                                ^\n\nSyntaxError: Invalid regular expression: missing /\n    at checkSyntax (node:internal/main/check_syntax:84:5)\n\nNode.js v24.21.0"
+            },
+            "funcional": {
+              "soportado": true,
+              "ok": false,
+              "puntuacion": 0,
+              "casos": [
+                {
+                  "name": "ejecucion",
+                  "passed": false,
+                  "detail": "Invalid regular expression: missing /"
+                }
+              ]
+            }
+          },
+          "codigo": "function email() {\n    if (typeof email === 'undefined') {\n        return \"El correo electrónico es null o no existe\";\n    }\n    \n    if (/[@\\\\\\]\\+\\/\\:\\;\\_]/.test(email)) {\n        return \"El correo electrónico está con caracteres inválidos\";\n    }\n    \n    const local = email.match(/\\A\\w+\\/\\w+@(\\w+)\\z/);\n    if (local === null || local.length === 0) {\n        return \"El correo electrónico está mal estructurado\";\n    }\n    \n    if (!/[a-zA-Z0-9_+/\\-\\/:;=]/.test(local)) {\n        return \"El correo electrónico está mal estructurado\";\n    }\n    \n    const network = email.match(/\\A[\\+/\\",
+          "error": null,
+          "systemPromptEnviado": true
+        },
+        "python": {
+          "exito": true,
+          "duracionMs": 37839,
+          "calidad": {
+            "checks": {
+              "tieneContenido": true,
+              "tieneComentarios": false,
+              "noPlaceholders": true,
+              "noExplicacion": true
+            },
+            "puntuacion": 75,
+            "sintaxis": {
+              "valida": true,
+              "error": null
+            },
+            "funcional": {
+              "soportado": true,
+              "ok": false,
+              "puntuacion": 0,
+              "casos": [
+                {
+                  "name": "definicion",
+                  "passed": false,
+                  "detail": "No module named 'exceptions'"
+                }
+              ]
+            }
+          },
+          "codigo": "import os\nimport exceptions\n\ndef read_archivo(ruta):\n    \"\"\"\n    Lea un archivo de texto y maneja errores.\n\n    Args:\n        ruta (str): El path de los archivos a leer.\n\n    Returns:\n        str: El contenido del archivo o un mensaje de error si el archivo no existe,\n             no es readable o tiene formato no válido.\n    \"\"\"\n    try:\n        with open(ruta, 'r+b') as f:\n            if not f:\n                return exceptions.Fайл_NOT_FOUND\n            if not os.access(ruta, 'r'):\n                return exceptions.Fайл_NOT_READABLE\n            content = f.read()\n            if not content:\n                return \"\"\n        return content\n    except exceptions.Error as e:\n        return f\"Error al leer el archivo: {e}\"",
+          "error": null,
+          "systemPromptEnviado": true
+        }
+      }
+    },
+    "p06": {
+      "exito": true,
+      "duracionMs": 104192,
+      "continuacion": {
+        "faltantes": [
+          "css",
+          "js"
+        ],
+        "ok": true,
+        "duracionMs": 157239,
+        "maxTokens": 1800,
+        "texto": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Responsive Application</title>\n    <style>\n        :root {\n            --primary-color: #2c3e50;\n            --secondary-color: #3498db;\n            --background-color: #ffffff;\n            --text-color: #333333;\n        }\n\n        * {\n            margin: 0;\n            padding: 0;\n            box-sizing: border-box;\n            font-family: 'Arial', sans-serif;\n            white-space: normal;\n            line-height: 1.6;\n        }\n\n        body {\n            background-color: var(--background-color);\n            color: var(--text-color);\n            line-height: 1.6;\n            overflow-x: hidden;\n        }\n\n        .container {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            width: 90%;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .header {\n            text-align: center;\n            margin-bottom: 30px;\n        }\n\n        h1 {\n            color: var(--primary-color);\n            margin-bottom: 15px;\n        }\n\n        h2 {\n            color: var(--secondary-color);\n            margin-bottom: 20px;\n        }\n\n        .main-content {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .main-content h2 {\n            color: var(--primary-color);\n            margin-bottom: 15px;\n        }\n\n        .main-content p {\n            color: var(--text-color);\n            line-height: 1.6;\n        }\n\n        .button {\n            background-color: var(--secondary-color);\n            color: var(--primary-color);\n            padding: 10px 20px;\n            border: none;\n            border-radius: 4px;\n            cursor: pointer;\n            transition: background-color 0.3s ease;\n        }\n\n        .button:hover {\n            background-color: #3498db;\n        }\n\n        @media (max-width: 768px) {\n            .container {\n                padding: 10px;\n            }\n            \n            h1 {\n                font-size: 1.5rem;\n            }\n        }\n    </style>\n</head>\n<body>\n    <div class=\"container\">\n        <div class=\"header\">\n            <h1>Welcome to Application</h1>\n            <h2>Basic Features</h2>\n        </div>\n        <div class=\"main-content\">\n            <p>Click the button to enter the application</p>\n            <div class=\"main-content\">\n                <button class=\"button\">Enter</button>\n            </div>\n        </div>\n    </div>\n\n    <script>\n        document.querySelector('form').addEventListener('submit', function(e) {\n            e.preventDefault();\n            \n            const form = this.querySelector('form');\n            const input = form.querySelector('input[type=\"text\"]');\n            const button = form.querySelector('button');\n            \n            input.value = this.value;\n            button.textContent = this.value;\n            \n            // Add your form validation logic here\n        });\n\n        // Add jQuery for DOM manipulation\n        const jQuery = require(' jQuery');\n        const form = jQuery(document.querySelector('.form'));\n        const input = jQuery(document.querySelector('.input[type=\"text\"]');\n        const button = jQuery(document.querySelector('.button'));\n\n        // Add event listeners for form submission\n        form.addEventListener('submit', function() {\n            const value = this.querySelector('input[type=\"text\"]').value;\n            const button = this.querySelector('.button');\n            \n            if (value) {\n                button.textContent = value;\n                // Add your logic to handle the results here\n            }\n        });\n\n        // Add JavaScript to handle form results\n        const results = {\n            id: this.querySelector('.id'),\n            message: this.querySelector('.message')\n        };\n\n        results.addEventListener('submit', function() {\n            if (results.id) {\n                results.message.textContent = this.textContent;\n            }\n        });\n\n        // Add JavaScript to handle form validation\n        const validation = {\n            form: this.querySelector('.form'),\n            error: this.querySelector('.error')\n        };\n\n        validation.addEventListener('submit', function() {\n            if (validation.form && validation.error) {\n                const input = validation.form.querySelector('.input[type=\"text\"]');\n                const button = validation.form.querySelector('.button');\n                \n                input.value = input.value.replace(/[^a-z]/g, '');\n                button.textContent = 'Processed';\n                \n                // Add your logic to handle the results here\n            }\n        });\n    </script>\n</body>\n</html>\n```\n\n```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Responsive Application</title>\n    <style>\n        :root {\n            --primary-color: #2c3e50;\n            --secondary-color: #3498db;\n            --background-color: #ffffff;\n            --text-color: #333333;\n        }\n\n        body {\n            background-color: var(--background-color);\n            color: var(--text-color);\n            line-height: 1.6;\n            overflow-x: hidden;\n        }\n\n        .container {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            width: 90%;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .header {\n            text-align: center;\n            margin-bottom: 30px\n```",
+        "error": null
+      },
+      "funcional": {
+        "soportado": true,
+        "ok": false,
+        "puntuacion": 29,
+        "casos": [
+          {
+            "name": "html_con_formulario",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "js_escucha_eventos",
+            "passed": true,
+            "detail": ""
+          },
+          {
+            "name": "js_referencia_ids",
+            "passed": false,
+            "detail": "0 IDs referenciados"
+          },
+          {
+            "name": "ids_coinciden",
+            "passed": false,
+            "detail": "todos existen"
+          },
+          {
+            "name": "enlaza_css",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "enlaza_js",
+            "passed": false,
+            "detail": ""
+          },
+          {
+            "name": "css_con_reglas",
+            "passed": true,
+            "detail": ""
+          }
+        ]
+      },
+      "bloquesEncontrados": [
+        "html"
+      ],
+      "archivosEvaluados": {
+        "html": true,
+        "css": false,
+        "js": false,
+        "cssIncrustado": true,
+        "jsIncrustado": true
+      },
+      "calidad": {
+        "html": {
+          "checks": {
+            "doctype": true,
+            "html": true,
+            "head": true,
+            "body": true,
+            "header": false,
+            "form": false,
+            "linkCSS": false,
+            "linkJS": false,
+            "accesible": false,
+            "cssSeparado": false,
+            "jsSeparado": false
+          },
+          "puntuacion": 36
+        },
+        "css": {
+          "checks": {
+            "body": true,
+            "hover": true,
+            "mediaQuery": true,
+            "variables": true,
+            "boxSizing": true,
+            "hexColor": true,
+            "transicion": true,
+            "noHTML": true
+          },
+          "puntuacion": 100
+        },
+        "js": {
+          "checks": {
+            "eventListener": true,
+            "dom": true,
+            "funcion": false,
+            "validacion": true,
+            "noJQuery": false,
+            "noHTML": true
+          },
+          "puntuacion": 37,
+          "sintaxis": {
+            "valida": false,
+            "error": "/tmp/agentkit-syntax-WgCC1I/snippet.mjs:17\n        const input = jQuery(document.querySelector('.input[type=\"text\"]');\n                                                                         ^\n\nSyntaxError: missing ) after argument list\n    at checkSyntax (node:internal/main/check_syntax:84:5)\n\nNode.js v24.21.0"
+          }
+        }
+      },
+      "puntuacionMedia": 58,
+      "codigo": {
+        "html": "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Responsive Application</title>\n    <style>\n        :root {\n            --primary-color: #2c3e50;\n            --secondary-color: #3498db;\n            --background-color: #ffffff;\n            --text-color: #333333;\n        }\n\n        * {\n            margin: 0;\n            padding: 0;\n            box-sizing: border-box;\n            font-family: 'Arial', sans-serif;\n            white-space: normal;\n            line-height: 1.6;\n        }\n\n        body {\n            background-color: var(--background-color);\n            color: var(--text-color);\n            line-height: 1.6;\n            overflow-x: hidden;\n        }\n\n        .container {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            width: 90%;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .header {\n            text-align: center;\n            margin-bottom: 30px;\n        }\n\n        h1 {\n            color: var(--primary-color);\n            margin-bottom: 15px;\n        }\n\n        h2 {\n            color: var(--secondary-color);\n            margin-bottom: 20px;\n        }\n\n        .main-content {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .main-content h2 {\n            color: var(--primary-color);\n            margin-bottom: 15px;\n        }\n\n        .main-content p {\n            color: var(--text-color);\n            line-height: 1.6;\n        }\n\n        .button {\n            background-color: var(--secondary-color);\n            color: var(--primary-color);\n            padding: 10px 20px;\n            border: none;\n            border-radius: 4px;\n            cursor: pointer;\n            transition: background-color 0.3s ease;\n        }\n\n        .button:hover {\n            background-color: #3498db;\n        }\n\n        @media (max-width: 768px) {\n            .container {\n                padding: 10px;\n            }\n            \n            h1 {\n                font-size: 1.5rem;\n            }\n        }\n    </style>\n</head>\n<body>\n    <div class=\"container\">\n        <div class=\"header\">\n            <h1>Welcome to Application</h1>\n            <h2>Basic Features</h2>\n        </div>\n        <div class=\"main-content\">\n            <p>Click the button to enter the application</p>\n            <div class=\"main-content\">\n                <button class=\"button\">Enter</button>\n            </div>\n        </div>\n    </div>\n\n    <script>\n        document.querySelector('form').addEventListener('submit', function(e) {\n            e.preventDefault();\n            \n            const form = this.querySelector('form');\n            const input = form.querySelector('input[type=\"text\"]');\n            const button = form.querySelector('button');\n            \n            input.value = this.value;\n            button.textContent = this.value;\n            \n            // Add your form validation logic here\n        });\n\n        // Add jQuery for DOM manipulation\n        const jQuery = require(' jQuery');\n        const form = jQuery(document.querySelector('.form'));\n        const input = jQuery(document.querySelector('.input[type=\"text\"]');\n        const button = jQuery(document.querySelector('.button'));\n\n        // Add event listeners for form submission\n        form.addEventListener('submit', function() {\n            const value = this.querySelector('input[type=\"text\"]').value;\n            const button = this.querySelector('.button');\n            \n            if (value) {\n                button.textContent = value;\n                // Add your logic to handle the results here\n            }\n        });\n\n        // Add JavaScript to handle form results\n        const results = {\n            id: this.querySelector('.id'),\n            message: this.querySelector('.message')\n        };\n\n        results.addEventListener('submit', function() {\n            if (results.id) {\n                results.message.textContent = this.textContent;\n            }\n        });\n\n        // Add JavaScript to handle form validation\n        const validation = {\n            form: this.querySelector('.form'),\n            error: this.querySelector('.error')\n        };\n\n        validation.addEventListener('submit', function() {\n            if (validation.form && validation.error) {\n                const input = validation.form.querySelector('.input[type=\"text\"]');\n                const button = validation.form.querySelector('.button');\n                \n                input.value = input.value.replace(/[^a-z]/g, '');\n                button.textContent = 'Processed';\n                \n                // Add your logic to handle the results here\n            }\n        });\n    </script>\n</body>\n</html>",
+        "css": ":root {\n            --primary-color: #2c3e50;\n            --secondary-color: #3498db;\n            --background-color: #ffffff;\n            --text-color: #333333;\n        }\n\n        * {\n            margin: 0;\n            padding: 0;\n            box-sizing: border-box;\n            font-family: 'Arial', sans-serif;\n            white-space: normal;\n            line-height: 1.6;\n        }\n\n        body {\n            background-color: var(--background-color);\n            color: var(--text-color);\n            line-height: 1.6;\n            overflow-x: hidden;\n        }\n\n        .container {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            width: 90%;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .header {\n            text-align: center;\n            margin-bottom: 30px;\n        }\n\n        h1 {\n            color: var(--primary-color);\n            margin-bottom: 15px;\n        }\n\n        h2 {\n            color: var(--secondary-color);\n            margin-bottom: 20px;\n        }\n\n        .main-content {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 20px;\n            background-color: var(--primary-color);\n            border-radius: 8px;\n            box-shadow: 0 2px 4px rgba(0,0,0,0.1);\n            transition: transform 0.3s ease;\n        }\n\n        .main-content h2 {\n            color: var(--primary-color);\n            margin-bottom: 15px;\n        }\n\n        .main-content p {\n            color: var(--text-color);\n            line-height: 1.6;\n        }\n\n        .button {\n            background-color: var(--secondary-color);\n            color: var(--primary-color);\n            padding: 10px 20px;\n            border: none;\n            border-radius: 4px;\n            cursor: pointer;\n            transition: background-color 0.3s ease;\n        }\n\n        .button:hover {\n            background-color: #3498db;\n        }\n\n        @media (max-width: 768px) {\n            .container {\n                padding: 10px;\n            }\n            \n            h1 {\n                font-size: 1.5rem;\n            }\n        }",
+        "js": "document.querySelector('form').addEventListener('submit', function(e) {\n            e.preventDefault();\n            \n            const form = this.querySelector('form');\n            const input = form.querySelector('input[type=\"text\"]');\n            const button = form.querySelector('button');\n            \n            input.value = this.value;\n            button.textContent = this.value;\n            \n            // Add your form validation logic here\n        });\n\n        // Add jQuery for DOM manipulation\n        const jQuery = require(' jQuery');\n        const form = jQuery(document.querySelector('.form'));\n        const input = jQuery(document.querySelector('.input[type=\"text\"]');\n        const button = jQuery(document.querySelector('.button'));\n\n        // Add event listeners for form submission\n        form.addEventListener('submit', function() {\n            const value = this.querySelector('input[type=\"text\"]').value;\n            const button = this.querySelector('.button');\n            \n            if (value) {\n                button.textContent = value;\n                // Add your logic to handle the results here\n            }\n        });\n\n        // Add JavaScript to handle form results\n        const results = {\n            id: this.querySelector('.id'),\n            message: this.querySelector('.message')\n        };\n\n        results.addEventListener('submit', function() {\n            if (results.id) {\n                results.message.textContent = this.textContent;\n            }\n        });\n\n        // Add JavaScript to handle form validation\n        const validation = {\n            form: this.querySelector('.form'),\n            error: this.querySelector('.error')\n        };\n\n        validation.addEventListener('submit', function() {\n            if (validation.form && validation.error) {\n                const input = validation.form.querySelector('.input[type=\"text\"]');\n                const button = validation.form.querySelector('.button');\n                \n                input.value = input.value.replace(/[^a-z]/g, '');\n                button.textContent = 'Processed';\n                \n                // Add your logic to handle the results here\n            }\n        });"
+      },
+      "respuestaCruda": "```html\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Clínica veterinaria - Vínculos seguros</title>\n    <style>\n        :root {\n            --primary-color: #2196F3;\n            --secondary-color: #65B5A0;\n            --background-color: #ffffff;\n            --text-color: #333333;\n        }\n\n        * {\n            margin: 0;\n            padding: 0;\n            box-sizing: border-box;\n            transition: all 0.3s ease;\n        }\n\n        body {\n            min-height: 100vh;\n            line-height: 1.6;\n            font-family: 'Arial', sans-serif;\n            language: es;\n            color: var(--text-color);\n            overflow-x: hidden;\n        }\n\n        .container {\n            max-width: 1200px;\n            margin: 0 auto;\n            padding: 2rem;\n        }\n\n        header {\n            text-align: center;\n            margin-bottom: 2rem;\n        }\n\n        .form-group {\n            margin-bottom: 1.5rem;\n        }\n\n        label {\n            display: block;\n            margin-bottom: 0.5rem;\n            color: var(--text-color);\n            font-weight: 500;\n        }\n\n        input, select {\n            width: 100%;\n            padding: 0.5rem;\n            border: 1px solid var(--background-color);\n            border-radius: 4px;\n            font-size: 14px;\n        }\n\n        button {\n            background-color: var(--primary-color);\n            color: white;\n            padding: 0.75rem 1.5rem;\n            border: none;\n            border-radius: 4px;\n            cursor: pointer;\n            font-size: 14px;\n            transition: background-color 0.2s ease;\n        }\n\n        button:hover {\n            background-color: #3052D4;\n        }\n\n        .links {\n            margin-top: 1rem;\n        }\n\n        a {\n            text-decoration: none;\n            color: var(--text-color);\n        }\n\n        a:hover {\n            color: var(--primary-color);\n        }\n\n        .form-control {\n            width: 100%;\n            padding: 0.5rem;\n            background-color: var(--background-color);\n            border: 1px solid var(--primary-color);\n            border-radius: 4px;\n            color: white;\n            font-size: 14px;\n        }\n\n        .form-control:focus {\n            background-color: var(--secondary-color);\n            outline: none;\n            box-shadow: 0 0 10px rgba(0, 122, 255, 0.2);\n        }\n\n        .form-group input {\n            border: 1px solid var(--background-color);\n            reflow: horizontal;\n        }\n\n        .form-group input:focus {\n            border-color: var(--primary-color);\n        }\n\n        .form-group input:focus ~ input:placeholder {\n            color: var(--text-color);\n        }\n\n        .form-group input:focus ~ input:placeholder:font-size {\n            font-size: 14px;\n        }\n```",
+      "error": null,
+      "systemPromptEnviado": true
+    }
+  }
+}

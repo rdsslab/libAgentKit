@@ -10,7 +10,7 @@ the project and shows longer examples.
 | --- | --- |
 | One isolated question, no memory between calls | `askAgent()` |
 | Multi-turn conversation with recall and automatic compaction | `AgentSession` / `createAgentSession()` |
-| Only the assistant text | `askAgentText()` (discards diagnostics) |
+| Only the assistant text | `const { text } = await askAgent()` (ignore the envelope fields you do not need) |
 
 `askAgent()` is stateless: pass the full `messages` or `history` array on every call.
 `AgentSession` owns that history and ignores `history`, `prompt`, `messages`, `onEvent`
@@ -36,6 +36,16 @@ const answer = await askAgent({
 
 console.log(answer.text);
 ```
+
+> **Long local generations:** `provider: "ollama-native"` with no streaming
+> callback uses a non-streaming `/api/chat` request. Ollama returns headers only
+> after the full answer, and undici aborts that wait at **300 s** with
+> `fetch failed`; larger `timeout`/`responseTimeout` values do not override it.
+> Pass `onTextDelta: () => {}` (any observer) to stream and remove the limit. For
+> models that declare hidden reasoning, set a runtime profile (or an explicit
+> provider field such as `think: false` on Ollama) so the token budget is not
+> consumed before visible output. This is a transport constraint, not a model
+> failure.
 
 The returned envelope always includes `text`, `usedWeb`, `webQuery`, `webResults`,
 `webSource`, `webErrors`, `documents`, `media`, `toolExecutions`, `hasTools`, `mode`,
@@ -106,6 +116,69 @@ even if the provider sent no deltas.
 After compaction, the live history is exactly `[system, summary]` and the memory index
 is rebuilt with only that summary. The summary is flat and bounded; repeated
 compactions do not nest older summaries.
+
+## Runtime profiles and the model profiler
+
+`AgentSession` resolves a capability profile before the first prompt and refreshes
+it on `setProvider()`. The order is explicit `provider.runtime`, registered
+detectors, observed signals, then adapter defaults; the core never parses a model
+name. For an isolated call, pass the same object as `runtimeProfile` to
+`askAgent()`.
+
+```js
+import { askAgent, parseRuntimeProfile } from "@rdsslab/agentkit";
+
+const runtimeProfile = parseRuntimeProfile(savedJson);
+await askAgent({ provider, messages, runtimeProfile });
+```
+
+`parseRuntimeProfile()` accepts JSON text or an object and preserves
+`measurements`, `guidance.system` and `guidance.byTaskType`. All guidance lines
+are appended once to the system prompt; a default/unknown profile adds nothing
+to the wire request.
+
+When `runtimeProfile.tools.nativeToolCall === false`, pass `toolCallFallback: true`
+to `askAgent()` to use a textual `TOOL_CALL:<tool>:<json>` protocol. The harness
+adds the instruction, executes the secured handler, replaces the answer with the
+tool result and records `toolExecutions[].viaTextFallback`. It is opt-in, so
+calls without the flag keep the original behavior.
+
+To inject only guidance relevant to the current task, pass
+`taskScopedGuidance: true` and optionally `guidanceTags`. Tags are derived from
+`taskType` (`web` includes `web-js`, which is deliberately distinct from `js`).
+Without `taskScopedGuidance`, every recorded line is still injected. Older
+profiles without `byTaskType` are scoped by deterministic line signatures.
+
+```js
+await askAgent({
+  provider, messages, taskType: "web", runtimeProfile,
+  taskScopedGuidance: true,
+  guidanceTags: ["web"],
+});
+```
+
+For web tasks, `enhancedAskAgent({ profileWebStrategy: true, runtimeProfile })`
+derives bounded behavior from `measurements.web`: slow probes (`durationMs >
+120000`, configurable) select per-file generation with 768 tokens and 300 s per
+file; `closedDocument: false` adds one bounded continuation; `selfContained:
+false` adds single-file validation. Explicitly enabled flags are preserved.
+The pure helper `resolveWebStrategy(profile, { maxDurationMs, maxTokensPerFile,
+timeoutMsPerFile })` is also exported; unknown profiles return `generation:
+"single"` and no budget. This option is off by default.
+
+To generate the profile, use the explicit CLI (it makes bounded provider calls,
+so it is not part of `npm test`):
+
+```bash
+node tools/profile-model.mjs --model=lfm3-omni:2b \
+  --provider=ollama-native \
+  --output=perfiles/lfm3.json
+```
+
+`profileModel({ provider, askFn })` is the programmatic equivalent; `askFn` can be
+injected for fixtures. Available probes are `reasoning`, `json`, `instruction`,
+`tools`, `web`, `code` and `context`; failed probes are recorded without aborting
+the run. Its `guidance.byTaskType` map is what enables task-scoped injection.
 
 ## Memory and recall
 

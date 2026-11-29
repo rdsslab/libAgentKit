@@ -1,0 +1,117 @@
+{
+  "fecha": "2026-11-29T04:13:38.745Z",
+  "filas": [
+    {
+      "modelo": "lfm3-omni:2b",
+      "prueba": "P05",
+      "sub": "javascript",
+      "calidad": "75 → 75",
+      "funcional": "100 → 100",
+      "cambios": [],
+      "senales": []
+    },
+    {
+      "modelo": "lfm3-omni:2b",
+      "prueba": "P05",
+      "sub": "python",
+      "calidad": "75 → 75",
+      "funcional": "100 → 100",
+      "cambios": [],
+      "senales": []
+    },
+    {
+      "modelo": "lfm3-omni:2b",
+      "prueba": "P06",
+      "sub": "landing",
+      "calidad": "83 → 83",
+      "funcional": "57 → 86",
+      "cambios": [
+        "+js_referencia_dom:✓",
+        "+selectores_coinciden:✓",
+        "-js_referencia_ids",
+        "-ids_coinciden"
+      ],
+      "senales": []
+    },
+    {
+      "modelo": "deepseek-r1:1.5b",
+      "prueba": "P05",
+      "sub": "javascript",
+      "calidad": "75 → 75",
+      "funcional": "0 → 0",
+      "cambios": [],
+      "senales": [
+        "llaves_sin_cerrar"
+      ]
+    },
+    {
+      "modelo": "deepseek-r1:1.5b",
+      "prueba": "P05",
+      "sub": "python",
+      "calidad": "75 → 75",
+      "funcional": "0 → 0",
+      "cambios": [],
+      "senales": []
+    },
+    {
+      "modelo": "deepseek-r1:1.5b",
+      "prueba": "P06",
+      "sub": "landing",
+      "calidad": "43 → 56",
+      "funcional": "29 → 57",
+      "cambios": [
+        "+js_referencia_dom:✓",
+        "+selectores_coinciden:✓",
+        "-js_referencia_ids",
+        "-ids_coinciden"
+      ],
+      "senales": [
+        "js_truncado"
+      ]
+    },
+    {
+      "modelo": "qwen2.5-coder:3b",
+      "prueba": "P05",
+      "sub": "javascript",
+      "calidad": "75 → 100",
+      "funcional": "0 → 100",
+      "cambios": [
+        "+email_valido:✓",
+        "+email_con_punto_y_tag:✓",
+        "+sin_arroba:✓",
+        "+sin_dominio_punto:✓",
+        "+vacio:✓",
+        "+con_espacio:✓",
+        "-ejecucion"
+      ],
+      "senales": [
+        "ejemplos_recortados"
+      ]
+    },
+    {
+      "modelo": "qwen2.5-coder:3b",
+      "prueba": "P05",
+      "sub": "python",
+      "calidad": "100 → 100",
+      "funcional": "50 → 100",
+      "cambios": [
+        "archivo_existente:✗→✓"
+      ],
+      "senales": []
+    },
+    {
+      "modelo": "qwen2.5-coder:3b",
+      "prueba": "P06",
+      "sub": "landing",
+      "calidad": "87 → 87",
+      "funcional": "100 → 100",
+      "cambios": [
+        "+js_referencia_dom:✓",
+        "+selectores_coinciden:✓",
+        "-js_referencia_ids",
+        "-ids_coinciden"
+      ],
+      "senales": []
+    }
+  ]
+}

@@ -1,0 +1,785 @@
+{
+  "lfm3-omni:2b": {
+    "profile": {
+      "schemaVersion": 1,
+      "generatedAt": "2026-11-29T11:48:36.541Z",
+      "generator": {
+        "name": "@rdsslab/agentkit/model-profiler",
+        "version": "0.4.0"
+      },
+      "source": "probe",
+      "adapter": "ollama-native",
+      "model": "lfm3-omni:2b",
+      "hiddenReasoning": false,
+      "reasoning": {
+        "mode": "unknown",
+        "chars": 0,
+        "confidence": "medium"
+      },
+      "tools": {
+        "nativeToolCall": false,
+        "confidence": "medium"
+      },
+      "output": {
+        "strictJson": true,
+        "exactFormat": true,
+        "selfContainedWeb": true,
+        "completeCode": true
+      },
+      "context": {
+        "shortRangeRecall": true
+      },
+      "streaming": {
+        "observedDeltas": true,
+        "streamedChars": 142
+      },
+      "measurements": {
+        "reasoning": {
+          "ok": true,
+          "durationMs": 7805,
+          "hiddenReasoning": false,
+          "chars": 0,
+          "visibleChars": 142,
+          "streamedChars": 142,
+          "confidence": "medium"
+        },
+        "json": {
+          "ok": true,
+          "durationMs": 3586,
+          "strictJson": true,
+          "confidence": "high",
+          "preview": "{\"summary\": \"The user requested a JSON object with exactly two keys: 'summary' and 'confidence', containing no markdown or commentary.\", \"confidence\": 1}"
+        },
+        "instruction": {
+          "ok": true,
+          "durationMs": 1179,
+          "exactFormat": true,
+          "confidence": "high",
+          "preview": "READY"
+        },
+        "tools": {
+          "ok": true,
+          "durationMs": 5365,
+          "nativeToolCall": false,
+          "confidence": "medium",
+          "attempts": 1,
+          "preview": "PROBE-EXACTLY"
+        },
+        "web": {
+          "ok": true,
+          "durationMs": 74311,
+          "selfContained": true,
+          "closedDocument": false,
+          "hasForm": true,
+          "problems": [],
+          "confidence": "medium"
+        },
+        "code": {
+          "ok": true,
+          "durationMs": 5857,
+          "completeFunction": true,
+          "confidence": "medium",
+          "preview": "```javascript\nfunction isValidEmail(email) {\n  const regex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/;\n  return regex.test(email);\n}\n```"
+        },
+        "context": {
+          "ok": true,
+          "durationMs": 1784,
+          "shortRangeRecall": true,
+          "confidence": "high",
+          "preview": "ALFA-731"
+        }
+      },
+      "guidance": {
+        "system": [
+          "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog.",
+          "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+        ],
+        "byTaskType": {
+          "tools": [
+            "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog."
+          ],
+          "web": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ],
+          "html": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ],
+          "css": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ],
+          "js": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ]
+        },
+        "suffix": ""
+      },
+      "confidence": {
+        "overall": "complete"
+      },
+      "generatedFrom": "2026-11-29T11:46:56.651Z",
+      "reason": null
+    },
+    "baseline": {
+      "json": {
+        "puntuacion": 100,
+        "checks": {
+          "jsonValido": true,
+          "sinFences": true,
+          "clavesCorrectas": true
+        },
+        "error": null,
+        "duracionMs": 6181,
+        "texto": "{\"ok\": true, \"temas\": [\"A\", \"B\"]}",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 44,
+          "completion_tokens": 15,
+          "total_tokens": 59,
+          "tokens_per_second": 10.85,
+          "timing_ms": 5945,
+          "timing": {
+            "loadDurationMs": 4166.37,
+            "promptEvalDurationMs": 387.98,
+            "evalDurationMs": 1383.01
+          },
+          "context": {
+            "used_tokens": 59,
+            "limit_tokens": 128000,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "instruction": {
+        "puntuacion": 100,
+        "checks": {
+          "respuestaExacta": true
+        },
+        "error": null,
+        "duracionMs": 1233,
+        "texto": "LISTO",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 31,
+          "completion_tokens": 3,
+          "total_tokens": 34,
+          "tokens_per_second": 13.43,
+          "timing_ms": 625,
+          "timing": {
+            "loadDurationMs": 0.52,
+            "promptEvalDurationMs": 394.79,
+            "evalDurationMs": 223.44
+          },
+          "context": {
+            "used_tokens": 34,
+            "limit_tokens": 128000,
+            "used_percent": 0.03,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "code": {
+        "puntuacion": 100,
+        "checks": {
+          "funcionPresente": true,
+          "tieneReturn": true,
+          "sintaxisValida": true
+        },
+        "error": null,
+        "duracionMs": 2136,
+        "texto": "```javascript\nfunction duplicar(a) {\n  return a * 2;\n}\n```",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 37,
+          "completion_tokens": 19,
+          "total_tokens": 56,
+          "tokens_per_second": 10.99,
+          "timing_ms": 2102,
+          "timing": {
+            "loadDurationMs": 0.69,
+            "promptEvalDurationMs": 367.03,
+            "evalDurationMs": 1728.78
+          },
+          "context": {
+            "used_tokens": 56,
+            "limit_tokens": 128000,
+            "used_percent": 0.04,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "context": {
+        "puntuacion": 100,
+        "checks": {
+          "recuerdaCodigo": true
+        },
+        "error": null,
+        "duracionMs": 1709,
+        "texto": "GAMMA-552",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 60,
+          "completion_tokens": 6,
+          "total_tokens": 66,
+          "tokens_per_second": 12.86,
+          "timing_ms": 859,
+          "timing": {
+            "loadDurationMs": 0.49,
+            "promptEvalDurationMs": 385.92,
+            "evalDurationMs": 466.54
+          },
+          "context": {
+            "used_tokens": 66,
+            "limit_tokens": 128000,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "profiled": {
+      "json": {
+        "puntuacion": 100,
+        "checks": {
+          "jsonValido": true,
+          "sinFences": true,
+          "clavesCorrectas": true
+        },
+        "error": null,
+        "duracionMs": 1694,
+        "texto": "{\"ok\": true, \"temas\": [\"A\", \"B\"]}",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 44,
+          "completion_tokens": 15,
+          "total_tokens": 59,
+          "tokens_per_second": 11.52,
+          "timing_ms": 1686,
+          "timing": {
+            "loadDurationMs": 2.4,
+            "promptEvalDurationMs": 374.37,
+            "evalDurationMs": 1302.01
+          },
+          "context": {
+            "used_tokens": 59,
+            "limit_tokens": 128000,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "instruction": {
+        "puntuacion": 100,
+        "checks": {
+          "respuestaExacta": true
+        },
+        "error": null,
+        "duracionMs": 1167,
+        "texto": "LISTO",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 31,
+          "completion_tokens": 3,
+          "total_tokens": 34,
+          "tokens_per_second": 15.9,
+          "timing_ms": 585,
+          "timing": {
+            "loadDurationMs": 0.54,
+            "promptEvalDurationMs": 390.51,
+            "evalDurationMs": 188.73
+          },
+          "context": {
+            "used_tokens": 34,
+            "limit_tokens": 128000,
+            "used_percent": 0.03,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "code": {
+        "puntuacion": 67,
+        "checks": {
+          "funcionPresente": true,
+          "tieneReturn": true,
+          "sintaxisValida": false
+        },
+        "error": null,
+        "duracionMs": 2583,
+        "texto": "```html\n<script>\nfunction duplicar(a) {\n  return a * 2;\n}\n</script>\n```",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 64,
+          "completion_tokens": 24,
+          "total_tokens": 88,
+          "tokens_per_second": 11.08,
+          "timing_ms": 2547,
+          "timing": {
+            "loadDurationMs": 0.63,
+            "promptEvalDurationMs": 375.02,
+            "evalDurationMs": 2166.39
+          },
+          "context": {
+            "used_tokens": 88,
+            "limit_tokens": 128000,
+            "used_percent": 0.07,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "context": {
+        "puntuacion": 100,
+        "checks": {
+          "recuerdaCodigo": true
+        },
+        "error": null,
+        "duracionMs": 1741,
+        "texto": "GAMMA-552",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 60,
+          "completion_tokens": 6,
+          "total_tokens": 66,
+          "tokens_per_second": 12.73,
+          "timing_ms": 889,
+          "timing": {
+            "loadDurationMs": 0.53,
+            "promptEvalDurationMs": 410.4,
+            "evalDurationMs": 471.4
+          },
+          "context": {
+            "used_tokens": 66,
+            "limit_tokens": 128000,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "average": {
+      "before": 100,
+      "after": 92,
+      "delta": -8
+    }
+  },
+  "qwen3.5:4b": {
+    "profile": {
+      "schemaVersion": 1,
+      "generatedAt": "2026-11-29T12:08:20.422Z",
+      "generator": {
+        "name": "@rdsslab/agentkit/model-profiler",
+        "version": "0.4.0"
+      },
+      "source": "probe",
+      "adapter": "ollama-native",
+      "model": "qwen3.5:4b",
+      "hiddenReasoning": true,
+      "reasoning": {
+        "mode": "hidden",
+        "chars": 370,
+        "confidence": "high"
+      },
+      "tools": {
+        "nativeToolCall": false,
+        "confidence": "medium"
+      },
+      "output": {
+        "strictJson": true,
+        "exactFormat": true,
+        "selfContainedWeb": true,
+        "completeCode": true
+      },
+      "context": {
+        "shortRangeRecall": true
+      },
+      "streaming": {
+        "observedDeltas": false,
+        "streamedChars": 0
+      },
+      "measurements": {
+        "reasoning": {
+          "ok": true,
+          "durationMs": 48785,
+          "hiddenReasoning": true,
+          "chars": 370,
+          "visibleChars": 0,
+          "streamedChars": 0,
+          "confidence": "high"
+        },
+        "json": {
+          "ok": true,
+          "durationMs": 4550,
+          "strictJson": true,
+          "confidence": "high",
+          "preview": "{\"summary\": \"\", \"confidence\": 0}"
+        },
+        "instruction": {
+          "ok": true,
+          "durationMs": 2172,
+          "exactFormat": true,
+          "confidence": "high",
+          "preview": "READY"
+        },
+        "tools": {
+          "ok": true,
+          "durationMs": 12707,
+          "nativeToolCall": false,
+          "confidence": "medium",
+          "attempts": 1,
+          "preview": "PROBE-EXACTLY"
+        },
+        "web": {
+          "ok": true,
+          "durationMs": 197203,
+          "selfContained": true,
+          "closedDocument": false,
+          "hasForm": false,
+          "problems": [],
+          "confidence": "medium"
+        },
+        "code": {
+          "ok": true,
+          "durationMs": 12971,
+          "completeFunction": true,
+          "confidence": "medium",
+          "preview": "```javascript\nfunction isValidEmail(email) {\n  const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  return emailRegex.test(email);\n}\n```"
+        },
+        "context": {
+          "ok": true,
+          "durationMs": 5602,
+          "shortRangeRecall": true,
+          "confidence": "high",
+          "preview": "ALFA-731"
+        }
+      },
+      "guidance": {
+        "system": [
+          "For short non-reasoning tasks, answer directly and do not spend the output budget on hidden deliberation.",
+          "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog.",
+          "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+        ],
+        "byTaskType": {
+          "reasoning": [
+            "For short non-reasoning tasks, answer directly and do not spend the output budget on hidden deliberation."
+          ],
+          "chat": [
+            "For short non-reasoning tasks, answer directly and do not spend the output budget on hidden deliberation."
+          ],
+          "tools": [
+            "Call a provided tool directly when needed. If tool calling is unavailable, say so explicitly instead of describing the tool catalog."
+          ],
+          "web": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ],
+          "html": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ],
+          "css": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ],
+          "js": [
+            "For web pages, return one complete self-contained HTML document with inline CSS and JavaScript and close all root tags."
+          ]
+        },
+        "suffix": ""
+      },
+      "confidence": {
+        "overall": "complete"
+      },
+      "generatedFrom": "2026-11-29T12:03:36.428Z",
+      "reason": null
+    },
+    "baseline": {
+      "json": {
+        "puntuacion": 33,
+        "checks": {
+          "jsonValido": false,
+          "sinFences": true,
+          "clavesCorrectas": false
+        },
+        "error": "wall-clock timeout after 60000ms",
+        "duracionMs": 60006,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "instruction": {
+        "puntuacion": 0,
+        "checks": {
+          "respuestaExacta": false
+        },
+        "error": null,
+        "duracionMs": 18405,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 116,
+          "chunks": 27,
+          "detected": true
+        },
+        "usage": {
+          "prompt_tokens": 28,
+          "completion_tokens": 32,
+          "total_tokens": 60,
+          "tokens_per_second": 4.11,
+          "timing_ms": 9669,
+          "timing": {
+            "loadDurationMs": 5.69,
+            "promptEvalDurationMs": 1501.66,
+            "evalDurationMs": 7786.58
+          },
+          "context": {
+            "used_tokens": 60,
+            "limit_tokens": 262144,
+            "used_percent": 0.02,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "code": {
+        "puntuacion": 0,
+        "checks": {
+          "funcionPresente": false,
+          "tieneReturn": false,
+          "sintaxisValida": false
+        },
+        "error": "wall-clock timeout after 60000ms",
+        "duracionMs": 60004,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": null,
+        "usage": null
+      },
+      "context": {
+        "puntuacion": 0,
+        "checks": {
+          "recuerdaCodigo": false
+        },
+        "error": null,
+        "duracionMs": 34928,
+        "texto": "",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 255,
+          "chunks": 56,
+          "detected": true
+        },
+        "usage": {
+          "prompt_tokens": 58,
+          "completion_tokens": 64,
+          "total_tokens": 122,
+          "tokens_per_second": 3.99,
+          "timing_ms": 18358,
+          "timing": {
+            "loadDurationMs": 2.67,
+            "promptEvalDurationMs": 1806.26,
+            "evalDurationMs": 16052.05
+          },
+          "context": {
+            "used_tokens": 122,
+            "limit_tokens": 262144,
+            "used_percent": 0.05,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "profiled": {
+      "json": {
+        "puntuacion": 100,
+        "checks": {
+          "jsonValido": true,
+          "sinFences": true,
+          "clavesCorrectas": true
+        },
+        "error": null,
+        "duracionMs": 6069,
+        "texto": "{\"ok\": true, \"temas\": [\"informática\", \"ciencia\"]}",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 68,
+          "completion_tokens": 18,
+          "total_tokens": 86,
+          "tokens_per_second": 4.22,
+          "timing_ms": 6057,
+          "timing": {
+            "loadDurationMs": 0.83,
+            "promptEvalDurationMs": 1788.25,
+            "evalDurationMs": 4263.44
+          },
+          "context": {
+            "used_tokens": 86,
+            "limit_tokens": 262144,
+            "used_percent": 0.03,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "instruction": {
+        "puntuacion": 100,
+        "checks": {
+          "respuestaExacta": true
+        },
+        "error": null,
+        "duracionMs": 3564,
+        "texto": "LISTO",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 57,
+          "completion_tokens": 3,
+          "total_tokens": 60,
+          "tokens_per_second": 5.67,
+          "timing_ms": 2463,
+          "timing": {
+            "loadDurationMs": 1.06,
+            "promptEvalDurationMs": 1890.01,
+            "evalDurationMs": 529.27
+          },
+          "context": {
+            "used_tokens": 60,
+            "limit_tokens": 262144,
+            "used_percent": 0.02,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "code": {
+        "puntuacion": 100,
+        "checks": {
+          "funcionPresente": true,
+          "tieneReturn": true,
+          "sintaxisValida": true
+        },
+        "error": null,
+        "duracionMs": 52485,
+        "texto": "```javascript\n/**\n * Duplica un valor numérico o string (concatenación).\n * @param {number|string} a - El número o cadena de texto a duplicar.\n * @returns {(number|string)} El doble del argumento original.\n */\nfunction duplicar(a) {\n  return a + a;\n}\n\n// Ejemplo de uso:\nconst resultado = duplicar(5); // Devuelve \"55\" (si es string) o el valor numérico si se usa *2 en lógica estricta, \n                               // pero para mantener compatibilidad con strings y números sin cast explícito:\nconsole.log(duplicar(10));   // 20\nconsole.log(duplicar(\"Hola\")); // \"HolaHola\"\n\n// Si el requerimiento es matemático puro (solo números):\nfunction duplicarMatematico(a) {\n  return a * 2;\n}\n```",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 62,
+          "completion_tokens": 200,
+          "total_tokens": 262,
+          "tokens_per_second": 3.97,
+          "timing_ms": 52426,
+          "timing": {
+            "loadDurationMs": 0.8,
+            "promptEvalDurationMs": 1952.64,
+            "evalDurationMs": 50427.05
+          },
+          "context": {
+            "used_tokens": 262,
+            "limit_tokens": 262144,
+            "used_percent": 0.1,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      },
+      "context": {
+        "puntuacion": 100,
+        "checks": {
+          "recuerdaCodigo": true
+        },
+        "error": null,
+        "duracionMs": 6843,
+        "texto": "GAMMA-552",
+        "herramientas": [],
+        "runtimeSignals": {
+          "chars": 0,
+          "chunks": 0,
+          "detected": null
+        },
+        "usage": {
+          "prompt_tokens": 87,
+          "completion_tokens": 8,
+          "total_tokens": 95,
+          "tokens_per_second": 4.36,
+          "timing_ms": 4580,
+          "timing": {
+            "loadDurationMs": 0.74,
+            "promptEvalDurationMs": 2694.09,
+            "evalDurationMs": 1835.56
+          },
+          "context": {
+            "used_tokens": 95,
+            "limit_tokens": 262144,
+            "used_percent": 0.04,
+            "estimated": false
+          },
+          "rounds": 1
+        }
+      }
+    },
+    "average": {
+      "before": 8,
+      "after": 100,
+      "delta": 92
+    }
+  }
+}

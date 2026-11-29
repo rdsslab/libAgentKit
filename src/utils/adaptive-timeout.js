@@ -45,28 +45,33 @@ export class TimeoutPolicy {
 	}
 
 	/**
-	 * Records one sample, keeping at most the last five per model.
+	 * Records one sample, keeping at most the last five per model and task.
+	 * A 100 s tools call must not inflate the timeout of a 1 s chat call.
 	 *
 	 * @param {string} model
 	 * @param {number} durationMs
 	 * @param {number} [tokensPerSecond]
+	 * @param {string} [taskType=default] Task bucket for the sample.
 	 * @returns {void}
 	 */
-	record(model, durationMs, tokensPerSecond) {
-		const list = this.samples.get(model) || [];
+	record(model, durationMs, tokensPerSecond, taskType = "default") {
+		const key = `${model}:${taskType}`;
+		const list = this.samples.get(key) || [];
 		list.push({ durationMs: Number(durationMs) || 0, tokensPerSecond: Number(tokensPerSecond) || 0 });
 		if (list.length > 5) list.shift();
-		this.samples.set(model, list);
+		this.samples.set(key, list);
 	}
 
 	/**
 	 * @param {string} model
 	 * @param {object} [options]
 	 * @param {number} [options.maxTokens]
+	 * @param {string} [options.taskType=default] Task bucket to read.
+	 * @param {number} [options.maxMs] Per-task ceiling.
 	 * @returns {number} Suggested timeout in milliseconds.
 	 */
-	get(model, { maxTokens } = {}) {
-		const list = this.samples.get(model) || [];
+	get(model, { maxTokens, taskType = "default", maxMs } = {}) {
+		const list = this.samples.get(`${model}:${taskType}`) || [];
 		const observedMs = list.length
 			? list.reduce((sum, sample) => sum + sample.durationMs, 0) / list.length
 			: undefined;
@@ -74,7 +79,13 @@ export class TimeoutPolicy {
 		const tokensPerSecond = rates.length
 			? rates.reduce((sum, rate) => sum + rate, 0) / rates.length
 			: undefined;
-		return suggestTimeoutMs({ ...this.options, observedMs, tokensPerSecond, maxTokens });
+		return suggestTimeoutMs({
+			...this.options,
+			...(maxMs == null ? {} : { maxMs }),
+			observedMs,
+			tokensPerSecond,
+			maxTokens,
+		});
 	}
 }
 

@@ -7,6 +7,7 @@ import { askAgent } from "../src/agent.js";
 import {
 	createAIProviderAdapter,
 	registerAIProviderAdapter,
+	__internalIAForTests,
 } from "../src/ia.js";
 import { getModelConfig } from "../src/config/presets.js";
 import { shouldRunPreSearch } from "../src/policies.js";
@@ -17,25 +18,34 @@ import {
 } from "../src/utils/response-cleaner.js";
 import { validateSyntax } from "../src/utils/syntax-validator.js";
 import { ResponseCache, createCacheKey } from "../src/utils/response-cache.js";
-import { suggestTimeoutMs } from "../src/utils/adaptive-timeout.js";
-import { recommendModel } from "../src/utils/model-registry.js";
+import { suggestTimeoutMs, TimeoutPolicy } from "../src/utils/adaptive-timeout.js";
+import { createModelRegistry } from "../src/utils/model-registry.js";
 import { enhancedAskAgent } from "../src/utils/harness-improvements.js";
-import { enriquecerMensajes } from "../src/utils/task-enhancer.js";
-import { detectPromptLanguage, getSystemPrompt } from "../src/utils/system-prompts-en.js";
+import { enriquecerMensajes, addSystemInstruction } from "../src/utils/task-enhancer.js";
+import {
+  detectPromptLanguage,
+  getSystemPrompt,
+  getDecompositionPrompt,
+} from "../src/utils/system-prompts-en.js";
 import { normalizeToolArguments } from "../src/utils/tool-arguments.js";
 import { generateMultiFile, stripWrapperTags } from "../src/utils/multi-file-generator.js";
 import {
   detectarTruncamiento,
   repararRespuesta,
+  stripTrailingTopLevelCalls,
   fenceBalance as fenceBalanceRespuesta,
 } from "../src/utils/response-repair.js";
 import {
+  aggregateRuns,
   blockForPath,
   blockTagForPath,
   blocksByLanguage,
   blocksByPath,
+  debeReintentarPorTruncamiento,
+  extractEmbeddedAssets,
   fenceBalance,
   firstBlock,
+  isCompleteBlock,
   mergeBlocks,
   mergePathBlocks,
   missingBlockLanguages,
@@ -50,6 +60,29 @@ import {
   validateLandingWiring,
   validateMultiPage,
 } from "./utils/code-behavior.js";
+import {
+  buildDiagnostico,
+  resumirDiagnostico,
+} from "./utils/e2e-diagnostico.js";
+import { validateSelfContainedWeb } from "../src/utils/web-self-contained.js";
+import {
+  shouldContinueWeb,
+  createContinuationMessages,
+  repairContinuationJoin,
+  normalizeRoleForm,
+  mergeContinuationUsage,
+  continueWebAnswer,
+  DEFAULT_CONTINUATION_INSTRUCTION,
+} from "../src/utils/response-continuation.js";
+import {
+  clearRuntimeProfileDetectors,
+  detectHiddenReasoning,
+  probeRuntimeProfile,
+  registerRuntimeProfile,
+  resolveRuntimeDefaults,
+  resolveRuntimeProfile,
+} from "../src/utils/runtime-profile.js";
+import { VALIDATOR_PRESETS, resolveValidators } from "../src/utils/validator-registry.js";
 
 const fakeProviderNamePrefix = "test-harness-";
 let fakeProviderCounter = 0;
@@ -258,6 +291,81 @@ test("enhancedAskAgent: idiomaSystemPrompt cambia el system prompt", async () =>
 	assert.match(capturedByLanguage.es, /REGLAS ESTRICTAS/);
 });
 
+test("getDecompositionPrompt: el plan por defecto es interno y respeta maxSteps", () => {
+	const internal = getDecompositionPrompt("en", { maxSteps: 5 });
+	assert.match(internal, /TASK DECOMPOSITION PROTOCOL \(internal\)/);
+	assert.match(internal, /at most 5 small steps/);
+	assert.match(internal, /Keep this plan internal/);
+
+	const visible = getDecompositionPrompt("es", { visible: true, maxSteps: 3 });
+	assert.match(visible, /máximo de 3 pasos/);
+	assert.match(visible, /Devuelve el plan numerado/);
+
+	assert.equal(getDecompositionPrompt("en", { template: "CUSTOM PLAN" }), "CUSTOM PLAN");
+});
+
+test("addSystemInstruction: fusiona el system prompt sin duplicarlo", () => {
+	const messages = [
+		{ role: "system", content: "BASE" },
+		{ role: "user", content: "hola" },
+	];
+	const enriquecidos = addSystemInstruction(messages, "STEP PROTOCOL");
+
+	assert.equal(enriquecidos.length, 2);
+	assert.match(enriquecidos[0].content, /BASE\n\nSTEP PROTOCOL/);
+	assert.deepEqual(addSystemInstruction(enriquecidos, "STEP PROTOCOL"), enriquecidos);
+});
+
+test("enhancedAskAgent: decomposeIntoTasks inyecta el plan interno", async () => {
+	let systemPrompt = "";
+	const provider = registerFakeAdapter(async ({ prompts }) => {
+		systemPrompt = prompts.find((m) => m.role === "system")?.content || "";
+		return { text: "ok" };
+	});
+
+	const result = await enhancedAskAgent({
+		provider,
+		messages: [{ role: "user", content: "analyze this" }],
+		taskType: "reasoning",
+		idiomaSystemPrompt: "en",
+		decomposeIntoTasks: true,
+		maxSteps: 4,
+	});
+
+	assert.match(systemPrompt, /TASK DECOMPOSITION PROTOCOL \(internal\)/);
+	assert.match(systemPrompt, /at most 4 small steps/);
+	assert.ok(result.mejorasAplicadas.includes("step_decomposition_internal"));
+	assert.equal(result.stepDecomposition.enabled, true);
+	assert.equal(result.stepDecomposition.maxSteps, 4);
+	assert.equal(result.stepDecomposition.templateId, "default");
+});
+
+test("enhancedAskAgent: stepTemplate es inyectable", async () => {
+	let systemPrompt = "";
+	const provider = registerFakeAdapter(async ({ prompts }) => {
+		systemPrompt = prompts.find((m) => m.role === "system")?.content || "";
+		return { text: "ok" };
+	});
+
+	const result = await enhancedAskAgent({
+		provider,
+		messages: [{ role: "user", content: "hola" }],
+		taskType: "chat",
+		idiomaSystemPrompt: "en",
+		decomposeIntoTasks: true,
+		showSteps: true,
+		maxSteps: 6,
+		stepTemplate: ({ language, taskType, showSteps, maxSteps }) => (
+			`CUSTOM ${language} ${taskType} ${showSteps} ${maxSteps}`
+		),
+		stepTemplateId: "inline-v1",
+	});
+
+	assert.equal(systemPrompt, "CUSTOM en chat true 6");
+	assert.ok(result.mejorasAplicadas.includes("step_decomposition_visible"));
+	assert.equal(result.stepDecomposition.templateId, "inline-v1");
+});
+
 test("enhancedAskAgent: autoCorrect reintenta cuando la validación falla", async () => {
 	let calls = 0;
 	const provider = registerFakeAdapter(async () => {
@@ -323,11 +431,26 @@ test("adaptive-timeout: crece con observaciones y respeta límites", () => {
 });
 
 test("model-registry: recomienda modelos según entorno y tarea", () => {
-	const webLocal = recommendModel({ taskType: "web", environment: "local" });
-	const codeRemote = recommendModel({ taskType: "code", environment: "remote" });
+	const registry = createModelRegistry();
+	const webLocal = registry.recommend({ taskType: "web", environment: "local" });
+	const codeRemote = registry.recommend({ taskType: "code", environment: "remote" });
 
-	assert.equal(webLocal.model, "lfm3-omni:2b");
-	assert.equal(codeRemote.model, "qwen2.5-coder:3b");
+	assert.equal(webLocal[0].model, "lfm3-omni:2b");
+	assert.equal(codeRemote[0].model, "qwen2.5-coder:3b");
+});
+
+test("adaptive-timeout: las muestras no se comparten entre tareas", () => {
+	const policy = new TimeoutPolicy({ minMs: 1000, maxMs: 100000, factor: 1.6 });
+	policy.record("modelo", 1000, 0, "chat");
+	policy.record("modelo", 100000, 0, "tools");
+	policy.record("modelo", 300000, 0, "web-complex");
+
+	const chat = policy.get("modelo", { maxTokens: 512, taskType: "chat" });
+	const tools = policy.get("modelo", { maxTokens: 512, taskType: "tools" });
+	assert.equal(chat, 6600);
+	assert.equal(tools, 100000);
+	assert.equal(policy.get("modelo", { taskType: "web-complex", maxMs: 420000 }), 420000);
+	assert.equal(policy.get("modelo", { taskType: "web-complex" }), 100000);
 });
 
 test("response-cleaner: extrae el bloque del idioma pedido aunque haya otros antes", () => {
@@ -539,6 +662,11 @@ test("response-cache: la clave ignora secretos y distingue parámetros de calida
 	assert.equal(clave.includes("super-secreto"), false);
 	assert.notEqual(clave, createCacheKey({ ...opciones, umbralPuntuacion: 90 }));
 	assert.notEqual(clave, createCacheKey({ ...opciones, validarSintaxis: true }));
+	assert.notEqual(clave, createCacheKey({ ...opciones, decomposeIntoTasks: true }));
+	assert.notEqual(
+		createCacheKey({ ...opciones, decomposeIntoTasks: true, maxSteps: 4 }),
+		createCacheKey({ ...opciones, decomposeIntoTasks: true, maxSteps: 8 }),
+	);
 });
 
 test("response-cache: la clave distingue el hook de validación funcional", () => {
@@ -565,6 +693,17 @@ test("e2e-helpers: detecta bloques faltantes y fusiona respuestas parciales", ()
 	assert.match(fusionados.js, /DOMContentLoaded/);
 });
 
+test("e2e-helpers: una continuación completa reemplaza el bloque truncado", () => {
+  const truncado = "```html\n<!DOCTYPE html><html><body><style>body{color:red}\n```";
+  const completo = "```html\n<!DOCTYPE html><html><body></body></html>\n```";
+  const cssTruncado = "```css\nbody { color: red;\n```";
+  const cssCompleto = "```css\nbody { color: red; }\n```";
+
+  const fusionados = mergeBlocks(truncado, completo, cssTruncado, cssCompleto);
+  assert.match(fusionados.html, /<\/html>/);
+  assert.match(fusionados.css, /color: red; \}/);
+});
+
 test("e2e-helpers: alias de bloques se agrupan bajo claves canónicas", () => {
 	const respuesta = [
 		"```html\n<!DOCTYPE html><html></html>\n```",
@@ -578,6 +717,132 @@ test("e2e-helpers: alias de bloques se agrupan bajo claves canónicas", () => {
 	assert.equal(firstBlock(respuesta, "js"), "const x = 1;");
 	assert.equal(firstBlock(respuesta, "javascript"), "const x = 1;");
 	assert.equal(sanitizeToolName("Get-Local.IP"), "get_local_ip");
+});
+
+test("e2e-helpers: firstBlock no puntúa un bloque de otro idioma", () => {
+  const html = "```html\n<html></html>\n```";
+  assert.equal(firstBlock(html, "javascript"), "");
+  assert.equal(firstBlock(html, "html"), "<html></html>");
+  assert.equal(firstBlock("const x = 1;", "javascript"), "const x = 1;");
+});
+
+test("e2e-helpers: isCompleteBlock ignora llaves en literales y comentarios", () => {
+  assert.equal(isCompleteBlock("js", "const s = '{'; // }\nfunction f() { return s; }"), true);
+  assert.equal(isCompleteBlock("js", "function f() { return '{';"), false);
+  assert.equal(isCompleteBlock("css", "body { content: '}'; }"), true);
+  assert.equal(isCompleteBlock("html", "<html><body></body></html>"), true);
+  assert.equal(isCompleteBlock("html", "<html><body>"), false);
+});
+
+test("e2e-helpers: rescata CSS y JS incrustados aunque estén truncados", () => {
+  const completo = extractEmbeddedAssets(
+    "<style>body { color: red; }</style><script>const x = 1;</script>",
+  );
+  assert.equal(completo.css, "body { color: red; }");
+  assert.equal(completo.js, "const x = 1;");
+  assert.equal(completo.cssTruncado, false);
+  assert.equal(completo.jsTruncado, false);
+
+  const truncado = extractEmbeddedAssets(
+    "<style>body { color: red; }</style><script>function f() { return /[a-z]/",
+  );
+  assert.equal(truncado.cssTruncado, false);
+  assert.equal(truncado.jsTruncado, true);
+  assert.match(truncado.js, /return \/\[a-z\]/);
+  const html = "```html\n<!DOCTYPE html><html><body></body></html>\n```";
+  assert.deepEqual(missingBlockLanguages(html, { embedded: truncado }), []);
+});
+
+test("e2e-helpers: el reintento por truncamiento es acotado y solo en el primer intento", () => {
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true, senales: ["llaves_sin_cerrar"], maxTokens: 700,
+  }), 1400);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true, senales: ["llaves_sin_cerrar"], maxTokens: 7000, tope: 8192,
+  }), 8192);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true, senales: ["llaves_sin_cerrar"], maxTokens: 9000, tope: 8192,
+  }), null);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true, intento: 1, senales: ["llaves_sin_cerrar"], maxTokens: 700,
+  }), null);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true, senales: [], maxTokens: 700,
+  }), null);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: false, senales: ["llaves_sin_cerrar"], maxTokens: 700,
+  }), null);
+});
+
+test("e2e-diagnostico: distingue herramientas no llamadas de herramientas no ofrecidas", () => {
+  const hallazgos = buildDiagnostico({
+    p02: {
+      ip: { exito: false, herramientaLlamada: false, toolsOfrecidos: ["get_local_ip"] },
+      web: { exito: false, herramientaLlamada: false, toolsOfrecidos: [] },
+    },
+  });
+  const ip = hallazgos.find((item) => item.sub === "ip");
+  const web = hallazgos.find((item) => item.sub === "web");
+
+  assert.equal(ip.clasificacion, "modelo");
+  assert.equal(ip.senal, "sin_tool_calls");
+  assert.equal(web.clasificacion, "harness");
+  assert.equal(web.senal, "sin_herramientas");
+});
+
+test("e2e-diagnostico: separa truncamiento del modelo y reparación del harness", () => {
+  const hallazgos = buildDiagnostico({
+    p05: {
+      salidas: {
+        javascript: {
+          reparaciones: ["ejemplos_eliminados:24"],
+          senalesTruncamiento: ["ejemplos_recortados", "llaves_sin_cerrar"],
+          calidad: { sintaxis: { valida: false }, funcional: { casos: [{ name: "ejecucion", passed: false }] } },
+        },
+      },
+    },
+  });
+  const resumen = resumirDiagnostico(hallazgos);
+
+  assert.deepEqual(hallazgos.map((item) => [item.tipo, item.clasificacion, item.senal]), [
+    ["accion", "harness", "ejemplos_eliminados"],
+    ["fallo", "modelo", "truncamiento"],
+  ]);
+  assert.deepEqual(resumen, { total: 2, fallos: 1, acciones: 1, modelo: 1, harness: 0 });
+});
+
+test("e2e-diagnostico: clasifica el JS rescatado y el enlace ausente en P06", () => {
+  const hallazgos = buildDiagnostico({
+    p06: {
+      codigo: { html: "<html></html>", js: "function f() { return 1; }" },
+      archivosEvaluados: { jsIncrustado: true, jsTruncado: true },
+      funcional: { casos: [
+        { name: "enlaza_js", passed: false, detail: "" },
+        { name: "js_referencia_dom", passed: true, detail: "" },
+      ] },
+    },
+  });
+  const porSenal = Object.fromEntries(hallazgos.map((item) => [item.senal, item]));
+
+  assert.equal(porSenal.js_truncado.clasificacion, "modelo");
+  assert.equal(porSenal.js_incrustado_truncado.clasificacion, "harness");
+  assert.equal(porSenal.sin_enlace_js.clasificacion, "modelo");
+  assert.equal(hallazgos.some((item) => item.check === "js_referencia_dom"), false);
+});
+
+test("e2e-helpers: aggregateRuns da mediana, mayoría y rango", () => {
+  const corridas = [
+    { exito: true, duracionMs: 1000, anidado: { ok: true } },
+    { exito: true, duracionMs: 3000, anidado: { ok: false } },
+    { exito: false, duracionMs: 2000, anidado: { ok: true } },
+  ];
+  const agregado = aggregateRuns(corridas);
+  assert.equal(agregado.repeticiones, 3);
+  assert.equal(agregado.duracionMs, 2000);
+  assert.equal(agregado.exito, true);
+  assert.equal(agregado.anidado.ok, true);
+  assert.deepEqual(agregado.rangos.duracionMs, { min: 1000, max: 3000 });
+  assert.deepEqual(agregado.valoresCrudos.exito, [true, true, false]);
 });
 
 test("code-behavior: ejecuta isValidEmail contra casos reales", () => {
@@ -613,13 +878,44 @@ test("code-behavior: ejecuta leer_archivo con archivo existente y ausente", () =
 	assert.equal(malo.casos.some((caso) => caso.name === "archivo_ausente" && !caso.passed), true);
 });
 
+test("code-behavior: acepta leer_archivo que devuelve una lista de líneas", () => {
+	const correcto = `def leer_archivo(ruta):
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            return archivo.readlines()
+    except Exception as error:
+        return ["Error: " + str(error)]
+`;
+	const bueno = validateReadFileBehavior(correcto);
+	assert.equal(bueno.soportado, true);
+	assert.equal(bueno.ok, true, JSON.stringify(bueno.casos));
+});
+
 test("code-behavior: detecta JS que no engancha con el HTML generado", () => {
 	const html = '<form id="formulario"><input id="nombre"></form><link href="style.css"><script src="script.js"></script>';
 	const js = "document.getElementById('otro_id'); addEventListener('submit', function (e) { e.preventDefault(); });";
 	const resultado = validateLandingWiring({ html, css: "body { color: red; }", js });
 	assert.equal(resultado.ok, false);
-	assert.equal(resultado.casos.find((caso) => caso.name === "ids_coinciden").passed, false);
-	assert.match(resultado.casos.find((caso) => caso.name === "ids_coinciden").detail, /otro_id/);
+	const coincide = resultado.casos.find((caso) => caso.name === "selectores_coinciden");
+	assert.equal(coincide.passed, false);
+	assert.match(coincide.detail, /id:otro_id/);
+});
+
+test("code-behavior: acepta selectores por etiqueta, clase y atributo", () => {
+	const html = '<form class="contacto" data-form><input name="email" type="email"></form>'
+		+ '<link href="style.css"><script src="script.js"></script>';
+	const js = [
+		"const form = document.querySelector('form');",
+		"document.querySelector('.contacto');",
+		"document.querySelector('[data-form]');",
+		"form.addEventListener('submit', function (e) { e.preventDefault(); });",
+	].join("\n");
+	const css = "body { color: red; }";
+	const resultado = validateLandingWiring({ html, css, js });
+	assert.equal(resultado.ok, true, JSON.stringify(resultado.casos));
+	const referencia = resultado.casos.find((caso) => caso.name === "js_referencia_dom");
+	assert.equal(referencia.passed, true);
+	assert.match(referencia.detail, /selectores referenciados/);
 });
 
 test("multi-file: quita envoltorios <style>/<script> del CSS/JS generado", () => {
@@ -644,12 +940,12 @@ test("multi-file: divide la landing en tres llamadas y reúne los bloques", asyn
 	});
 
 	assert.equal(resultado.ok, true);
-	assert.deepEqual(Object.keys(resultado.archivos), ["html", "css", "js"]);
+	assert.deepEqual(Object.keys(resultado.files), ["html", "css", "js"]);
 	assert.equal(prompts.length, 3);
 	assert.match(prompts[0][prompts[0].length - 1].content, /ONLY the contents of index\.html/);
-	assert.match(resultado.texto, /```html/);
-	assert.match(resultado.texto, /```css/);
-	assert.match(resultado.texto, /```javascript/);
+	assert.match(resultado.text, /```html/);
+	assert.match(resultado.text, /```css/);
+	assert.match(resultado.text, /```javascript/);
 });
 
 test("multi-file: parallel=true solapa llamadas con tope de concurrencia", async () => {
@@ -682,7 +978,7 @@ test("multi-file: parallel=true solapa llamadas con tope de concurrencia", async
 	});
 	assert.equal(maxActivas, 2);
 	assert.equal(paralelo.ok, true);
-	assert.deepEqual(Object.keys(paralelo.archivos), ["a", "b", "c", "d"]);
+	assert.deepEqual(Object.keys(paralelo.files), ["a", "b", "c", "d"]);
 });
 
 test("policies: preSearch respeta la capacidad web del host", () => {
@@ -1193,6 +1489,21 @@ test("response-repair: un corte con cerco abierto sigue señalando truncamiento 
   assert.ok(reparado.senales.includes("identificador_repetido"));
 });
 
+test("response-repair: cierra el cerco aunque la paridad de ``` diga lo contrario", () => {
+  const crudo = [
+    "```html",
+    "<!DOCTYPE html><html><body></body></html>",
+    "```js",
+    "function f() { return 1; }",
+  ].join("\n");
+  const reparado = repararRespuesta(crudo, { language: "web" });
+
+  assert.equal(reparado.text.trimEnd().endsWith("```"), true);
+  assert.ok(reparado.reparaciones.includes("cerco_cerrado"));
+  assert.ok(reparado.senales.includes("cerco_sin_cerrar"));
+  assert.ok(reparado.truncado);
+});
+
 test("response-repair: elimina bloques de función idénticos repetidos", () => {
   const bloque = "function f() {\n  return 1;\n}";
   const crudo = [bloque, "function g() {\n  return 2;\n}", bloque].join("\n\n");
@@ -1201,6 +1512,49 @@ test("response-repair: elimina bloques de función idénticos repetidos", () => 
   assert.equal((reparado.text.match(/function f\(/g) || []).length, 1);
   assert.match(reparado.text, /function g\(/);
   assert.ok(reparado.reparaciones.some((item) => item.startsWith("bloques_duplicados_eliminados")));
+});
+
+test("response-repair: recorta ejemplos console.log truncados sin tocar la función", () => {
+  const funcion = "function isValidEmail(email) {\n  return /@/.test(email);\n}";
+  const crudo = [
+    funcion,
+    "",
+    "// Ejemplos de uso:",
+    'console.log(isValidEmail("a@b.com")); // true',
+    'console.log(isValidEmail("user@domain.c',
+  ].join("\n");
+  const reparado = repararRespuesta(crudo, { language: "javascript" });
+
+  assert.equal(reparado.text.trim(), funcion);
+  assert.ok(reparado.reparaciones.some((item) => item.startsWith("ejemplos_eliminados")));
+  assert.ok(reparado.senales.includes("ejemplos_recortados"));
+});
+
+test("response-repair: no elimina console.log dentro de una función", () => {
+  const crudo = [
+    "function registrar() {",
+    '  console.log("ok");',
+    "  return true;",
+    "}",
+  ].join("\n");
+  const reparado = repararRespuesta(crudo, { language: "javascript" });
+
+  assert.match(reparado.text, /console\.log\("ok"\)/);
+  assert.equal(reparado.reparaciones.length, 0);
+});
+
+test("response-repair: stripTrailingTopLevelCalls respeta print de Python", () => {
+  const crudo = [
+    "def leer_archivo(ruta):",
+    "    return open(ruta).read()",
+    "",
+    "print(leer_archivo('a.txt'))",
+  ].join("\n");
+  const resultado = stripTrailingTopLevelCalls(crudo);
+
+  assert.match(resultado.text, /def leer_archivo/);
+  assert.ok(!resultado.text.includes("print("));
+  assert.equal(resultado.removidas, 1);
 });
 
 test("code-behavior: un JS que no ejecuta falla también todas las interacciones", () => {
@@ -1228,4 +1582,363 @@ test("response-repair: no toma prosa de chat aunque contenga un bloque de códig
 
   assert.equal(reparado.text, texto);
   assert.deepEqual(reparado.reparaciones, []);
+});
+
+test("R4: normalizeUsagePayload separa load, prompt y eval en milisegundos", () => {
+  const { normalizeUsagePayload } = __internalIAForTests;
+  const usage = normalizeUsagePayload(
+    { prompt_tokens: 100, completion_tokens: 50 },
+    {
+      timingMs: 900,
+      contextLimit: 4096,
+      response: {
+        load_duration: 2_000_000_000,
+        prompt_eval_duration: 500_000_000,
+        eval_duration: 250_000_000,
+      },
+    },
+  );
+
+  assert.equal(usage.timing.loadDurationMs, 2000);
+  assert.equal(usage.timing.promptEvalDurationMs, 500);
+  assert.equal(usage.timing.evalDurationMs, 250);
+  assert.equal(usage.tokens_per_second, 200, "50 tokens / 0.25 s de eval");
+  assert.equal(usage.context.used_percent, 3.66);
+});
+
+test("R4: mergeUsageSamples suma tiempos por fase y conserva la tasa de la última ronda", () => {
+  const { mergeUsageSamples } = __internalIAForTests;
+  const merged = mergeUsageSamples([
+    {
+      prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, timing_ms: 100,
+      timing: { loadDurationMs: 2000, promptEvalDurationMs: 20, evalDurationMs: 10 },
+      tokens_per_second: 50,
+    },
+    {
+      prompt_tokens: 20, completion_tokens: 7, total_tokens: 27, timing_ms: 150,
+      timing: { loadDurationMs: null, promptEvalDurationMs: 30, evalDurationMs: 14 },
+      tokens_per_second: 46.67,
+    },
+    null,
+  ]);
+
+  assert.equal(merged.prompt_tokens, 30);
+  assert.equal(merged.completion_tokens, 12);
+  assert.equal(merged.total_tokens, 42);
+  assert.equal(merged.rounds, 2);
+  assert.equal(merged.timing_ms, 250);
+  assert.equal(merged.timing.loadDurationMs, 2000);
+  assert.equal(merged.timing.promptEvalDurationMs, 50);
+  assert.equal(merged.timing.evalDurationMs, 24);
+  assert.equal(merged.tokens_per_second, 46.67);
+});
+
+test("R5: createStreamedTextCollector distingue tokens de transporte sin romper el observer", () => {
+  const { createStreamedTextCollector } = __internalIAForTests;
+  const emitidos = [];
+  const collector = createStreamedTextCollector((delta) => emitidos.push(delta));
+  const sinObserver = createStreamedTextCollector(undefined);
+
+  assert.equal(sinObserver.snapshot(), undefined, "sin observer no hay diagnóstico");
+  collector.emit("hola ", { round: 1 });
+  collector.emit("mundo", { round: 1 });
+  assert.deepEqual(emitidos, ["hola ", "mundo"]);
+
+  const porTokens = collector.snapshot({ finishReason: "length" });
+  assert.equal(porTokens.chars, 10);
+  assert.equal(porTokens.preview, "hola mundo");
+  assert.equal(porTokens.truncatedBy, "tokens");
+
+  const error = new Error("abort");
+  collector.attachToError(error);
+  assert.equal(error.streamedOutput.truncatedBy, "transport");
+  assert.equal(error.streamedOutput.preview, "hola mundo");
+});
+
+test("R2: validateSelfContainedWeb detecta dependencias y excluye el namespace SVG", () => {
+  const dependiente = `<!doctype html><html><head>
+    <link rel="stylesheet" href="style.css">
+  </head><body><svg xmlns="http://www.w3.org/2000/svg"></svg>
+  <script src="script.js"></script></body></html>`;
+  const invalido = validateSelfContainedWeb(dependiente);
+  assert.equal(invalido.ok, false);
+  assert.equal(invalido.valido, false);
+  assert.equal(invalido.problemas.length, 2);
+  assert.match(invalido.problems.find((p) => p.includes("stylesheet")), /style.css/);
+  assert.match(invalido.problems.find((p) => p.includes("script")), /script.js/);
+
+  const autonomo = `<!doctype html><html><head><style>body{color:red}</style></head>
+  <body><svg xmlns="http://www.w3.org/2000/svg"></svg>
+  <script>document.title = "ok";</script></body></html>`;
+  const valido = validateSelfContainedWeb(autonomo);
+  assert.equal(valido.ok, true);
+  assert.deepEqual(valido.problems, []);
+  assert.equal(valido.puntuacion, 100);
+});
+
+test("R2: el preset webSelfContained registra un validador con nombre", () => {
+  const validadores = resolveValidators({
+    preset: "webSelfContained",
+    taskType: "web",
+  });
+  assert.deepEqual(VALIDATOR_PRESETS.webSelfContained, { web: "webselfcontained" });
+  assert.equal(typeof validadores.web, "function");
+  assert.equal(validadores.web("<!doctype html><html></html>").ok, true);
+});
+
+test("R3: shouldContinueWeb sólo actúa una vez para web truncado", () => {
+  assert.equal(shouldContinueWeb({
+    enabled: true, taskType: "web", truncatedBy: "tokens", signals: [],
+  }), true);
+  assert.equal(shouldContinueWeb({
+    enabled: true, taskType: "web", truncatedBy: null, signals: ["fence abierto"],
+  }), true);
+  assert.equal(shouldContinueWeb({
+    enabled: false, taskType: "web", truncatedBy: "tokens", signals: [],
+  }), false);
+  assert.equal(shouldContinueWeb({
+    enabled: true, taskType: "code", truncatedBy: "tokens", signals: [],
+  }), false);
+  assert.equal(shouldContinueWeb({
+    enabled: true, taskType: "web", truncatedBy: "tokens", attempts: 1,
+  }), false);
+});
+
+test("R3: createContinuationMessages quita tool messages y ordena assistant/user", () => {
+  const mensajes = createContinuationMessages(
+    "<html><body>partial",
+    [
+      { role: "system", content: "sys" },
+      { role: "user", content: "crea web" },
+      { role: "assistant", content: "viejo" },
+      { role: "tool", content: "resultado" },
+    ],
+    "CONTINUA",
+  );
+  assert.deepEqual(mensajes.map((m) => m.role), ["system", "user", "assistant", "user"]);
+  assert.equal(mensajes[2].content, "<html><body>partial");
+  assert.equal(mensajes[3].content, "CONTINUA");
+});
+
+test("R3: repairContinuationJoin quita fences y duplicados verificados", () => {
+  const unido = repairContinuationJoin(
+    "<html><body>hola</body",
+    "```html\n</body></html>\n```",
+  );
+  assert.equal(unido.text, "<html><body>hola</body></html>");
+  assert.ok(unido.repairs.some((repair) => repair.includes("dangling tag fragment")));
+
+  const duplicado = repairContinuationJoin(
+    "<html><body>hola</body></html>",
+    "</body></html> extra",
+  );
+  assert.equal(duplicado.text, "<html><body>hola</body></html> extra");
+  assert.ok(duplicado.repairs.some((repair) => repair.includes("duplicated join")));
+
+  // The continuation supplies the missing tag suffix: natural join, no repair.
+  const spanSuffix = repairContinuationJoin(
+    '<html><body><span style="font-size',
+    ': 2rem">hola</span></body></html>',
+  );
+  assert.deepEqual(spanSuffix.repairs, []);
+  assert.match(spanSuffix.text, /<span style="font-size: 2rem">hola<\/span>/);
+
+  // A repeated opening tag is a verified duplication and is repaired.
+  const spanRepeat = repairContinuationJoin(
+    '<html><body><span style="font-size',
+    '<span style="font-size: 2rem">hola</span></body></html>',
+  );
+  assert.ok(spanRepeat.repairs.some((repair) => repair.includes("malformed span")));
+  assert.equal(spanRepeat.text, '<html><body><span style="font-size: 2rem">hola</span></body></html>');
+});
+
+test("R3: normalizeRoleForm convierte role=form sin tocar un form real", () => {
+  const convertido = normalizeRoleForm('<div id="contacto" role="form"><input></div>');
+  assert.match(convertido.text, /<form id="contacto"><input><\/form>/);
+  assert.deepEqual(convertido.repairs, ["converted role=form div to a real form"]);
+
+  const original = '<form id="contacto"><input></form>';
+  assert.deepEqual(normalizeRoleForm(original), { text: original, repairs: [] });
+});
+
+test("R3: mergeContinuationUsage suma consumo sin perder la medición inicial", () => {
+  const merged = mergeContinuationUsage(
+    { prompt_tokens: 100, completion_tokens: 200, total_tokens: 300, timing_ms: 500 },
+    { prompt_tokens: 150, completion_tokens: 88, total_tokens: 238, timing_ms: 400 },
+  );
+  assert.equal(merged.prompt_tokens, 250);
+  assert.equal(merged.completion_tokens, 288);
+  assert.equal(merged.total_tokens, 538);
+  assert.equal(merged.timing_ms, 900);
+  assert.equal(merged.continued, true);
+});
+
+test("R3: continueWebAnswer usa el presupuesto acotado y registra reparaciones", async () => {
+  const capturado = [];
+  const resultado = await continueWebAnswer({
+    partialText: "<html><body>hola</body",
+    messages: [{ role: "user", content: "crea web" }],
+    provider: { provider: "fake", model: "fake", max_tokens: 99 },
+    maxContinuationTokens: 3072,
+    askAgentFn: async (options) => {
+      capturado.push(options);
+      return {
+        text: "```html\n</body></html>\n```",
+        usage: { completion_tokens: 10 },
+      };
+    },
+  });
+
+  assert.equal(capturado.length, 1);
+  assert.equal(capturado[0].provider.num_predict, 3072);
+  assert.equal(capturado[0].provider.max_tokens, 3072);
+  assert.equal(capturado[0].includeDiagnostics, true);
+  assert.equal(capturado[0].messages.at(-1).content, DEFAULT_CONTINUATION_INSTRUCTION);
+  assert.equal(resultado.text, "<html><body>hola</body></html>");
+  assert.equal(resultado.closesHtml, true);
+  assert.equal(resultado.continuationTokens, 3072);
+  assert.equal(resultado.usage.completion_tokens, 10);
+});
+
+test("R6: enhancedAskAgent expone alias ingleses y valida self-contained sin pedirlo por defecto", async () => {
+  const htmlAutonomo = "<!doctype html><html><head><style>body{color:red}</style></head><body>ok</body></html>";
+  const providerSinFlag = registerFakeAdapter(async () => ({ text: htmlAutonomo }));
+
+  const sinFlag = await enhancedAskAgent({
+    provider: providerSinFlag,
+    messages: [{ role: "user", content: "una webautónoma" }],
+    taskType: "web",
+  });
+  assert.equal(sinFlag.selfContained, undefined);
+  assert.strictEqual(sinFlag.diagnostics, sinFlag.diagnosticos);
+  assert.strictEqual(sinFlag.appliedImprovements, sinFlag.mejorasAplicadas);
+  assert.strictEqual(sinFlag.attempts, sinFlag.intentos);
+
+  const providerConFlag = registerFakeAdapter(async () => ({ text: htmlAutonomo }));
+  const conFlag = await enhancedAskAgent({
+    provider: providerConFlag,
+    messages: [{ role: "user", content: "una webautónoma" }],
+    taskType: "web",
+    requireSelfContained: true,
+  });
+  assert.equal(conFlag.selfContained.ok, true);
+  assert.ok(conFlag.appliedImprovements.includes("self_contained_ok"));
+});
+
+test("R6: la caché distingue los flags nuevos", () => {
+  const base = {
+    provider: { provider: "fake", model: "fake" },
+    messages: [{ role: "user", content: "hola" }],
+  };
+  const original = createCacheKey(base);
+  const selfContained = createCacheKey({ ...base, requireSelfContained: true });
+  const continuation = createCacheKey({ ...base, continueWebTruncation: true });
+  const budget = createCacheKey({ ...base, maxContinuationTokens: 4096 });
+
+  assert.notEqual(original, selfContained);
+  assert.notEqual(original, continuation);
+  assert.notEqual(original, budget);
+  assert.equal(createCacheKey(base), original);
+});
+
+test("R7: el perfil de runtime es genérico y no interpreta nombres de modelo", () => {
+  clearRuntimeProfileDetectors();
+  const providerA = { provider: "ollama-native", model: "fixture:alpha" };
+  const providerB = { provider: "ollama-native", model: "fixture:beta" };
+  assert.deepEqual(resolveRuntimeProfile(providerA), resolveRuntimeProfile(providerB));
+  assert.equal(resolveRuntimeProfile(providerA).hiddenReasoning, false);
+  assert.equal(resolveRuntimeDefaults(resolveRuntimeProfile(providerA), "code").reasoning, null, "perfil por defecto no cambia la request");
+
+  const explicit = resolveRuntimeProfile({
+    ...providerA,
+    runtime: { hiddenReasoning: true, reason: "fixture signal" },
+  });
+  assert.equal(explicit.hiddenReasoning, true);
+  assert.equal(explicit.source, "provider");
+  assert.equal(resolveRuntimeDefaults(explicit, "code").reasoning, false);
+  assert.equal(resolveRuntimeDefaults(explicit, "reasoning").reasoning, true);
+
+  registerRuntimeProfile("fixture-hidden", (config) => config.profileHint === "hidden"
+    ? { hiddenReasoning: true, reason: "detector fixture" }
+    : null);
+  try {
+    const detected = resolveRuntimeProfile({ ...providerA, profileHint: "hidden" });
+    assert.equal(detected.hiddenReasoning, true);
+    assert.equal(detected.source, "detector:fixture-hidden");
+  } finally {
+    clearRuntimeProfileDetectors();
+  }
+
+  const observed = detectHiddenReasoning({ chars: 42, chunks: 2 });
+  assert.equal(observed.hiddenReasoning, true);
+  assert.equal(resolveRuntimeProfile(providerA, observed).source, "observed");
+  assert.equal(detectHiddenReasoning({ chars: 0, chunks: 0 }), null);
+});
+
+test("R7: la sonda previa al prompt es explícita y opcional", async () => {
+  let calls = 0;
+  const profile = await probeRuntimeProfile({
+    provider: { provider: "ollama-native", model: "fixture:alpha" },
+    probe: async ({ provider }) => {
+      calls += 1;
+      return { hiddenReasoning: provider.model === "fixture:alpha", source: "probe", reason: "fixture" };
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(profile.hiddenReasoning, true);
+  assert.equal(profile.source, "probe");
+  assert.equal(await probeRuntimeProfile({ provider: {} }), null);
+});
+
+test("R7: el perfil semántico se traduce a think en el adapter nativo", () => {
+  const { buildNativeBody } = __internalIAForTests;
+  const config = { provider: "ollama-native", model: "fixture:alpha", baseUrl: "http://127.0.0.1:11434", runtime: { hiddenReasoning: true } };
+  const adapter = createAIProviderAdapter(config);
+  const messages = [{ role: "user", content: "hola" }];
+  const request = adapter.buildCompletionRequest(messages, [], "code");
+  assert.equal(request.think, false, "el perfil semántico se traduce a think:false");
+  assert.equal(adapter.buildCompletionRequest(messages, [], "reasoning").think, true);
+  assert.equal("runtimeReasoning" in request, false, "no hay campos internos en la request");
+
+  const base = { model: "fixture:alpha", messages };
+  assert.equal(buildNativeBody({ ...base, think: false }, {}).think, false);
+  assert.equal(buildNativeBody({ ...base, think: true }, {}).think, true);
+  assert.equal(buildNativeBody(base, { think: "false" }).think, false);
+});
+
+test("R7: askAgent propaga el taskType inferido al proveedor", async () => {
+  let taskTypeVisto;
+  const provider = registerFakeAdapter(async ({ taskType }) => {
+    taskTypeVisto = taskType;
+    return { text: "ok" };
+  });
+  await askAgent({
+    provider,
+    messages: [{ role: "user", content: "Crea una landing page con HTML" }],
+  });
+  assert.equal(taskTypeVisto, "html");
+});
+
+test("R3: el helper E2E usa un presupuesto fijo en modo continue", () => {
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true,
+    intento: 0,
+    senales: ["fence abierto"],
+    maxTokens: 6144,
+    maxContinuationTokens: 3072,
+    mode: "continue",
+  }), 3072);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: true,
+    intento: 0,
+    senales: ["fence abierto"],
+    maxTokens: 6144,
+    mode: "retry",
+  }), 8192);
+  assert.equal(debeReintentarPorTruncamiento({
+    habilitado: false,
+    senales: ["fence abierto"],
+    maxContinuationTokens: 3072,
+    mode: "continue",
+  }), null);
 });

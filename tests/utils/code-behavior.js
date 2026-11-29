@@ -105,6 +105,13 @@ def report(name, passed, detail):
 def blocked_input(*args, **kwargs):
     raise RuntimeError("input() bloqueado por el harness")
 
+def as_text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (list, tuple)):
+        return "".join(part for part in value if isinstance(part, str))
+    return ""
+
 builtins.input = blocked_input
 namespace = {"__name__": "generated"}
 try:
@@ -128,7 +135,7 @@ try:
 except Exception as error:
     report("archivo_existente", False, "lanzó excepción: " + str(error))
 else:
-    text = (value if isinstance(value, str) else "") + captured.getvalue()
+    text = as_text(value) + captured.getvalue()
     report("archivo_existente", "contenido de prueba" in text, "devolvió " + repr(value)[:120])
 
 try:
@@ -137,7 +144,7 @@ try:
 except Exception as error:
     report("archivo_ausente", False, "excepción no manejada: " + str(error))
 else:
-    text = (missing_value if isinstance(missing_value, str) else "").lower()
+    text = as_text(missing_value).lower()
     handled = (
         missing_value is None
         or missing_value == ""
@@ -182,24 +189,52 @@ export function validateReadFileBehavior(code, { timeoutMs = 5000 } = {}) {
   }
 }
 
-/** Comprueba que el JS "enganche" con el HTML generado (IDs y eventos). */
+/**
+ * Comprueba que el JS "enganche" con el HTML generado.
+ *
+ * Los modelos pequeños suelen usar `querySelector('form')` o clases en vez de
+ * IDs. Exigir `getElementById()` penalizaba código correcto: ahora se acepta
+ * cualquier selector (ID, clase, etiqueta o atributo) presente en el HTML.
+ */
 export function validateLandingWiring({ html = "", css = "", js = "" } = {}) {
-  const htmlIds = new Set(
-    [...String(html).matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]),
-  );
-  const jsIds = [
-    ...[...String(js).matchAll(/getElementById\(\s*["']([^"']+)["']\s*\)/gi)].map((match) => match[1]),
-    ...[...String(js).matchAll(/querySelector\(\s*["']#([\w-]+)["']\s*\)/gi)].map((match) => match[1]),
-  ];
-  const idsFaltantes = [...new Set(jsIds.filter((id) => !htmlIds.has(id)))];
+  const htmlText = String(html);
+  const jsText = String(js);
+  const sets = {
+    id: new Set([...htmlText.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1])),
+    class: new Set(
+      [...htmlText.matchAll(/\bclass\s*=\s*["']([^"']+)["']/gi)]
+        .flatMap((match) => match[1].split(/\s+/))
+        .filter(Boolean),
+    ),
+    tag: new Set([...htmlText.matchAll(/<\s*([a-z][\w-]*)\b/gi)].map((match) => match[1].toLowerCase())),
+    attr: new Set(
+      [...htmlText.matchAll(/\s(data-[\w-]+|aria-[\w-]+|name|type)(?:\s|=|>)/gi)]
+        .map((match) => match[1].toLowerCase()),
+    ),
+  };
+
+  const referenced = [];
+  const add = (kind, value) => {
+    if (value) referenced.push({ kind, value: kind === "tag" || kind === "attr" ? value.toLowerCase() : value });
+  };
+  for (const match of jsText.matchAll(/getElementById\(\s*["']([^"']+)["']\s*\)/gi)) add("id", match[1]);
+  for (const match of jsText.matchAll(/querySelector(?:All)?\(\s*["']#([\w-]+)["']\s*\)/gi)) add("id", match[1]);
+  for (const match of jsText.matchAll(/(?:getElementsByClassName|querySelector(?:All)?)\(\s*["']\.([\w-]+)["']\s*\)/gi)) add("class", match[1]);
+  for (const match of jsText.matchAll(/getElementsByTagName\(\s*["']([a-z][\w-]*)["']\s*\)/gi)) add("tag", match[1]);
+  for (const match of jsText.matchAll(/querySelector(?:All)?\(\s*["']([a-z][\w-]*)["']\s*\)/gi)) add("tag", match[1]);
+  for (const match of jsText.matchAll(/querySelector(?:All)?\(\s*["']\[([\w-]+)(?:\s*[~^$*|]?=[\s\S]*?)?\]/gi)) add("attr", match[1]);
+
+  const unicos = [...new Map(referenced.map((item) => [`${item.kind}:${item.value}`, item])).values()];
+  const faltantes = unicos.filter((item) => !sets[item.kind].has(item.value));
+  const detalleFaltantes = faltantes.map((item) => `${item.kind}:${item.value}`).join(", ");
   const casos = [
-    { name: "html_con_formulario", passed: /<form\b/i.test(html), detail: "" },
-    { name: "js_escucha_eventos", passed: /addEventListener\s*\(\s*["'](?:submit|click|DOMContentLoaded)/i.test(js) || /\.onsubmit\s*=/.test(js), detail: "" },
-    { name: "js_referencia_ids", passed: jsIds.length > 0, detail: `${jsIds.length} IDs referenciados` },
-    { name: "ids_coinciden", passed: jsIds.length > 0 && idsFaltantes.length === 0, detail: idsFaltantes.length ? `faltan: ${idsFaltantes.join(", ")}` : "todos existen" },
-    { name: "enlaza_css", passed: /style\.css/i.test(html), detail: "" },
-    { name: "enlaza_js", passed: /script\.js/i.test(html), detail: "" },
-    { name: "css_con_reglas", passed: /[.#\w-]+\s*\{[^}]+:[^}]+\}/.test(css), detail: "" },
+    { name: "html_con_formulario", passed: /<form\b/i.test(htmlText), detail: "" },
+    { name: "js_escucha_eventos", passed: /addEventListener\s*\(\s*["'](?:submit|click|DOMContentLoaded)/i.test(jsText) || /\.onsubmit\s*=/.test(jsText), detail: "" },
+    { name: "js_referencia_dom", passed: unicos.length > 0, detail: `${unicos.length} selectores referenciados` },
+    { name: "selectores_coinciden", passed: unicos.length > 0 && faltantes.length === 0, detail: faltantes.length ? `faltan: ${detalleFaltantes}` : "todos existen" },
+    { name: "enlaza_css", passed: /style\.css/i.test(htmlText), detail: "" },
+    { name: "enlaza_js", passed: /script\.js/i.test(htmlText), detail: "" },
+    { name: "css_con_reglas", passed: /[.#\w-]+\s*\{[^}]+:[^}]+\}/.test(String(css)), detail: "" },
   ].map((caso) => ({ ...caso, passed: Boolean(caso.passed) }));
   return summarize(casos);
 }

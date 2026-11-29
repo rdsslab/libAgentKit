@@ -88,6 +88,38 @@ export function getFewShotExample(taskType, lenguaje = null) {
 }
 
 /**
+ * Appends an extra system instruction without creating consecutive system
+ * messages. `askAgent()` consolidates them anyway, but keeping one message here
+ * makes the assembled prompt easier to inspect in tests and artefacts.
+ *
+ * @param {Array<{role: string, content: any}>} messages Original messages.
+ * @param {string} instruction Extra system instruction.
+ * @returns {Array<{role: string, content: any}>} Messages with the instruction.
+ */
+export function addSystemInstruction(messages = [], instruction = "") {
+  const text = String(instruction || "").trim();
+  if (!text) return messages;
+
+  const result = [...messages];
+  if (result.some((m) => m?.role === 'system' && String(m.content || '').includes(text))) {
+    return result;
+  }
+
+  const lastSystemIndex = result.findLastIndex((m) => m?.role === 'system');
+  if (lastSystemIndex < 0) {
+    result.unshift({ role: 'system', content: text });
+    return result;
+  }
+
+  const current = result[lastSystemIndex];
+  result[lastSystemIndex] = {
+    ...current,
+    content: [String(current.content || '').trim(), text].filter(Boolean).join('\n\n'),
+  };
+  return result;
+}
+
+/**
  * Enriquece los mensajes del prompt con system prompt y few-shot según el tipo de tarea.
  *
  * @param {Array<{role: string, content: any}>} messages - Mensajes originales
@@ -129,10 +161,10 @@ export function enriquecerMensajes(messages, taskType, lenguaje = null, idiomaSy
 /**
  * Lista los tipos de tarea disponibles.
  *
- * @returns {Array<{key: string, descripcion: string}>}
+ * @returns {Array<{key: string, description: string}>}
  */
 export function listTaskTypes() {
   return listTaskTypesBilingüe();
 }
 
-export default { getSystemPrompt, getFewShotExample, enriquecerMensajes, listTaskTypes };
+export default { getSystemPrompt, getFewShotExample, enriquecerMensajes, addSystemInstruction, listTaskTypes };

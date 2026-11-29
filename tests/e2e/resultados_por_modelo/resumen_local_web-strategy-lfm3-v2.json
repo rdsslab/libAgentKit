@@ -1,0 +1,57 @@
+{
+  "metadata": {
+    "fecha": "2026-11-29T14:17:13.399Z",
+    "coreVersion": "0.4.0",
+    "commit": "1f4ca57",
+    "node": "v24.21.0",
+    "presets": [
+      "chat",
+      "code",
+      "web",
+      "longContext",
+      "reasoning"
+    ],
+    "suite": "local",
+    "modo": "real",
+    "provider": "ollama",
+    "repetitions": 1,
+    "temperature": null,
+    "runId": "web-strategy-lfm3-v2",
+    "retryTruncation": false,
+    "decomposeSteps": false,
+    "showSteps": false,
+    "maxSteps": 8,
+    "requireSelfContained": false,
+    "continueWeb": true,
+    "maxContinuationTokens": 3072,
+    "webStrategy": {
+      "generation": "single",
+      "continueWebTruncation": true,
+      "requireSelfContained": false,
+      "source": "profile",
+      "reason": "web probe 74311ms (threshold 120000ms), closedDocument=false, selfContained=true",
+      "measuredDurationMs": 74311
+    }
+  },
+  "resumen": [
+    {
+      "model": "lfm3-omni:2b",
+      "entorno": "local",
+      "suite": "local",
+      "diagnostico": {
+        "total": 1,
+        "fallos": 1,
+        "acciones": 0,
+        "modelo": 1,
+        "harness": 0
+      },
+      "p01": "✓ 5178ms [5178–5178ms]",
+      "p02": "ip:✓ web:✓",
+      "p03": "✓ memoria",
+      "p04": "compact/recuerda",
+      "p05": "75% · func 100%",
+      "p06": "83% · func 86%",
+      "selfContained": "✗ 1 problema(s)"
+    }
+  ]
+}

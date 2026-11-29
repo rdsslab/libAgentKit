@@ -11,7 +11,7 @@
  */
 
 import { askAgent } from "../../src/agent.js";
-import { getSystemPromptEN, getSystemPromptES } from "../../src/utils/system-prompts-en.js";
+import { getSystemPrompt } from "../../src/utils/system-prompts-en.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -103,7 +103,7 @@ function validarCodigoGenerico(c, indicadores = []) {
 }
 
 async function askConIdioma(baseUrl, taskType, prompt, idioma) {
-  const systemPrompt = idioma === 'en' ? getSystemPromptEN(taskType) : getSystemPromptES(taskType);
+  const systemPrompt = getSystemPrompt(taskType, idioma);
   const config = {
     provider: "ollama",
     model: MODELO,
