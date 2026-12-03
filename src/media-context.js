@@ -395,7 +395,7 @@ export const prepareMediaContext = async ({
 				}
 			}
 		} else {
-			fail(item, "MEDIA_KIND_UNSUPPORTED", `Tipo de adjunto no soportado: ${kind || "desconocido"}.`);
+			fail(item, "MEDIA_KIND_UNSUPPORTED", `Unsupported attachment kind: ${kind || "unknown"}.`);
 		}
 
 		processed.push(item);

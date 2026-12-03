@@ -1045,6 +1045,13 @@ test("ia: ollama-native usa /api/chat con num_ctx real y ejecuta tools", async (
 		let raw = "";
 		req.on("data", (chunk) => { raw += chunk; });
 		req.on("end", () => {
+			// La detección de capacidades (H14) pregunta /api/tags; el mock la
+			// atiende para no romper el flujo /api/chat que este test verifica.
+			if (req.url === "/api/tags") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ models: [{ name: "fake", model: "fake", details: { context_length: 4096 }, capabilities: ["completion", "tools"] }] }));
+				return;
+			}
 			const cuerpo = JSON.parse(raw);
 			solicitudes.push({ url: req.url, cuerpo });
 			const respuesta = solicitudes.length === 1
@@ -1099,7 +1106,7 @@ test("ia: ollama-native usa /api/chat con num_ctx real y ejecuta tools", async (
 		});
 
 		assert.match(resultado.text, /Quito/);
-		assert.equal(solicitudes.length, 2);
+		assert.equal(solicitudes.length, 2, "dos llamadas a /api/chat (los /api/tags no cuentan)");
 		assert.equal(solicitudes[0].url, "/api/chat");
 		assert.equal(solicitudes[0].cuerpo.options.num_ctx, 4096);
 		assert.equal(solicitudes[0].cuerpo.options.top_k, 17);

@@ -206,11 +206,8 @@ const webIntentPattern = (config) => termsPattern(config.webIntentTerms, "gi");
 // frase: sin él, "¿Recuerdas…" se colaba como entidad del recap.
 const SENTENCE_BOUNDARY_RE = /(?:[.!?:;¿¡"'(\n]\s*|[-–—]\s+)$/;
 
-// Único resto de lista, y solo para slugs: descriptores genéricos de archivo.
-// Nunca puede contener una palabra que el usuario use como intención (p. ej.
-// "capital"), porque solo se aplica a tokens extraídos de nombres de archivo.
-// El host puede reemplazarla con `policyConfig.fileDescriptors`.
-const DEFAULT_FILE_DESCRIPTORS = new Set(createPolicyConfig().fileDescriptors.map(normalizeForMatch));
+// Único resto de lista, y solo para slugs: descriptores genéricos de archivo
+// (`policyConfig.fileDescriptors`, inyectable por el host).
 
 const startsSentence = (text, index) => {
 	const prefix = String(text || "").slice(0, index);

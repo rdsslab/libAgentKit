@@ -387,6 +387,9 @@ export const createTerminalTool = (options = {}) => {
 		name: TERMINAL_TOOL_NAME,
 		description,
 		parameters: TERMINAL_TOOL_PARAMETERS,
+		// H9: el fallback "tool desconocida → binario" requiere este opt-in
+		// explícito; con la allowlist vacía el intento se deniega de todos modos.
+		policy: { allowBinaryReroute: true },
 		resetCalls,
 		handler: async (args = {}) => {
 			const normalized = normalizeRunCommandArgs(args);
@@ -398,7 +401,7 @@ export const createTerminalTool = (options = {}) => {
 			if (calls >= maxCallsPerTurn) {
 				return {
 					ok: false,
-					error: `Se alcanzo el limite de ${maxCallsPerTurn} comandos por turno.`,
+					error: `The per-turn limit of ${maxCallsPerTurn} commands was reached.`,
 					code: "TOO_MANY_COMMANDS",
 				};
 			}
@@ -540,7 +543,7 @@ export const createTerminalTool = (options = {}) => {
 				exitCode: result.code,
 				timedOut: Boolean(result.timedOut),
 				truncated,
-				stdout: truncated ? stdout + "\n...[salida truncada]" : stdout,
+				stdout: truncated ? stdout + "\n...[output truncated]" : stdout,
 				stderr,
 				durationMs: entry.durationMs,
 			};

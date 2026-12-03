@@ -26,6 +26,16 @@ export const AGENTKIT_FEATURES = Object.freeze({
 	agentWebDecisionPrefilter: true,
 	agentGroundingPolicy: true,
 	noAnswerAfterSearchFallback: true,
+	// Auditoría 2026-12 (docs/AUDIT_2026-12.md):
+	modelCapabilityDetection: true,   // H14: capacidades reales de /api/tags gobiernan medios/tools
+	providerChangeRedetection: true,  // setProvider() re-detecta capacidades y emite provider_changed
+	modelDrivenWebDecision: true,     // P1: el modelo decide la búsqueda con la tool (sin regex)
+	effectiveContextFallback: true,   // H2: ventana conservadora por familia sin contextLength
+	ollamaTagsCache: true,            // H4: /api/tags con caché por URL (60 s)
+	adapterUsageParity: true,         // H6: usage/streamedOutput en Anthropic y Gemini
+	unifiedRequestTimeout: true,      // H17: responseTimeout alimenta al SDK; media → 240 s
+	embeddingTimeout: true,           // H1: timeout + backoff en embeddings de memoria
+	mcpPersistentRuntime: true,       // O1: runtime MCP persistente (setToolHandlers/mcpClient)
 });
 
 export {
@@ -70,6 +80,7 @@ export {
 	extractDuckDuckGoResults,
 	extractDuckDuckGoLiteResults,
 	extractBingResults,
+	extractGoogleNewsResults,
 	WebSearchError,
 } from "./websearch.js";
 
@@ -110,7 +121,10 @@ export {
 	askAgent,
 	AgentError,
 	estimateMessagesTokens,
+	parseTextToolCall,
 	resolveContextLimit,
+	resolveEffectiveContextLimit,
+	withDetectedCapabilities,
 	withResolvedContextLimit,
 } from "./agent.js";
 

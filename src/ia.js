@@ -486,7 +486,11 @@ const collectOpenAIStream = async (stream, onTextDelta, meta = {}, onThinking) =
 			const current = calls.get(index) || { id: "", type: "function", function: { name: "", arguments: "" } };
 			if (call.id) current.id = call.id;
 			if (call.type) current.type = call.type;
-			if (call.function?.name) current.function.name += call.function.name;
+			// H5 (docs/AUDIT_2026-12.md): algunos servidores reenvían el nombre
+			// COMPLETO en cada chunk; concatenar producía "web_searchweb_search".
+			// Asignar es correcto tanto si el nombre llega entero como si llega
+			// fragmentado en el primer chunk (los siguientes vienen sin nombre).
+			if (call.function?.name) current.function.name = call.function.name;
 			if (call.function?.arguments) current.function.arguments += call.function.arguments;
 			calls.set(index, current);
 		}
@@ -799,6 +803,35 @@ const normalizeUsagePayload = (rawUsage, { response, timingMs, messages, context
 	};
 };
 
+/**
+ * H6: los adapters Anthropic y Gemini producían un envelope sin usage; con
+ * esto los tres proveedores comparten la misma forma de diagnóstico.
+ */
+const normalizeAnthropicUsage = (response, { timingMs, messages, contextLimit } = {}) => {
+	const rawUsage = isPlainObject(response?.usage) ? response.usage : {};
+	return normalizeUsagePayload({
+		prompt_tokens: rawUsage.input_tokens,
+		completion_tokens: rawUsage.output_tokens,
+	}, {
+		timingMs,
+		messages,
+		contextLimit,
+	});
+};
+
+const normalizeGeminiUsage = (response, { timingMs, messages, contextLimit } = {}) => {
+	const meta = isPlainObject(response?.usageMetadata) ? response.usageMetadata : {};
+	return normalizeUsagePayload({
+		prompt_tokens: meta.promptTokenCount,
+		completion_tokens: meta.candidatesTokenCount,
+		total_tokens: meta.totalTokenCount,
+	}, {
+		timingMs,
+		messages,
+		contextLimit,
+	});
+};
+
 const mergeUsageSamples = (samples = []) => {
 	const valid = samples.filter(Boolean);
 	if (!valid.length) return null;
@@ -867,10 +900,15 @@ const normalizePromptMessages = (prompts) => {
 			continue;
 		}
 
+		// H16: conservar `tool_call_id` (mensajes tool) y `tool_calls`
+		// (assistant) de historiales crudos; perderlos invalidaba el payload
+		// de OpenAI cuando el host reenviaba su historial tal cual.
 		messages.push({
 			role: item.role,
 			content: item.content ?? "",
 			name: item.name,
+			...(item.tool_call_id != null ? { tool_call_id: item.tool_call_id } : {}),
+			...(Array.isArray(item.tool_calls) && item.tool_calls.length ? { tool_calls: item.tool_calls } : {}),
 		});
 	}
 
@@ -1244,10 +1282,6 @@ const appendMediaToMessages = (messages, { images, audio, video } = {}) => {
 
 	return output;
 };
-
-/** Backwards-compatible wrapper used by internal callers. */
-const appendImagesToMessages = (messages, images) => appendMediaToMessages(messages, { images });
-
 
 const splitSystemMessages = (messages, extraSystemText) => {
 	const systemParts = [];
@@ -1635,9 +1669,13 @@ const truncateToolText = (text, maxChars = DEFAULT_MAX_TOOL_RESULT_CHARS) => {
 	const value = typeof text === "string" ? text : String(text ?? "");
 	const limit = Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 ? Number(maxChars) : DEFAULT_MAX_TOOL_RESULT_CHARS;
 	if (value.length <= limit) return value;
-	const head = Math.max(0, Math.floor(limit * 0.7));
-	const tail = Math.max(0, limit - head - 80);
-	return `${value.slice(0, head)}\n\n...[tool result truncated: ${value.length} chars total, showing first ${head}${tail ? ` and last ${tail}` : ""}]...\n\n${tail ? value.slice(-tail) : ""}`.slice(0, limit + 120);
+	// H12: la nota de truncado vive DENTRO del presupuesto, nunca por encima.
+	const noteReserve = 80;
+	const budget = Math.max(0, limit - noteReserve);
+	const head = Math.max(0, Math.floor(budget * 0.7));
+	const tail = Math.max(0, budget - head);
+	const note = `\n\n...[tool result truncated: ${value.length} chars total, showing first ${head}${tail ? ` and last ${tail}` : ""}]...`;
+	return `${value.slice(0, head)}${tail ? `\n\n${value.slice(-tail)}` : ""}${note}`.slice(0, limit);
 };
 
 const formatToolResult = (result, { maxChars = DEFAULT_MAX_TOOL_RESULT_CHARS } = {}) => {
@@ -1993,6 +2031,18 @@ class MCPToolRuntime {
 		return registry;
 	}
 
+	/**
+	 * O1 (docs/AUDIT_2026-12.md): permite reutilizar un runtime persistente
+	 * (servidores MCP ya conectados) cambiando solo las tools locales por
+	 * turno, sin reconectar ni re-listar nada.
+	 */
+	setToolHandlers(toolHandlers = {}) {
+		this.toolHandlers = isPlainObject(toolHandlers) ? toolHandlers : {};
+		this.toolEntries = [...this.buildLocalToolEntries(), ...this.buildToolEntries()];
+		this.toolRegistry = this.buildToolRegistry(this.toolEntries);
+		return this;
+	}
+
 	getToolUsageGuidance() {
 		return buildToolUsageGuidance(this.toolEntries);
 	}
@@ -2069,10 +2119,16 @@ class MCPToolRuntime {
 
 			// Common model mistake: request a binary name as a tool (e.g. "ip")
 			// instead of calling run_command with {command,args}.
+			// H9 (docs/AUDIT_2026-12.md): el reencaminamiento solo procede cuando
+			// la tool run_command lo permite explícitamente (policy
+			// `allowBinaryReroute`); `createTerminalTool()` lo activa. Un handler
+			// custom sin el flag devuelve UNKNOWN_TOOL en lugar de ejecutar
+			// binarios por una alucinación del modelo.
 			if (!toolEntry) {
 				const runCommandEntry = this.toolRegistry.get("run_command");
+				const rerouteAllowed = runCommandEntry?.policy?.allowBinaryReroute === true;
 				const looksLikeBinary = typeof toolName === "string" && /^[A-Za-z0-9._-]+$/.test(toolName);
-				if (runCommandEntry && looksLikeBinary) {
+				if (runCommandEntry && rerouteAllowed && looksLikeBinary) {
 					const rawArgs = normalizeToolArguments(toolCall?.arguments);
 					let cmdArgs = [];
 					if (Array.isArray(rawArgs?.args)) {
@@ -2325,10 +2381,35 @@ class MCPToolRuntime {
 	}
 }
 
+/**
+ * H17 (docs/AUDIT_2026-12.md): había DOS timeouts desconectados — el del SDK
+ * (`timeout`, 60 s por defecto, el que realmente corta) y el envoltorio externo
+ * (`responseTimeout`). Ahora `responseTimeout` alimenta también al SDK, de
+ * modo que subirlo solo basta. Los turnos con media reciben un techo mayor por
+ * defecto (la evaluación de imágenes/video en CPU supera los 60 s: reproducido
+ * en vivo durante la auditoría).
+ */
+const MEDIA_REQUEST_TIMEOUT_MS = 240000;
+
 class BaseProviderAdapter {
 	constructor(providerConfig) {
 		this.providerConfig = resolveProviderConfig(providerConfig);
 		this.responseTimeoutMs = resolveResponseTimeoutMs(this.providerConfig);
+		const explicitSdkTimeout = toFiniteNumber(this.providerConfig.timeout);
+		// Un único knob: responseTimeout gana; si no, `timeout`; si no, 60 s.
+		this.sdkTimeoutMs = this.responseTimeoutMs ?? (explicitSdkTimeout && explicitSdkTimeout > 0 ? explicitSdkTimeout : DEFAULT_TIMEOUT);
+	}
+
+	/**
+	 * Techo efectivo para ESTE turno. La media amplifica el default SOLO
+	 * cuando el host no fijó un `responseTimeout` explícito.
+	 */
+	effectiveTimeoutMs({ mediaCount = 0 } = {}) {
+		const base = this.responseTimeoutMs ?? this.sdkTimeoutMs;
+		if (mediaCount > 0 && this.responseTimeoutMs == null) {
+			return Math.max(base, MEDIA_REQUEST_TIMEOUT_MS);
+		}
+		return base;
 	}
 
 	buildDiagnostics(includeDiagnostics, result) {
@@ -2339,24 +2420,25 @@ class BaseProviderAdapter {
 		return result;
 	}
 
-	createRequestSignal(signal) {
-		return createExecutionSignal(signal, this.responseTimeoutMs);
+	createRequestSignal(signal, { mediaCount = 0 } = {}) {
+		return createExecutionSignal(signal, this.effectiveTimeoutMs({ mediaCount }));
 	}
 
-	getTimeoutMessage() {
-		if (this.responseTimeoutMs) {
-			return `The AI response timed out after ${this.responseTimeoutMs}ms.`;
+	getTimeoutMessage({ mediaCount = 0 } = {}) {
+		const timeout = this.effectiveTimeoutMs({ mediaCount });
+		if (timeout) {
+			return `The AI response timed out after ${timeout}ms.`;
 		}
 
 		return "The AI request was aborted.";
 	}
 
-	async runProviderRequest(run, { signal } = {}) {
-		const requestSignal = this.createRequestSignal(signal);
+	async runProviderRequest(run, { signal, mediaCount = 0 } = {}) {
+		const requestSignal = this.createRequestSignal(signal, { mediaCount });
 
 		return runWithAbortSignal(run, {
 			signal: requestSignal,
-			timeoutMessage: this.getTimeoutMessage(),
+			timeoutMessage: this.getTimeoutMessage({ mediaCount }),
 		});
 	}
 }
@@ -2456,7 +2538,8 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 				apiKey,
 				apiVersion,
 				baseURL,
-				timeout: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT,
+				// H17: el timeout del SDK sigue al knob unificado (responseTimeout).
+				timeout: this.sdkTimeoutMs,
 				defaultHeaders,
 				defaultQuery,
 				organization: this.providerConfig.organization,
@@ -2466,7 +2549,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 			: new OpenAI({
 				apiKey,
 				baseURL,
-				timeout: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT,
+				timeout: this.sdkTimeoutMs,
 				defaultHeaders,
 				defaultQuery,
 				organization: this.providerConfig.organization,
@@ -2586,18 +2669,28 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 		);
 
 		for (let round = 0; round < roundsLimit; round += 1) {
-			const requestSignal = this.createRequestSignal(signal);
+			// H17: los turnos con imágenes/audio/video reciben un techo mayor por
+			// defecto (la evaluación en CPU supera los 60 s).
+			const mediaCount = images.length + audio.length + video.length
+				+ messages.reduce((count, message) => {
+					const parts = normalizeContentParts(message.content);
+					return count + parts.images.length + parts.audio.length + parts.video.length;
+				}, 0);
+			const requestSignal = this.createRequestSignal(signal, { mediaCount });
 			const completionRequest = this.buildCompletionRequest(messages, tools, taskType);
 
 			const requestStartedAt = Date.now();
-			const requestOptions = requestSignal ? { signal: requestSignal } : undefined;
+			const effectiveTimeout = this.effectiveTimeoutMs({ mediaCount });
+			const requestOptions = requestSignal
+				? { signal: requestSignal, timeout: effectiveTimeout }
+				: (effectiveTimeout ? { timeout: effectiveTimeout } : undefined);
 			const meta = { provider: this.provider, model: this.model, round: round + 1 };
 			let streamEmitted = false;
 			let completion;
 			if (typeof onTextDelta !== "function" && typeof onThinking !== "function") {
 				completion = await this.runProviderRequest(
 					() => this.client.chat.completions.create(completionRequest, requestOptions),
-					{ signal },
+					{ signal, mediaCount },
 				);
 			} else {
 				try {
@@ -2607,7 +2700,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 							stream: true,
 							stream_options: { include_usage: true },
 						}, requestOptions),
-						{ signal },
+						{ signal, mediaCount },
 					);
 					const collected = await collectOpenAIStream(stream, (delta, eventMeta) => {
 						if (typeof delta === "string" && delta.length > 0) streamEmitted = true;
@@ -2623,7 +2716,7 @@ class OpenAICompatibleAdapter extends BaseProviderAdapter {
 					// SSE. Retry once without streaming, as if no observer existed.
 					completion = await this.runProviderRequest(
 						() => this.client.chat.completions.create(completionRequest, requestOptions),
-						{ signal },
+						{ signal, mediaCount },
 					);
 				}
 			}
@@ -3313,7 +3406,8 @@ class AnthropicAdapter extends BaseProviderAdapter {
 		this.client = new Anthropic({
 			apiKey,
 			baseURL: this.providerConfig.baseUrl ?? this.providerConfig.baseURL,
-			timeout: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT,
+			// H17: mismo knob unificado que el resto de adapters.
+			timeout: this.sdkTimeoutMs,
 			defaultHeaders: normalizeHeadersObject(this.providerConfig.headers),
 			// Same reason as the OpenAI adapter: the host sets JSDOM globals and
 			// this only runs server-side.
@@ -3328,9 +3422,11 @@ class AnthropicAdapter extends BaseProviderAdapter {
 			this.providerConfig.toolChoice ?? this.providerConfig.tool_choice,
 		);
 		this.provider = this.providerConfig.modelProvider ?? this.providerConfig.provider ?? "anthropic";
+		// H6: paridad de diagnóstico con los adapters OpenAI-compatibles.
+		this.runtimeProfile = resolveRuntimeProfile(this.providerConfig);
 	}
 
-	async run({ prompts, images, audio, video, runtime, maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS, includeDiagnostics = false, signal, onTextDelta, onThinking } = {}) {
+	async run({ prompts, images, audio, video, runtime, maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS, includeDiagnostics = false, signal, onTextDelta, onThinking, taskType, runtimeProfile, runtimeSignals } = {}) {
 		const normalizedMessages = appendMediaToMessages(normalizePromptMessages(prompts), { images, audio, video });
 
 		if (normalizedMessages.length === 0) {
@@ -3343,6 +3439,42 @@ class AnthropicAdapter extends BaseProviderAdapter {
 		const roundsLimit = Number.isFinite(Number(maxToolRounds))
 			? Math.max(1, Number(maxToolRounds))
 			: DEFAULT_MAX_TOOL_ROUNDS;
+		// H6: usage, streamedOutput y señales de reasoning como en OpenAI.
+		const profile = isPlainObject(runtimeProfile) ? runtimeProfile : this.runtimeProfile;
+		const contextLimit = toFiniteNumber(
+			this.providerConfig.contextLength
+			?? this.providerConfig.context_length
+			?? this.providerConfig.maxContextTokens,
+		);
+		const usageSamples = [];
+		const streamCollector = createStreamedTextCollector(onTextDelta);
+		const reasoningSignals = {
+			chars: Math.max(0, Number(runtimeSignals?.chars) || 0),
+			chunks: Math.max(0, Number(runtimeSignals?.chunks) || 0),
+		};
+		const observeThinking = (delta) => {
+			if (typeof delta === "string" && delta.length > 0) {
+				reasoningSignals.chars += delta.length;
+				reasoningSignals.chunks += 1;
+			}
+		};
+		const thinkingObserver = typeof onThinking === "function"
+			? (delta, meta) => {
+				observeThinking(delta);
+				onThinking(delta, meta);
+			}
+			: observeThinking;
+		const finishDiagnostics = (extra = {}) => ({
+			provider: this.provider,
+			model: this.model,
+			messages,
+			toolExecutions: runtime.executionLog,
+			mcpServers: runtime.getDiagnosticsServers(),
+			usage: mergeUsageSamples(usageSamples),
+			streamedOutput: streamCollector.snapshot({ finishReason: null }),
+			...buildRuntimeDiagnostics(profile, reasoningSignals),
+			...extra,
+		});
 
 		for (let round = 0; round < roundsLimit; round += 1) {
 			const params = {
@@ -3354,13 +3486,19 @@ class AnthropicAdapter extends BaseProviderAdapter {
 				tools: tools.length > 0 ? tools : undefined,
 				tool_choice: tools.length > 0 ? this.toolChoice : undefined,
 			};
+			const requestStartedAt = Date.now();
 			const requestSignal = this.createRequestSignal(signal);
 			const requestOptions = requestSignal ? { signal: requestSignal } : undefined;
 			const meta = { provider: this.provider, model: this.model, round: round + 1 };
 			let streamEmitted = false;
 			let response;
 			if (typeof onTextDelta !== "function" && typeof onThinking !== "function") {
-				response = await this.runProviderRequest(() => this.client.messages.create(params), { signal });
+				// H7: el signal viaja al SDK; sin él, un timeout dejaba una
+				// generación zombie consumiendo el servidor.
+				response = await this.runProviderRequest(
+					() => this.client.messages.create(params, requestOptions ?? undefined),
+					{ signal },
+				);
 			} else {
 				try {
 					const stream = await this.runProviderRequest(
@@ -3369,19 +3507,24 @@ class AnthropicAdapter extends BaseProviderAdapter {
 					);
 					const collected = await collectAnthropicStream(stream, (delta, eventMeta) => {
 						if (typeof delta === "string" && delta.length > 0) streamEmitted = true;
-						emitTextDelta(onTextDelta, delta, eventMeta);
-					}, meta, onThinking);
+						streamCollector.emit(delta, eventMeta);
+					}, meta, thinkingObserver);
 					response = collected.response;
 				} catch (error) {
 					if (!shouldFallbackStreaming(error, streamEmitted, signal)) throw error;
-					response = await this.runProviderRequest(() => this.client.messages.create(params), { signal });
+					response = await this.runProviderRequest(() => this.client.messages.create(params, requestOptions ?? undefined), { signal });
 				}
 			}
+			usageSamples.push(normalizeAnthropicUsage(response, {
+				timingMs: Date.now() - requestStartedAt,
+				messages,
+				contextLimit,
+			}));
 
 			const assistantContent = Array.isArray(response?.content) ? response.content : [];
 			for (const block of assistantContent) {
 				if (block?.type === "thinking" && typeof block.thinking === "string" && block.thinking) {
-					emitThinking(onThinking, block.thinking, meta);
+					thinkingObserver(block.thinking, meta);
 				}
 			}
 			messages.push({
@@ -3398,14 +3541,9 @@ class AnthropicAdapter extends BaseProviderAdapter {
 				}));
 
 			if (toolCalls.length === 0) {
-				return this.buildDiagnostics(includeDiagnostics, {
+				return this.buildDiagnostics(includeDiagnostics, finishDiagnostics({
 					text: extractAnthropicText(assistantContent),
-					provider: this.provider,
-					model: this.model,
-					messages,
-					toolExecutions: runtime.executionLog,
-					mcpServers: runtime.getDiagnosticsServers(),
-				});
+				}));
 			}
 
 			const executions = await runtime.executeToolCalls(toolCalls);
@@ -3420,32 +3558,22 @@ class AnthropicAdapter extends BaseProviderAdapter {
 			});
 
 			if (runtime.shouldStopAfterToolSuccess(executions)) {
-				return this.buildDiagnostics(includeDiagnostics, {
+				return this.buildDiagnostics(includeDiagnostics, finishDiagnostics({
 					text: executions
 						.filter((execution) => !execution.isError)
 						.map((execution) => execution.textResult)
 						.filter(Boolean)
 						.join("\n\n"),
-					provider: this.provider,
-					model: this.model,
-					messages,
-					toolExecutions: runtime.executionLog,
-					mcpServers: runtime.getDiagnosticsServers(),
 					stoppedAfterToolSuccess: true,
-				});
+				}));
 			}
 		}
 
-		return this.buildDiagnostics(includeDiagnostics, {
+		return this.buildDiagnostics(includeDiagnostics, finishDiagnostics({
 			text: `The AI did not finish after ${roundsLimit} tool rounds.`,
-			provider: this.provider,
-			model: this.model,
-			messages,
-			toolExecutions: runtime.executionLog,
-			mcpServers: runtime.getDiagnosticsServers(),
 			incomplete: true,
 			reason: "max_tool_rounds_exceeded",
-		});
+		}));
 	}
 }
 
@@ -3593,7 +3721,8 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 			location: this.providerConfig.location,
 			// `httpOptions` lets a deployment point the SDK at a proxy or a fake
 			// server in tests (baseUrl, headers, timeout). Passing it only when it is
-			// an object keeps the SDK defaults untouched otherwise.
+			// an object keeps the SDK defaults untouched otherwise. (H17: el
+			// timeout unificado alimenta aquí también.)
 			...(isPlainObject(httpOptions) ? { httpOptions } : {}),
 		});
 		this.model = this.providerConfig.model || DEFAULT_GEMINI_MODEL;
@@ -3602,9 +3731,11 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 		this.topP = this.providerConfig.topP ?? this.providerConfig.top_p;
 		this.toolChoice = this.providerConfig.toolChoice ?? this.providerConfig.tool_choice;
 		this.provider = this.providerConfig.modelProvider ?? this.providerConfig.provider ?? "google-gemini";
+		// H6: paridad de diagnóstico con los adapters OpenAI-compatibles.
+		this.runtimeProfile = resolveRuntimeProfile(this.providerConfig);
 	}
 
-	async run({ prompts, images, audio, video, runtime, maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS, includeDiagnostics = false, signal, onTextDelta, onThinking } = {}) {
+	async run({ prompts, images, audio, video, runtime, maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS, includeDiagnostics = false, signal, onTextDelta, onThinking, taskType, runtimeProfile, runtimeSignals } = {}) {
 		const normalizedMessages = appendMediaToMessages(normalizePromptMessages(prompts), { images, audio, video });
 
 		if (normalizedMessages.length === 0) {
@@ -3624,8 +3755,45 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 		const roundsLimit = Number.isFinite(Number(maxToolRounds))
 			? Math.max(1, Number(maxToolRounds))
 			: DEFAULT_MAX_TOOL_ROUNDS;
+		// H6: usage, streamedOutput y señales de reasoning como en OpenAI.
+		const profile = isPlainObject(runtimeProfile) ? runtimeProfile : this.runtimeProfile;
+		const contextLimit = toFiniteNumber(
+			this.providerConfig.contextLength
+			?? this.providerConfig.context_length
+			?? this.providerConfig.maxContextTokens,
+		);
+		const usageSamples = [];
+		const streamCollector = createStreamedTextCollector(onTextDelta);
+		const reasoningSignals = {
+			chars: Math.max(0, Number(runtimeSignals?.chars) || 0),
+			chunks: Math.max(0, Number(runtimeSignals?.chunks) || 0),
+		};
+		const observeThinking = (delta) => {
+			if (typeof delta === "string" && delta.length > 0) {
+				reasoningSignals.chars += delta.length;
+				reasoningSignals.chunks += 1;
+			}
+		};
+		const thinkingObserver = typeof onThinking === "function"
+			? (delta, meta) => {
+				observeThinking(delta);
+				onThinking(delta, meta);
+			}
+			: observeThinking;
+		const finishDiagnostics = (extra = {}) => ({
+			provider: this.provider,
+			model: this.model,
+			contents,
+			toolExecutions: runtime.executionLog,
+			mcpServers: runtime.getDiagnosticsServers(),
+			usage: mergeUsageSamples(usageSamples),
+			streamedOutput: streamCollector.snapshot({ finishReason: null }),
+			...buildRuntimeDiagnostics(profile, reasoningSignals),
+			...extra,
+		});
 
 		for (let round = 0; round < roundsLimit; round += 1) {
+			const requestSignal = this.createRequestSignal(signal);
 			const params = {
 				model: this.model,
 				contents,
@@ -3636,8 +3804,11 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 					topP: this.topP,
 					tools: tools.length > 0 ? tools : undefined,
 					toolConfig: tools.length > 0 ? toolConfig : undefined,
+					// H7: abortar de verdad la petición subyacente.
+					...(requestSignal ? { abortSignal: requestSignal } : {}),
 				},
 			};
+			const requestStartedAt = Date.now();
 			const meta = { provider: this.provider, model: this.model, round: round + 1 };
 			let streamEmitted = false;
 			let response;
@@ -3651,17 +3822,22 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 					);
 					const collected = await collectGeminiStream(stream, (delta, eventMeta) => {
 						if (typeof delta === "string" && delta.length > 0) streamEmitted = true;
-						emitTextDelta(onTextDelta, delta, eventMeta);
-					}, meta, onThinking);
+						streamCollector.emit(delta, eventMeta);
+					}, meta, thinkingObserver);
 					response = collected.response;
 				} catch (error) {
 					if (!shouldFallbackStreaming(error, streamEmitted, signal)) throw error;
 					response = await this.runProviderRequest(() => this.client.models.generateContent(params), { signal });
 				}
 			}
+			usageSamples.push(normalizeGeminiUsage(response, {
+				timingMs: Date.now() - requestStartedAt,
+				messages,
+				contextLimit,
+			}));
 
 			const nonStreamThought = getGeminiThoughtText(response);
-			if (nonStreamThought) emitThinking(onThinking, nonStreamThought, meta);
+			if (nonStreamThought) thinkingObserver(nonStreamThought, meta);
 			const functionCalls = Array.isArray(response?.functionCalls) ? response.functionCalls : [];
 			const modelParts = [];
 
@@ -3681,14 +3857,9 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 			}
 
 			if (functionCalls.length === 0) {
-				return this.buildDiagnostics(includeDiagnostics, {
+				return this.buildDiagnostics(includeDiagnostics, finishDiagnostics({
 					text: response?.text ?? "",
-					provider: this.provider,
-					model: this.model,
-					contents,
-					toolExecutions: runtime.executionLog,
-					mcpServers: runtime.getDiagnosticsServers(),
-				});
+				}));
 			}
 
 			const executions = await runtime.executeToolCalls(
@@ -3713,32 +3884,22 @@ class GoogleGenAIAdapter extends BaseProviderAdapter {
 			});
 
 			if (runtime.shouldStopAfterToolSuccess(executions)) {
-				return this.buildDiagnostics(includeDiagnostics, {
+				return this.buildDiagnostics(includeDiagnostics, finishDiagnostics({
 					text: executions
 						.filter((execution) => !execution.isError)
 						.map((execution) => execution.textResult)
 						.filter(Boolean)
 						.join("\n\n"),
-					provider: this.provider,
-					model: this.model,
-					contents,
-					toolExecutions: runtime.executionLog,
-					mcpServers: runtime.getDiagnosticsServers(),
 					stoppedAfterToolSuccess: true,
-				});
+				}));
 			}
 		}
 
-		return this.buildDiagnostics(includeDiagnostics, {
+		return this.buildDiagnostics(includeDiagnostics, finishDiagnostics({
 			text: `The AI did not finish after ${roundsLimit} tool rounds.`,
-			provider: this.provider,
-			model: this.model,
-			contents,
-			toolExecutions: runtime.executionLog,
-			mcpServers: runtime.getDiagnosticsServers(),
 			incomplete: true,
 			reason: "max_tool_rounds_exceeded",
-		});
+		}));
 	}
 }
 
@@ -3861,6 +4022,15 @@ export class AIProviderMCPClient {
 	async listTools() {
 		await this.connect();
 		return this.runtime.getToolCatalog();
+	}
+
+	/**
+	 * O1: actualiza las tools locales de un cliente persistente sin
+	 * reconectar los servidores MCP.
+	 */
+	updateToolHandlers(toolHandlers = {}) {
+		this.runtime.setToolHandlers(toolHandlers);
+		return this;
 	}
 
 	/**
@@ -4018,6 +4188,12 @@ export const askIAWithProviderMCP = async ({
 	provider,
 	mcpServers = [],
 	toolHandlers = {},
+	/**
+	 * O1: cliente persistente opcional (ya conectado). Cuando se inyecta, la
+	 * llamada solo actualiza sus tool handlers locales y NO lo cierra: el
+	 * dueño de la conexión es quien lo creó (una sesión de larga vida).
+	 */
+	mcpClient,
 	prompts,
 	images,
 	audio,
@@ -4034,6 +4210,26 @@ export const askIAWithProviderMCP = async ({
 	runtimeProfile,
 	runtimeSignals,
 } = {}) => {
+	if (mcpClient && typeof mcpClient.run === "function") {
+		if (typeof mcpClient.updateToolHandlers === "function") {
+			mcpClient.updateToolHandlers(toolHandlers);
+		}
+		return mcpClient.run({
+			prompts,
+			images,
+			audio,
+			video,
+			maxToolRounds,
+			includeDiagnostics,
+			signal,
+			onTextDelta,
+			onThinking,
+			taskType,
+			runtimeProfile,
+			runtimeSignals,
+		});
+	}
+
 	const client = new AIProviderMCPClient({
 		provider,
 		mcpServers,
@@ -4067,6 +4263,9 @@ export const askIAWithProviderMCP = async ({
 
 /** Internal seams exposed only for unit tests. @type {Readonly<object>} */
 export const __internalIAForTests = Object.freeze({
+	normalizeAnthropicUsage,
+	normalizeGeminiUsage,
+	effectiveTimeoutOf: (adapter, mediaCount = 0) => adapter.effectiveTimeoutMs({ mediaCount }),
 	emitTextDelta,
 	emitThinking,
 	collectOpenAIStream,
@@ -4083,7 +4282,6 @@ export const __internalIAForTests = Object.freeze({
 	runWithAbortSignal,
 	normalizeContentParts,
 	normalizeImageDescriptor,
-	appendImagesToMessages,
 	appendMediaToMessages,
 	normalizeMediaOption,
 	toOpenAIMessages,

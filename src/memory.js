@@ -21,10 +21,16 @@
 
 import { loadEffectiveConfig, resolveConfigSecrets } from "./config.js";
 import { formatHistoryRecap, normalizeForMatch, short } from "./policies.js";
+import { combineSignals, finite } from "./utils/internal.js";
 
 const isPlainObject = (value) => value != null && typeof value === "object" && !Array.isArray(value);
 
 const tokenize = (value) => normalizeForMatch(value).match(/[a-z0-9]+/g) || [];
+
+// H1 (docs/AUDIT_2026-12.md): sin timeout ni backoff, un endpoint de
+// embeddings caído añadía ~10 s a CADA turno de cada sesión (medido).
+const DEFAULT_EMBEDDING_TIMEOUT_MS = 4000;
+const DEFAULT_EMBEDDING_BACKOFF_MS = 60000;
 
 const cosine = (a = [], b = []) => {
 	if (!Array.isArray(a) || !Array.isArray(b) || !a.length || a.length !== b.length) return 0;
@@ -60,14 +66,17 @@ const recencyScore = (index, total) => (
 	total <= 1 ? 1 : 0.5 + 0.5 * (index / (total - 1))
 );
 
-const postJson = async ({ url, headers = {}, body, fetchImpl, signal }) => {
+const postJson = async ({ url, headers = {}, body, fetchImpl, signal, timeoutMs }) => {
 	const implementation = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
 	if (typeof implementation !== "function") throw new Error("fetch is not available for embeddings");
+	// H1 (docs/AUDIT_2026-12.md): sin timeout, un endpoint de embeddings caído
+	// bloqueaba CADA turno ~10 s (medido). El timeout degrada a búsqueda léxica.
+	const combinedSignal = combineSignals(signal, timeoutMs);
 	const response = await implementation(url, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", ...headers },
 		body: JSON.stringify(body),
-		signal,
+		signal: combinedSignal,
 	});
 	if (!response?.ok) throw new Error(`Embeddings HTTP ${response?.status ?? "desconocido"}`);
 	return response.json();
@@ -85,7 +94,7 @@ const selectFromProviders = (providers) => {
 	};
 };
 
-const buildRemoteEmbedder = (selected, { fetchImpl, signal }) => {
+const buildRemoteEmbedder = (selected, { fetchImpl, signal, timeoutMs }) => {
 	const provider = String(selected.provider ?? selected.type ?? "").trim().toLowerCase();
 	const model = selected.model ?? selected.modelName;
 	const apiKey = selected.apiKey ?? selected.api_key;
@@ -96,7 +105,7 @@ const buildRemoteEmbedder = (selected, { fetchImpl, signal }) => {
 		const url = `${String(baseUrl || "http://127.0.0.1:11434").replace(/\/+$/, "")}/api/embed`;
 		return {
 			embed: async (text) => {
-				const data = await postJson({ url, body: { model, input: text }, fetchImpl, signal });
+				const data = await postJson({ url, body: { model, input: text }, fetchImpl, signal, timeoutMs });
 				const vector = data?.embeddings?.[0] ?? data?.embedding ?? null;
 				if (!Array.isArray(vector)) throw new Error("Ollama did not return an embedding");
 				return vector;
@@ -117,6 +126,7 @@ const buildRemoteEmbedder = (selected, { fetchImpl, signal }) => {
 					body: { content: { parts: [{ text }] } },
 					fetchImpl,
 					signal,
+					timeoutMs,
 				});
 				const vector = data?.embedding?.values ?? null;
 				if (!Array.isArray(vector)) throw new Error("Google did not return an embedding");
@@ -138,6 +148,7 @@ const buildRemoteEmbedder = (selected, { fetchImpl, signal }) => {
 					body: { model, input: text },
 					fetchImpl,
 					signal,
+					timeoutMs,
 				});
 				const vector = data?.data?.[0]?.embedding ?? null;
 				if (!Array.isArray(vector)) throw new Error("The embedding provider did not return a vector");
@@ -164,6 +175,8 @@ const buildRemoteEmbedder = (selected, { fetchImpl, signal }) => {
  * @param {AbortSignal} [options.signal]
  * @param {boolean} [options.autoEmbeddings=true] Auto-configure an Ollama embedding model.
  * @param {string} [options.defaultEmbeddingModel="nomic-embed-text"] Injectable default model.
+ * @param {number} [options.timeoutMs=4000] Per-request embedding timeout; a failing
+ *   endpoint must never block a turn (H1 of docs/AUDIT_2026-12.md).
  * @returns {{embed: Function|null, configured: boolean, provider?: string, model?: string, reason?: string|null}}
  */
 export const resolveEmbeddings = ({
@@ -174,6 +187,7 @@ export const resolveEmbeddings = ({
 	signal,
 	autoEmbeddings = true,
 	defaultEmbeddingModel = "nomic-embed-text",
+	timeoutMs,
 } = {}) => {
 	let selected = isPlainObject(embeddings) ? { ...embeddings } : null;
 	let effective = config;
@@ -231,7 +245,7 @@ export const resolveEmbeddings = ({
 		};
 	}
 
-	const built = buildRemoteEmbedder(selected, { fetchImpl, signal });
+	const built = buildRemoteEmbedder(selected, { fetchImpl, signal, timeoutMs });
 	return {
 		embed: built.embed,
 		configured: true,
@@ -247,6 +261,10 @@ export const resolveEmbeddings = ({
  * database is used.
  */
 export class MemoryStore {
+	/** @returns {boolean} True when a previous failure put embeddings in cooldown. */
+	embeddingsInBackoff() {
+		return this.embeddingDisabledUntil > Date.now();
+	}
 	/**
 	 * @param {object} [options]
 	 * @param {"lexical"|"embeddings"|"hybrid"} [options.mode=hybrid]
@@ -257,6 +275,8 @@ export class MemoryStore {
 	 * @param {boolean} [options.autoEmbeddings=true]
 	 * @param {Function} [options.fetchImpl]
 	 * @param {AbortSignal} [options.signal]
+	 * @param {number} [options.timeoutMs=4000] Per-request embedding timeout (H1).
+	 * @param {number} [options.backoffMs=60000] Cooldown after a failed embedding call.
 	 * @param {Function} [options.embedResolver] Test seam; defaults to `resolveEmbeddings`.
 	 */
 	constructor({
@@ -269,6 +289,8 @@ export class MemoryStore {
 		fetchImpl,
 		signal,
 		autoEmbeddings = true,
+		timeoutMs = DEFAULT_EMBEDDING_TIMEOUT_MS,
+		backoffMs = DEFAULT_EMBEDDING_BACKOFF_MS,
 		embedResolver = resolveEmbeddings,
 	} = {}) {
 		const normalizedMode = String(mode || "hybrid").trim().toLowerCase();
@@ -277,6 +299,11 @@ export class MemoryStore {
 		this.budget = Math.max(1, Number(budget) || 1800);
 		this.fetchImpl = fetchImpl;
 		this.signal = signal;
+		this.timeoutMs = Math.max(250, Number(timeoutMs) || DEFAULT_EMBEDDING_TIMEOUT_MS);
+		this.backoffMs = Math.max(0, Number(backoffMs) || 0);
+		// H1: tras un fallo de embeddings se entra en cooldown; mientras dura, la
+		// búsqueda degrada a léxico SIN intentarlo de nuevo en cada turno.
+		this.embeddingDisabledUntil = 0;
 		this.episodes = [];
 		this.vectors = [];
 		this.embedding = embedResolver({
@@ -286,6 +313,7 @@ export class MemoryStore {
 			fetchImpl,
 			signal,
 			autoEmbeddings,
+			timeoutMs: this.timeoutMs,
 		});
 		this.embeddingReason = this.embedding.reason ?? null;
 	}
@@ -294,6 +322,7 @@ export class MemoryStore {
 	reset() {
 		this.episodes = [];
 		this.vectors = [];
+		this.embeddingDisabledUntil = 0;
 		this.embeddingReason = this.embedding.reason ?? null;
 	}
 
@@ -314,6 +343,7 @@ export class MemoryStore {
 			embeddingProvider: this.embedding.provider ?? null,
 			embeddingModel: this.embedding.model ?? null,
 			embeddingReason: this.embeddingReason,
+			embeddingsBackoff: this.embeddingsInBackoff(),
 		};
 	}
 
@@ -346,11 +376,12 @@ export class MemoryStore {
 
 		const index = this.episodes.push(row) - 1;
 		let vector = null;
-		if (this.embedding.embed && this.mode !== "lexical") {
+		if (this.embedding.embed && this.mode !== "lexical" && !this.embeddingsInBackoff()) {
 			try {
 				vector = await this.embedding.embed(short(this.episodeText(row), 2000));
 			} catch (error) {
 				this.embeddingReason = `embedding failed: ${error?.message || error}`;
+				this.embeddingDisabledUntil = Date.now() + this.backoffMs;
 				vector = null;
 			}
 		}
@@ -399,11 +430,16 @@ export class MemoryStore {
 	 */
 	async embedQuery(query) {
 		if (!this.embedding.embed || this.mode === "lexical") return null;
+		if (this.embeddingsInBackoff()) {
+			this.embeddingReason = `embedding failed (backoff active, ${Math.ceil((this.embeddingDisabledUntil - Date.now()) / 1000)}s left)`;
+			return null;
+		}
 		try {
 			const vector = await this.embedding.embed(short(query, 2000));
 			return Array.isArray(vector) ? vector : null;
 		} catch (error) {
 			this.embeddingReason = `embedding failed: ${error?.message || error}`;
+			this.embeddingDisabledUntil = Date.now() + this.backoffMs;
 			return null;
 		}
 	}

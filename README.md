@@ -73,7 +73,7 @@ demand, the first time a provider is used or the first PDF is extracted.
 | `mcp` | MCP configuration: servers, transports, trust levels, config discovery. | none |
 | `agent` | `askAgent()` orchestration: pre-search, local tools, documents, one envelope. | loads `./ia` on demand |
 | `ia` | Provider layer: OpenAI-compatible family, Anthropic, Google GenAI, plus remote MCP servers (HTTP and stdio). | `openai`, `@anthropic-ai/sdk`, `@google/genai`, `@modelcontextprotocol/sdk` |
-| `tui` | Interactive terminal shell: history, menus, settings editor, themes and streaming. | `ink`, `react` |
+| `tui` | Interactive terminal shell (ships with the host project, not in this package — see "Interactive TUI" below). | `ink`, `react` |
 
 ### Video analysis
 
@@ -181,6 +181,8 @@ import { askIAWithProviderMCP } from "@rdsslab/agentkit/ia";
 The provider is always explicit. This package never reads *provider credentials* from a
 database, environment or config file: you pass `{ provider, model, apiKey, baseUrl }`.
 The **TUI** reads global/project config so settings can be edited from the terminal.
+(The TUI itself ships with the host project; this package provides `i18n.js` and
+`clipboard.js`, which the TUI consumes.)
 The one library-level exception is media STT: `attachments` of kind `audio`/`video`
 resolve `stt` from effective config (or from an injected `config`/`media.stt`).
 `resolveConfigSecrets()` supports `env:VAR` references there. See `ask5.js`.
@@ -362,6 +364,10 @@ session.setProvider({ provider: "ollama-native", model: "local:other" }); // ref
 await session.profileModel(); // only needed when a probe is configured
 ```
 
+Changing the provider/model also emits `provider_changed` and invalidates the
+`/api/tags` cache, so capabilities (context window, media, tools) are
+re-detected for the new model on the next turn.
+
 For a pre-prompt call, pass `runtimeProfiling: { probe }`; without `probe` the
 profile is free and makes no extra provider call. `askAgent()` and
 `askIAWithProviderMCP()` also accept `runtimeProfile` / `runtimeSignals`. A
@@ -371,6 +377,27 @@ other provider field. The public API exports `resolveRuntimeProfile`, `resolveRu
 `listRuntimeProfileDetectors`, `clearRuntimeProfileDetectors`,
 `parseRuntimeProfile`, `resolveRuntimeGuidance`, `resolveWebStrategy` and
 `probeRuntimeProfile`.
+
+### Model capability detection (automatic)
+
+For Ollama providers, `askAgent()` and `AgentSession` enrich the provider with
+what the server reports about the model (`/api/tags`, cached per URL for 60 s):
+
+- `contextLength` — the real context window, used by compaction and injection
+  budgets, with a conservative per-family fallback for non-Ollama providers
+  (`resolveEffectiveContextLimit()`).
+- `capabilities.media.supportedMedia` — a model without `vision` no longer
+  receives images (a visible `NATIVE_MEDIA_UNSUPPORTED` warning replaces the
+  bytes), and a model with `audio` can receive native audio when the host
+  declares it (`provider.media.audio: true`).
+- `runtime.tools.nativeToolCall` — when the model reports `tools`, the turn
+  becomes model-driven for web search (see "Deterministic web search" in the
+  API guide).
+
+The explicit host config (`contextLength`, `media.supportedMedia`, `runtime`)
+always wins over anything detected. Hosts can call the pieces directly:
+`withDetectedCapabilities(provider)`, `resolveEffectiveContextLimit(provider)`,
+`clearOllamaModelCache(baseUrl)` and `listOllamaModelsCached({ baseUrl })`.
 
 ### Model profiler CLI
 
@@ -499,6 +526,8 @@ All notifications go through a single `onEvent({ type, at, turn, ...data })`:
 | `tool` | `phase: "start"|"finish"`, `tool`, `server`, `ok`, `durationMs` |
 | `done` | `text`, `chars`, `usage`, `providerUsedPercent`, `providerTokensEstimated`, `injectedTokens`, `injectedContextChars`, `observedInjectionTokens`, `calibration`, `grounding`, `toolCount`, `mediaStrategy`, `usedPercent`, `preview` |
 | `error`, `reset` | `code`, `message`, `phase` / `reason` |
+| `provider_changed` | `provider`, `model`, `message` (emitted by `setProvider()`; capabilities are re-detected on the next turn) |
+| `web_decision` | `source` (`policy-no`, `policy-yes`, `model`, `explicit`, `fallback`), `search`, `query`, `message` — `source: "model"` is deprecated (the model now decides through the `web_search` tool) |
 
 **Compaction.** With a known context limit, reaching 90% (`context.thresholdPercent`,
 default `90`) emits `context_warning`, then `compaction_start`, then

@@ -7,6 +7,89 @@ project uses [semantic versioning](https://semver.org/).
 
 ---
 
+## [0.6.0] - 2026-12-03
+
+### Fixed
+
+- **Memory embeddings no longer stall turns (H1)**: the embedding request now
+  has a timeout (`MemoryStore({ timeoutMs })`, default 4 s) and a failure
+  cooldown (`backoffMs`, default 60 s) that degrades to lexical search instead
+  of blocking every turn up to ~10 s when the embedding endpoint is down.
+  `stats()` reports `embeddingsBackoff`.
+- **Unified request timeout (H17)**: `provider.responseTimeout` now feeds the
+  SDK client timeout too (it previously only wrapped the promise, while the SDK
+  cut the request at 60 s). Turns carrying images/audio/video get a 240 s
+  default ceiling unless the host sets an explicit (lower) value.
+- **Model-driven web search (H15/P1)**: with `tools.web_search` enabled and
+  native tool calling detected, the model decides when to search (no
+  deterministic pre-search, no keyword fallback) and receives generic guidance
+  to ask the user instead of inventing data when it cannot search.
+  `webDecisionWithModel` is deprecated in favour of the real tool; the
+  deterministic pre-search remains the safety net for weak models
+  (`webDecision: "deterministic"` restores the previous behaviour).
+- **Unknown text tool calls hardened (H8)**: without the `TOOL_CALL:` prefix
+  only JSON-parsable lines execute; `web_search: prose` no longer triggers a tool.
+- **Hallucinated tools no longer become shell commands by default (H9)**: the
+  unknown-tool → `run_command` reroute now requires
+  `policy.allowBinaryReroute === true` (set by `createTerminalTool()`); custom
+  handlers fail closed with `UNKNOWN_TOOL`.
+- **Urgent compaction (H10)**: a provider `used_percent` above 100 caused by
+  completion reservation no longer forces compaction without real prompt
+  overflow (`lastProviderPromptTokens > limit`).
+- **Tool-call name accumulation in streaming (H5)**: servers that resend the
+  full function name in every chunk no longer produce `web_searchweb_search`.
+- **Abort reaches the provider (H7)**: Anthropic/Gemini non-streaming and
+  streaming-fallback calls now receive the abort signal; timeouts no longer
+  leave zombie generations.
+- **Raw tool history preserved (H16)**: `tool_call_id` and assistant
+  `tool_calls` survive `normalizeMessageList`/`normalizePromptMessages`, so a
+  host re-sending its own history produces valid provider payloads.
+- **Envelope parity (H6)**: Anthropic and Gemini adapters now return the same
+  diagnostics as the OpenAI-compatible one (`usage` with prompt/completion/
+  context, `streamedOutput`, reasoning signals, runtime profile).
+- **`truncateToolText` respects its limit (H12)**; `safeFileName` strips
+  leading dots (H13); `loadDefaultRenderer().close()` no longer re-awaits a
+  rejected promise; duplicated `send`/`removeServer` i18n keys removed;
+  model-facing texts (`create_file` description, terminal and media errors)
+  are language-neutral; `entityHints` capped at 16 entries (H11).
+- **Dead code removed (D1–D5)**: unused `DEFAULT_FILE_DESCRIPTORS`,
+  `lastInjectionBudget`, `appendImagesToMessages` and duplicated i18n keys.
+
+### Added
+
+- **Model capability detection (H14)**: `withDetectedCapabilities(provider)`
+  enriches Ollama providers from `/api/tags` with the real `contextLength`,
+  `capabilities.media.supportedMedia` (a model without `vision` no longer
+  receives images; one with `audio` can go native) and
+  `runtime.tools.nativeToolCall`. The host declaration always wins. Exported
+  together with `resolveEffectiveContextLimit()`, `listOllamaModelsCached()` and
+  `clearOllamaModelCache()`; `parseTextToolCall` and the new usage normalizers
+  are exposed for tests via `__internalIAForTests`.
+- **Context-window fallback by family (H2)**: `resolveEffectiveContextLimit()`
+  gives conservative defaults (`openai-compatible` 8k, `anthropic` 200k,
+  `google-gemini` 1M…) so auto-compaction and injection budgets work for
+  non-Ollama providers without an explicit `contextLength`.
+- **`/api/tags` cache (H4)**: `listOllamaModelsCached({ baseUrl })` caches per
+  URL for 60 s; `AgentSession.setProvider()` invalidates it, emits
+  `provider_changed` and re-detects capabilities for the new model on the next
+  turn.
+- **Persistent MCP runtime (O1)**: `MCPToolRuntime.setToolHandlers()`,
+  `AIProviderMCPClient.updateToolHandlers()` and
+  `askIAWithProviderMCP({ mcpClient })` let a long-lived host reuse connected
+  MCP servers across turns instead of reconnecting per call.
+- **Feature flags for consumers**: `AGENTKIT_FEATURES` now advertises
+  `modelCapabilityDetection`, `providerChangeRedetection`,
+  `modelDrivenWebDecision`, `effectiveContextFallback`, `ollamaTagsCache`,
+  `adapterUsageParity`, `unifiedRequestTimeout`, `embeddingTimeout` and
+  `mcpPersistentRuntime`.
+- **Use-case and effectiveness test suites**: `tests/use-cases/` (vision with
+  images and video, web intent, file generation, capability detection,
+  compaction/history, conversation-ID contract; offline by default, live with
+  `AGENTKIT_LIVE=1`) and `tests/effectiveness/` (measured before/after for each
+  fix). Full report: `docs/AUDIT_2026-12.md`.
+
+---
+
 ## [0.5.0] - 2026-11-29
 
 ### Added

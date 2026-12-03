@@ -29,14 +29,16 @@
  *   done             { text, chars, provider, model, usage, toolCount, mediaStrategy, ... }
  *   error            { code, message, phase }
  *   reset            { reason }
+ *   provider_changed { provider, model, message }  (setProvider: re-detects capabilities)
  */
 
 import {
 	askAgent as defaultAskAgent,
 	estimateMessagesTokens,
-	resolveContextLimit,
-	withResolvedContextLimit,
+	resolveEffectiveContextLimit,
+	withDetectedCapabilities,
 } from "./agent.js";
+import { clearOllamaModelCache } from "./ollama.js";
 import { MemoryStore } from "./memory.js";
 import { resolveToolCapability } from "./capabilities.js";
 import {
@@ -173,6 +175,21 @@ const buildWebDecisionInput = ({ text, quotedText, context }, maxChars) => {
 	return short(parts.join("\n\n"), maxChars);
 };
 
+/**
+ * P1 (docs/AUDIT_2026-12.md): guía genérica y sin listas de temas para el
+ * modo model-driven. Reemplaza a las listas de palabras del prefiltrado y de
+ * la regex de respaldo: el modelo decide con su criterio, y si no puede
+ * buscar, pregunta antes de inventar.
+ */
+const MODEL_WEB_TOOL_GUIDANCE = [
+	"Web search guidance: if the answer depends on facts that may have changed,",
+	"or on data you cannot know from this conversation alone, call the `web_search`",
+	"tool with a compact standalone query before answering. Use it at most once per",
+	"turn unless the first search clearly failed. If you cannot search and you do",
+	"not know, say so honestly and offer to search (or ask the user through",
+	"`request_user_input`): never invent data, figures or sources.",
+].join(" ");
+
 const INJECTION_TYPES = ["media", "documents", "web", "tools"];
 const DEFAULT_CHARS_PER_TOKEN = { media: 4, documents: 4, web: 2, tools: 2 };
 
@@ -210,11 +227,19 @@ export class AgentSession {
 	 *   claims and cited URLs BEFORE the answer enters history/memory and
 	 *   replaces unsupported answers with an honest fallback. An object may
 	 *   carry `mode` and `fallback` (string or function). Default: `off`.
+	 * @param {"auto"|"model"|"deterministic"} [options.webDecision="auto"] How the
+	 *   turn decides web search. `"auto"` keeps the legacy chain (prefilter →
+	 *   router → regex) EXCEPT when the turn carries the `web_search` tool and
+	 *   native tool calling is detected, in which case the model decides.
+	 *   `"model"` always lets the model decide; `"deterministic"` is the 0.4
+	 *   behaviour.
 	 * @param {(options: object) => Promise<object>} [options.webSearchFn] Search implementation. Defaults to `webSearch()`.
 	 * @param {Function} [options.countTokens] `async ({text, provider, signal}) => number`.
 	 * @param {"full"|"compact"} [options.eventLevel] `compact` buffers deltas into
 	 *   one `answer_text` event; `full` is the default.
 	 * @param {boolean|object} [options.runtimeProfiling] Optional pre-prompt probe. An object may carry `probe`, `prompt` and `signal`. Without `probe`, the profile is static and makes no provider call.
+	 *   Changing the provider/model with `setProvider()` emits `provider_changed`
+	 *   and forces capability re-detection for the next turn.
 	 */
 	constructor({
 		provider,
@@ -227,6 +252,15 @@ export class AgentSession {
 		webDecisionWithModel = false,
 		webDecisionPrefilter = false,
 		groundingPolicy = "off",
+		/**
+		 * P1: cómo se decide la búsqueda web.
+		 * - "auto" (default): cadena legacy (prefilter → router → regex), con un
+		 *   cambio: si el turno lleva tool web_search y el modelo tiene tool
+		 *   calling nativo DETECTADO, el modelo decide (sin pre-search ni regex).
+		 * - "model": siempre model-driven para turnos con la tool disponible.
+		 * - "deterministic": comportamiento 0.4 (regex decide).
+		 */
+		webDecision = "auto",
 		config,
 		configOptions,
 		webSearchFn,
@@ -251,6 +285,7 @@ export class AgentSession {
 		this.webDecisionOptions = isPlainObject(webDecisionWithModel) ? webDecisionWithModel : {};
 		this.webDecisionPrefilter = webDecisionPrefilter === true || isPlainObject(webDecisionPrefilter);
 		this.webDecisionPrefilterOptions = isPlainObject(webDecisionPrefilter) ? webDecisionPrefilter : {};
+		this.webDecision = ["auto", "model", "deterministic"].includes(webDecision) ? webDecision : "auto";
 		this.groundingPolicyMode = (isPlainObject(groundingPolicy)
 			? (groundingPolicy.mode ?? groundingPolicy.policy)
 			: groundingPolicy) === "block" ? "block" : "off";
@@ -316,7 +351,7 @@ export class AgentSession {
 		this.deltaBuffer = "";
 		// Nombres de adjuntos vistos en turnos anteriores. El presupuesto del
 		// recap de memoria puede recortar el primer turno, pero el filename es
-		// la pista más fiable sobre el lugar de una imagen.
+		// la pista más fiable sobre el lugar de una imagen. (H11) se recorta.
 		this.entityHints = [];
 		// Calibración del tokenizador: `delta = real − local` CON SIGNO. Guardar
 		// solo `max(0, delta)` nos impedía aprender que sobreestimamos. `byType`
@@ -395,6 +430,12 @@ export class AgentSession {
 	 * synchronously. Call `await session.profileModel()` to include an opt-in
 	 * probe before the next prompt.
 	 *
+	 * Requisito explícito del host: al cambiar de proveedor/modelo las
+	 * capacidades se vuelven a detectar. La detección por turno ya re-resuelve
+	 * (`resolveProviderAndLimit` usa la caché por URL); aquí además se
+	 * INVALIDA la caché de `/api/tags` para forzar una lectura fresca del
+	 * servidor (un modelo puede haberse descargado justo ahora).
+	 *
 	 * @param {object} provider
 	 * @returns {object} The freshly resolved static profile.
 	 */
@@ -403,6 +444,15 @@ export class AgentSession {
 		this.runtimeSignals = { chars: 0, chunks: 0 };
 		this.runtimeProfile = resolveRuntimeProfile(provider, this.runtimeSignals);
 		this.runtimeProfilePromise = this.startRuntimeProfileProbe(provider);
+		const baseUrl = isPlainObject(provider) ? (provider.baseUrl ?? provider.baseURL) : undefined;
+		if (baseUrl || (isPlainObject(provider) && String(provider?.provider ?? "").toLowerCase().includes("ollama"))) {
+			clearOllamaModelCache(baseUrl);
+		}
+		this.emit("provider_changed", {
+			provider: isPlainObject(provider) ? (provider.provider ?? provider.modelProvider ?? null) : String(provider ?? null),
+			model: isPlainObject(provider) ? (provider.model ?? null) : null,
+			message: "Provider changed: capabilities will be re-detected on the next turn.",
+		});
 		return this.runtimeProfile;
 	}
 
@@ -514,8 +564,10 @@ export class AgentSession {
 	 * @returns {Promise<{provider: object, limit: number|null}>}
 	 */
 	async resolveProviderAndLimit(provider, signal) {
-		const enriched = await withResolvedContextLimit(provider, { signal });
-		const limit = this.contextLimitOverride ?? resolveContextLimit(enriched);
+		// H14: la detección trae ventana Y capacidades reales del modelo; la
+		// caché por URL la hace barata. H2: fallback conservador por familia.
+		const enriched = await withDetectedCapabilities(provider, { signal });
+		const limit = this.contextLimitOverride ?? resolveEffectiveContextLimit(enriched);
 		return { provider: enriched, limit: finite(limit, null) };
 	}
 
@@ -819,6 +871,7 @@ export class AgentSession {
 			const decision = parseWebDecision(result?.text ?? result, { maxQueryChars });
 			this.emit("web_decision", {
 				source: "model",
+				deprecated: true,
 				search: decision?.search ?? null,
 				query: decision?.query ?? "",
 				chars: input.length,
@@ -1096,9 +1149,11 @@ export class AgentSession {
 				});
 			}
 			const effectiveCapsForDecision = askOptions.capabilities ?? this.defaults.capabilities ?? null;
+			// U4: una sola resolución por turno; se reutiliza más abajo.
 			const webAllowedForDecision = effectiveCapsForDecision
 				? resolveToolCapability("web_search", effectiveCapsForDecision).allowed !== false
 				: true;
+			const webAllowed = webAllowedForDecision;
 			const decisionContext = [
 				String(webPrefsForBudget.context || ""),
 				...this.entityHints.slice(-4),
@@ -1107,12 +1162,21 @@ export class AgentSession {
 					: []),
 			].filter(Boolean).join("\n");
 			const decisionQuotedText = String(askOptions.quotedText ?? webPrefsForBudget.quotedText ?? "");
+			// P1: el modelo con tool nativa decide por sí mismo; prefilter, router
+			// y regex quedan fuera del turno. Sin detección (host custom/mock), la
+			// cadena legacy se conserva intacta.
+			const turnHasWebTool = (isPlainObject(askOptions.tools) && Boolean(askOptions.tools.web_search))
+				|| (isPlainObject(this.defaults.tools) && Boolean(this.defaults.tools.web_search));
+			const detectedNativeToolCall = resolved.provider?.runtime?.tools?.nativeToolCall === true
+				|| runtimeProfile?.tools?.nativeToolCall === true;
+			const modelDrivenTurn = webAllowedForDecision && turnHasWebTool
+				&& (this.webDecision === "model" || (this.webDecision === "auto" && detectedNativeToolCall));
 			// Cheap policy first: only obvious turns are resolved here, so most
 			// chit-chat and every explicit web request skip the router call.
-			const policyDecision = webAllowedForDecision && !explicitWeb
+			const policyDecision = webAllowedForDecision && !explicitWeb && !modelDrivenTurn
 				? this.prefilterWebSearch({ text, quotedText: decisionQuotedText })
 				: null;
-			const modelWebDecision = webAllowedForDecision && !explicitWeb && !policyDecision
+			const modelWebDecision = webAllowedForDecision && !explicitWeb && !policyDecision && !modelDrivenTurn
 				? await this.decideWebSearch({
 					text,
 					quotedText: decisionQuotedText,
@@ -1122,7 +1186,7 @@ export class AgentSession {
 				})
 				: null;
 			const turnDecision = policyDecision ?? modelWebDecision;
-			const deterministicWeb = looksLikeWebQuery(String(text ?? ""));
+			const deterministicWeb = modelDrivenTurn ? false : looksLikeWebQuery(String(text ?? ""));
 			const decisionQuery = turnDecision?.search === true
 				? String(turnDecision.query || "").trim()
 				: "";
@@ -1144,7 +1208,6 @@ export class AgentSession {
 					outputReserveTokens: this.outputReserveTokens,
 					maxChars: finite(webPrefsForBudget.maxInjectedContextChars, null),
 				});
-				this.lastInjectionBudget = budget;
 				if (budget.chars > 0) {
 					// Preserve the query written by the router above: rebuilding from
 					// `webPrefsForBudget` would drop it and skip the search.
@@ -1169,8 +1232,16 @@ export class AgentSession {
 				const incomingShare = incomingTokens / messageTokens;
 				const thresholdTokens = (resolved.limit * this.thresholdPercent) / 100;
 				const coolingDown = (this.turn - this.lastCompactionTurn) < this.compactionCooldownTurns;
+				// H10: algunos proveedores computan used_percent sobre prompt+reserva
+				// de completion y superan 100 sin que el prompt se desborde. La
+				// urgencia exige evidencia de desborde real (o límite desconocido).
+				const providerOverflowEvidenced = this.lastProviderUsedPercent != null
+					&& this.lastProviderUsedPercent >= 98
+					&& (resolved.limit == null
+						|| this.lastProviderPromptTokens == null
+						|| this.lastProviderPromptTokens > resolved.limit);
 				const urgent = usage.usedPercent >= this.urgentCompactionPercent
-					|| (this.lastProviderUsedPercent != null && this.lastProviderUsedPercent >= 98);
+					|| providerOverflowEvidenced;
 				// Si el culpables es el turno entrante, compactar el historial
 				// apenas libera tokens: avisar pero no destruir el resumen.
 				const reason = incomingShare >= 0.7 && incomingTokens >= thresholdTokens * 0.5
@@ -1249,6 +1320,9 @@ export class AgentSession {
 				const name = String(attachment?.name ?? "");
 				if (name && !this.entityHints.includes(name)) this.entityHints.push(name);
 			}
+			// H11: sin recorte, el array crecía un elemento por adjunto a lo largo
+			// de toda la vida de la sesión.
+			if (this.entityHints.length > 16) this.entityHints = this.entityHints.slice(-16);
 			if (wantsWeb && !webPrefs.query && (this.memory.size > 0 || this.entityHints.length)) {
 				const contextHit = this.memory.size > 0
 					? await this.memory.search(text, { topK: 2, budget: 600 })
@@ -1261,10 +1335,7 @@ export class AgentSession {
 			// A harness that injects its own askAgentFn (native Ollama, custom
 			// providers, tests) still gets the same web context and grounding.
 			const effectiveWebOptions = isPlainObject(webOptions) ? webOptions : webPrefs;
-			const effectiveCaps = askOptions.capabilities ?? this.defaults.capabilities ?? null;
-			const webAllowed = effectiveCaps
-				? resolveToolCapability("web_search", effectiveCaps).allowed !== false
-				: true;
+			// (U4) `webAllowed` ya se resolvió al inicio del turno.
 			const runWebSearch = typeof askOptions.webSearchFn === "function"
 				? askOptions.webSearchFn
 				: (this.webSearchFn || defaultWebSearch);
@@ -1338,7 +1409,13 @@ export class AgentSession {
 				};
 			}
 
-			const systemParts = [this.system, systemOverride, recallSystem, sessionWeb.recap].filter(Boolean);
+			const systemParts = [
+				this.system,
+				systemOverride,
+				recallSystem,
+				sessionWeb.recap,
+				...(modelDrivenTurn ? [MODEL_WEB_TOOL_GUIDANCE] : []),
+			].filter(Boolean);
 			const requestMeta = {
 				provider: resolved.provider?.provider ?? resolved.provider?.modelProvider ?? null,
 				model: resolved.provider?.model ?? null,
@@ -1498,6 +1575,9 @@ export class AgentSession {
 				injectedContext: finalResult?.injectedContext,
 			});
 			this.lastProviderUsedPercent = finite(providerUsage?.context?.used_percent, null);
+			// H10: memoria del prompt real del turno para calificar el % del
+			// proveedor en la siguiente decisión de urgencia.
+			this.lastProviderPromptTokens = finite(providerUsage?.prompt_tokens, null);
 			// Some providers compute `used_percent` over (prompt + reserved
 			// completion) tokens, so it can exceed 100% while the prompt itself
 			// still fits. Only report an overflow when the real prompt token

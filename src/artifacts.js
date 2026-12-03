@@ -32,13 +32,18 @@ const TEXT_FORMATS = {
 /** Formats accepted by the `create_file` tool. @type {ReadonlyArray<string>} */
 export const ARTIFACT_FORMATS = ["pdf", "image", ...Object.keys(TEXT_FORMATS)];
 
-/** Model-facing description of the `create_file` tool. @type {string} */
+/**
+ * Model-facing description of the `create_file` tool.
+ * F3 (docs/AUDIT_2026-12.md): el texto que ve el MODELO es neutro (inglés),
+ * independiente del idioma del usuario final.
+ * @type {string}
+ */
 export const FILE_TOOL_DESCRIPTION =
-	"Genera un archivo y lo envia al usuario. Formatos: pdf, image (png/jpeg), html, text, json, markdown, csv. "
-	+ "Usalo cuando el usuario pida un archivo, un PDF, una imagen, un JSON, un TXT o codigo fuente en un archivo. "
-	+ "En `content` escribe el contenido final del archivo (texto plano, codigo, JSON o HTML). "
-	+ "Para pdf e image el contenido puede ser HTML; si no lo es, se muestra como texto preformateado. "
-	+ "Despues de llamarla, responde solo con una confirmacion breve: el archivo ya se envio.";
+	"Create a file and hand it to the user. Formats: pdf, image (png/jpeg), html, text, json, markdown, csv. "
+	+ "Use it whenever the user asks for a file, a PDF, an image, a JSON, a TXT or source code saved as a file. "
+	+ "In `content` write the final file content (plain text, code, JSON or HTML). "
+	+ "For pdf and image the content may be HTML; otherwise it is rendered as preformatted text. "
+	+ "After calling it, reply with only a short confirmation: the file has already been delivered.";
 
 /** JSON Schema of the `create_file` tool arguments. @type {object} */
 export const FILE_TOOL_PARAMETERS = {
@@ -47,24 +52,24 @@ export const FILE_TOOL_PARAMETERS = {
 		format: {
 			type: "string",
 			enum: ARTIFACT_FORMATS,
-			description: "Formato del archivo a generar",
+			description: "File format to generate",
 		},
 		content: {
 			type: "string",
-			description: "Contenido final del archivo: texto, codigo, JSON o HTML segun el formato",
+			description: "Final content of the file: text, code, JSON or HTML depending on the format",
 		},
 		filename: {
 			type: "string",
-			description: "Nombre del archivo sin extension (opcional)",
+			description: "File name without extension (optional)",
 		},
 		title: {
 			type: "string",
-			description: "Titulo que se muestra arriba en PDF e imagen (opcional)",
+			description: "Title shown at the top of PDF and image files (optional)",
 		},
 		image_type: {
 			type: "string",
 			enum: ["png", "jpeg"],
-			description: "Formato de la imagen cuando format=image (por defecto png)",
+			description: "Image format when format=image (default png)",
 		},
 	},
 	required: ["format", "content"],
@@ -121,6 +126,9 @@ export const safeFileName = (name, fallback = "archivo") => {
 		.trim()
 		.replace(/[^A-Za-z0-9._-]+/g, "_")
 		.replace(/^_+|_+$/g, "")
+		// H13 (docs/AUDIT_2026-12.md): sin separadores no hay traversal, pero un
+		// nombre que empieza por "." (o "..") confunde a hosts que normalizan rutas.
+		.replace(/^\.+/, "")
 		.slice(0, 80);
 	// "." and ".." are valid file names but not valid *targets*: a host that
 	// joins this with a directory would write outside of it.
@@ -330,7 +338,9 @@ export const loadDefaultRenderer = async () => {
 			const current = browser || browserPromise;
 			browser = null;
 			browserPromise = null;
-			const instance = current ? await current.catch?.(() => null) ?? await current : null;
+			if (!current) return;
+			// H16: re-awaitar una promesa rechazada lanzaba dentro de close().
+			const instance = await Promise.resolve(current).catch(() => null);
 			if (instance) {
 				await instance.close().catch(() => {});
 			}

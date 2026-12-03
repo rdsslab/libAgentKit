@@ -37,27 +37,50 @@ const answer = await askAgent({
 console.log(answer.text);
 ```
 
-> **Long local generations:** `provider: "ollama-native"` with no streaming
-> callback uses a non-streaming `/api/chat` request. Ollama returns headers only
-> after the full answer, and undici aborts that wait at **300 s** with
-> `fetch failed`; larger `timeout`/`responseTimeout` values do not override it.
-> Pass `onTextDelta: () => {}` (any observer) to stream and remove the limit. For
-> models that declare hidden reasoning, set a runtime profile (or an explicit
-> provider field such as `think: false` on Ollama) so the token budget is not
-> consumed before visible output. This is a transport constraint, not a model
-> failure.
+> **Timeouts — one knob.** `provider.responseTimeout` now feeds both the outer
+> abort wrapper and the SDK client timeout (previously only the wrapper, and
+> turns with images/video on CPU exceeded the 60 s SDK default). Turns that
+> carry images/audio/video get a default ceiling of **240 s** unless the host
+> sets an explicit (lower) `responseTimeout`.
+>
+> **Long local generations (`ollama-native`):** with no streaming callback,
+> Ollama returns headers only after the full answer and undici aborts that wait
+> at **300 s** (`headersTimeout`) with `fetch failed` — a transport limit no
+> timeout option overrides. Pass `onTextDelta: () => {}` (any observer) to
+> stream and remove it. For models that declare hidden reasoning, set a runtime
+> profile (or an explicit provider field such as `think: false` on Ollama) so
+> the token budget is not consumed before visible output.
 
 The returned envelope always includes `text`, `usedWeb`, `webQuery`, `webResults`,
 `webSource`, `webErrors`, `documents`, `media`, `toolExecutions`, `hasTools`, `mode`,
 `usage`, `injectedContextChars` and `injectedContext`. With `includeDiagnostics: true`
 it also includes the raw provider diagnostics under `diagnostics`.
 
-## Deterministic web search
+## Web search: the model decides
 
-Pre-search is owned by the harness and runs before the model call; it is the reliable
-path for small local models. Set `preSearch: "always"` to force it, `false` to disable
-it, or keep `"auto"` to detect explicit search requests and URLs. The model-driven
-`web_search` tool can still run when `tools.web_search` is enabled.
+With `tools.web_search` enabled, the tool is offered to the model and the model
+uses it when the answer needs current information. When the model's runtime
+profile reports native tool calling (`runtimeProfile.tools.nativeToolCall ===
+true` — detected automatically for Ollama models via `/api/tags`), the harness
+stays out of the way: **no deterministic pre-search and no keyword fallback**.
+A generic guidance line tells the model to search when facts may have changed
+and, if it cannot search, to say so and offer to search (or ask through
+`request_user_input`) instead of inventing data.
+
+The deterministic pre-search remains the safety net for small models without
+native tools, and can be forced or disabled at any time with `preSearch`:
+
+- `preSearch: "always"` (or `true`) — always search before the model call.
+- `preSearch: false` — never pre-search; only the tool path.
+- `preSearch: "auto"` (default) — with detected native tools this behaves like
+  `false` (the model decides); otherwise a regex pre-search runs for obvious
+  fresh-data requests, as the reliable path for weak models.
+
+On `AgentSession`, the same applies per turn; `webDecision: "model"` forces the
+model-driven mode and `webDecision: "deterministic"` restores the previous
+keyword-driven behaviour.
+`webDecisionWithModel` (router prompt) is deprecated: the model now decides
+through the real tool.
 
 For offline tests or CI, inject the search function instead of using the network:
 
@@ -107,6 +130,8 @@ Every notification uses one callback: `onEvent({ type, at, turn, ...data })`.
 - `grounding` — deterministic check of answer claims against injected web sources.
 - `tool`, `thinking`, `answer_delta` — incremental activity in the default `full` mode.
 - `answer_text` — one buffered answer in `eventLevel: "compact"`.
+- `provider_changed` — `setProvider()` ran; capabilities (context window, media,
+  tools) are re-detected for the next turn.
 - `done`, `error`, `reset` — terminal states.
 
 `eventLevel` defaults to `"full"`. Set `"compact"` when the consumer only needs

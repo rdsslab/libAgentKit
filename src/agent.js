@@ -44,7 +44,7 @@ import {
 	normalizeCapabilities,
 	resolveToolCapability,
 } from "./capabilities.js";
-import { listOllamaModels } from "./ollama.js";
+import { listOllamaModelsCached, ollamaCapabilitiesToSemantic } from "./ollama.js";
 import { compactMessages, shouldAutoCompact } from "./compaction.js";
 import { extractCodeBlock, detectRefusal, validateMinimumContent } from "./utils/response-cleaner.js";
 import { repararRespuesta } from "./utils/response-repair.js";
@@ -95,19 +95,27 @@ const firstSchemaProperty = (definition) => {
 };
 
 /**
- * Parses `TOOL_CALL:name:{...}`, `name:{...}` and the tolerant variants some
- * small models emit (`TOOL_CALL:<name>:raw value`).
+ * Parses `TOOL_CALL:name:{...}` and the tolerant variants some small models
+ * emit (`TOOL_CALL:<name>:raw value`).
+ *
+ * H8 (docs/AUDIT_2026-12.md): sin el prefijo `TOOL_CALL:` solo se acepta la
+ * variante con JSON válido. Antes cualquier línea `web_search: hola` con un
+ * nombre de tool registrada disparaba la ejecución.
+ * (Exportado como seam interno para tests.)
  */
-const parseTextToolCall = (text, handlers = {}) => {
+export const parseTextToolCall = (text, handlers = {}) => {
 	const cleaned = String(text ?? "")
 		.replace(/^```[a-z]*\s*/i, "")
 		.replace(/```\s*$/i, "")
 		.trim();
 	for (const line of cleaned.split(/\r?\n/)) {
-		const match = /^(?:TOOL_CALL:)?<?([A-Za-z0-9_.-]+)>?:\s*(.*)$/.exec(line.trim());
+		const match = /^(TOOL_CALL:)\s*<?([A-Za-z0-9_.-]+)>?:?\s*(.*)$/.exec(line.trim())
+			?? /^(?:TOOL_CALL:)?<?([A-Za-z0-9_.-]+)>?:\s*(\{[\s\S]*\})$/.exec(line.trim());
 		if (!match) continue;
-		const raw = String(match[2] ?? "").trim();
-		if (!raw) continue;
+		const hasPrefix = line.trim().startsWith("TOOL_CALL:");
+		const name = hasPrefix ? match[2] : match[1];
+		const raw = String((hasPrefix ? match[3] : match[2]) ?? "").trim();
+		if (!raw || !name) continue;
 		let args = null;
 		try {
 			args = JSON.parse(raw);
@@ -115,11 +123,15 @@ const parseTextToolCall = (text, handlers = {}) => {
 			args = raw;
 		}
 		if (!isPlainObject(args)) {
-			const key = firstSchemaProperty(handlers[match[1]]);
+			// Sin prefijo y sin JSON: cualquier prosa con dos puntos ya no es una
+			// llamada; con prefijo se tolera el valor suelto (variante de modelos
+			// pequeños documentada).
+			if (!hasPrefix) continue;
+			const key = firstSchemaProperty(handlers[name]);
 			if (!key) continue;
 			args = { [key]: args };
 		}
-		return { tool: match[1], args };
+		return { tool: name, args };
 	}
 	return null;
 };
@@ -207,27 +219,124 @@ export const resolveContextLimit = (config) => {
 };
 
 /**
- * Best-effort: enrich an Ollama provider with the real `contextLength` of its
- * model. Exported so `AgentSession` can compute the same 90% threshold without
- * duplicating the discovery logic. Failures (no server, unknown model) leave
- * the provider untouched; callers then degrade to "no known limit".
+ * H2 (docs/AUDIT_2026-12.md): sin `contextLength` explícito el auto-compact
+ * era inerte. Fallback conservador por familia de proveedor; el valor del
+ * host SIEMPRE gana. Los desconocidos (adapters mock/ propios) quedan en
+ * null — sin límite conocido no hay decisión, igual que antes.
+ */
+const FAMILY_CONTEXT_FALLBACKS = Object.freeze({
+	"openai-compatible": 8192,
+	openai: 128000,
+	azure: 128000,
+	"azure-openai": 128000,
+	anthropic: 200000,
+	"google-gemini": 1000000,
+	openrouter: 128000,
+	deepseek: 128000,
+	groq: 128000,
+	mistral: 128000,
+	xai: 128000,
+});
+
+/**
+ * Reads the context window from the common provider aliases, falling back to
+ * the conservative per-family default (never a hard truth: only used for
+ * compaction and injection budgets).
+ *
+ * @param {object} config Provider configuration (`contextLength`, `context_length`,
+ *   `num_ctx` or `maxContextTokens`).
+ * @returns {number|null} Positive token limit, or null when unknown.
+ */
+export const resolveEffectiveContextLimit = (config) => {
+	const explicit = resolveContextLimit(config);
+	if (explicit) return explicit;
+	const key = normalizeFamilyKey(config);
+	return FAMILY_CONTEXT_FALLBACKS[key] ?? null;
+};
+
+const normalizeFamilyKey = (config) => String(
+	config?.provider ?? config?.modelProvider ?? config?.name ?? "",
+).trim().toLowerCase() || null;
+
+/**
+ * Best-effort: enrich an Ollama provider with the real `contextLength` and
+ * the real model `capabilities` (H14: vision/tools ahora deciden el medio y
+ * las tools nativas). Result cached per URL (H4: /api/tags se consultaba en
+ * cada turno). Failures leave the provider untouched.
  *
  * @param {object|string} provider Provider config to enrich.
  * @param {{signal?: AbortSignal}} [options]
- * @returns {Promise<object|string>} The provider, with `contextLength` added when Ollama reports it.
+ * @returns {Promise<object|string>} The provider, enriched when Ollama reports it.
  */
 export const withResolvedContextLimit = async (provider, { signal } = {}) => {
+	return withDetectedCapabilities(provider, { signal, contextOnly: true });
+};
+
+/**
+ * H14: enriquece el provider con lo que el SERVIDOR sabe del modelo —
+ * ventana de contexto (`contextLength`) y capacidades reales
+ * (`capabilities.media.supportedMedia`, `detectedCapabilities`,
+ * `runtime.tools.nativeToolCall`). La declaración explícita del host siempre
+ * gana sobre lo detectado.
+ *
+ * @param {object|string} provider Provider config to enrich.
+ * @param {{signal?: AbortSignal, contextOnly?: boolean}} [options]
+ * @returns {Promise<object|string>} The enriched provider (or the input).
+ */
+export const withDetectedCapabilities = async (provider, { signal, contextOnly = false } = {}) => {
 	try {
 		const p = isPlainObject(provider) ? provider : (typeof provider === "string" ? { provider } : null);
 		const providerName = String(p?.provider || p?.modelProvider || p?.name || "").toLowerCase();
 		const hasContextLimit = p && (p.contextLength || p.context_length || p.num_ctx || p.maxContextTokens);
-		if (p && providerName.includes("ollama") && !hasContextLimit && p.model) {
+		if (p && providerName.includes("ollama") && p.model) {
+			// Fast-path histórico: solo contexto y ya está → ni una petición.
+			if (contextOnly && hasContextLimit) return provider;
 			const baseUrl = p.baseUrl || p.baseURL || "http://127.0.0.1:11434";
-			const models = await listOllamaModels({ baseUrl, signal }).catch(() => []);
+			const models = await listOllamaModelsCached({ baseUrl, signal }).catch(() => []);
 			const match = models.find((m) => m.name === p.model || m.model === p.model);
-			if (match?.contextLength) {
-				return { ...p, contextLength: match.contextLength };
+			if (!match) return provider;
+			const enriched = { ...p };
+			if (!hasContextLimit && match.contextLength) {
+				enriched.contextLength = match.contextLength;
 			}
+			if (!contextOnly && Array.isArray(match.capabilities) && match.capabilities.length) {
+				const semantic = ollamaCapabilitiesToSemantic(match.capabilities);
+				// Lo declarado por el host manda; lo detectado completa.
+				const declared = p.capabilities?.media?.supportedMedia ?? p.media?.supportedMedia;
+				if (!Array.isArray(declared)) {
+					enriched.capabilities = {
+						...enriched.capabilities,
+						media: {
+							...enriched.capabilities?.media,
+							supportedMedia: semantic.media,
+						},
+					};
+				}
+				enriched.detectedCapabilities = {
+					source: "ollama-tags",
+					capabilities: match.capabilities,
+					...semantic,
+				};
+				// Solo completa el runtime del host cuando este no lo definió.
+				if (!isPlainObject(enriched.runtime)) {
+					enriched.runtime = {
+						...(semantic.thinking == null ? {} : {}),
+						tools: {
+							...enriched.runtime?.tools,
+							...(semantic.nativeToolCall != null ? { nativeToolCall: semantic.nativeToolCall } : {}),
+						},
+					};
+				} else if (!isPlainObject(enriched.runtime.tools) || enriched.runtime.tools.nativeToolCall == null) {
+					enriched.runtime = {
+						...enriched.runtime,
+						tools: {
+							...enriched.runtime.tools,
+							...(semantic.nativeToolCall != null ? { nativeToolCall: semantic.nativeToolCall } : {}),
+						},
+					};
+				}
+			}
+			return enriched;
 		}
 	} catch {}
 	return provider;
@@ -280,6 +389,9 @@ const normalizeMessageList = (input) => {
 				role: value.role,
 				content: value.content ?? value.text ?? "",
 				...(value.name ? { name: value.name } : {}),
+				// H16: preservar la forma tool del historial crudo del host.
+				...(value.tool_call_id != null ? { tool_call_id: value.tool_call_id } : {}),
+				...(Array.isArray(value.tool_calls) && value.tool_calls.length ? { tool_calls: value.tool_calls } : {}),
 			});
 		}
 	}
@@ -407,13 +519,20 @@ const trimDocumentForTool = (document, maxChars = 20000) => ({
  * @param {Array<object>} [options.attachments] `{kind, data, mimeType, name}` items. Kinds: image, audio, video, document, file.
  * @param {object} [options.media] Media options: `{maxFrames, frameWidth, timeoutMs, language, onError, stt}`. Native audio/video is declared on `provider.media` / `provider.capabilities.media`.
  * @param {object} [options.config] Effective config override; STT is read from `stt` or `media.stt`.
+ *   The provider is enriched before the turn with what the server reports about
+ *   the model (Ollama `/api/tags`, cached): real `contextLength`, media
+ *   capabilities and native tool calling (`withDetectedCapabilities()`).
  * @param {object} [options.configOptions] Options forwarded to `loadEffectiveConfig()` when `config` is absent.
  * @param {object} [options.tools] `{ web_search: true, read_document: true, [custom]: {...} }`.
  * @param {object} [options.toolHandlers] Extra local tool handlers (same shape as ia.js).
  * @param {Function} [options.documentResolver] Optional `async ({name,id}) => document` for `read_document`.
  * @param {Array<object>} [options.mcpServers]
  * @param {Function} [options.approveToolCall] Approval hook for the tools of untrusted MCP servers.
- * @param {boolean|"auto"|"always"} [options.preSearch] Deterministic web search before the model.
+ * @param {boolean|"auto"|"always"} [options.preSearch="auto"] Deterministic web
+ *   search before the model. With `"auto"`, when the runtime profile reports
+ *   native tool calling (detected for Ollama via `/api/tags`) the model decides
+ *   through the `web_search` tool and no pre-search runs; otherwise a regex
+ *   pre-search covers weak models. An explicit value always wins.
  * @param {object} [options.webSearch] Options forwarded to `webSearch()` (providers, maxResults...).
  * @param {(options: object) => Promise<object>} [options.webSearchFn] Search injection for tests/CI; receives the merged search config.
  * @param {number} [options.maxToolRounds]
@@ -525,6 +644,11 @@ export const askAgent = async ({
 		});
 	}
 
+	// H3/H14 (docs/AUDIT_2026-12.md): la detección (ventana + capabilities del
+	// modelo) ocurre ANTES de media y del presupuesto web; la caché por URL la
+	// hace barata (H4). El provider efectivo alimenta media, tools y métricas.
+	const effectiveProvider = await withDetectedCapabilities(provider, { signal });
+
 	// Attachments are prepared before any prompt is assembled. When no STT is
 	// configured this returns warnings instead of throwing, and the model still
 	// receives frames/images and an explicit note about the missing transcript.
@@ -532,7 +656,7 @@ export const askAgent = async ({
 		attachments,
 		images,
 		documents,
-		provider,
+		provider: effectiveProvider,
 		stt: media?.stt,
 		config,
 		configOptions,
@@ -716,8 +840,18 @@ export const askAgent = async ({
 
 	const lastUserText = getLastUserText(conversation);
 	const webAllowed = resolveToolCapability("web_search", caps).allowed;
+	// P1 (docs/AUDIT_2026-12.md): cuando el perfil del modelo reporta tool
+	// calling nativo, el default "auto" deja paso al MODELO (web_search como
+	// tool real); el pre-search determinista queda como red de seguridad para
+	// perfiles sin tools o cuando el host no lo fuerza. Un `preSearch`
+	// explícito del host siempre gana.
+	const reportedNativeToolCall = runtimeProfile?.tools?.nativeToolCall
+		?? (isPlainObject(effectiveProvider) ? effectiveProvider?.runtime?.tools?.nativeToolCall : undefined);
+	const effectivePreSearch = (preSearch === "auto" && wantsWebTool && reportedNativeToolCall === true)
+		? false
+		: preSearch;
 	const shouldPreSearch = shouldRunPreSearch({
-		preSearch,
+		preSearch: effectivePreSearch,
 		lastUserText,
 		webAllowed,
 		webSearchConfig: configuredTools.web_search,
@@ -757,7 +891,9 @@ export const askAgent = async ({
 	let webToolBudgetChars = Number.isFinite(configuredWebChars) && configuredWebChars > 0
 		? configuredWebChars
 		: DEFAULT_MAX_INJECTED_CONTEXT_CHARS;
-	const webContextLimit = resolveContextLimit(providerObject);
+	// H3: el presupuesto usa el provider ENRIQUECIDO (ventana real de Ollama)
+	// y el fallback conservador por familia (H2).
+	const webContextLimit = resolveEffectiveContextLimit(effectiveProvider);
 	if (webContextLimit) {
 		const promptTokens = estimateMessagesTokens(promptMessages);
 		const freeTokens = Math.max(0, webContextLimit - promptTokens);
@@ -1007,7 +1143,7 @@ export const askAgent = async ({
 	}
 
 	// Best-effort: enrich Ollama provider with model context length for metrics.
-	const effectiveProvider = await withResolvedContextLimit(provider, { signal });
+	// (La detección ya ocurrió al inicio del turno: H3.)
 
 	// Compactación opcional del historial. Se decide ANTES de la llamada para
 	// que el proveedor reciba realmente menos mensajes (no solo un diagnóstico).
@@ -1017,7 +1153,8 @@ export const askAgent = async ({
 		const thresholdPercent = Number(
 			compactConfig.thresholdPercent ?? compactionThresholdPercent ?? 25,
 		);
-		const contextLimit = resolveContextLimit(effectiveProvider);
+		// H2: fallback conservador por familia; sin límite conocido no hay disparo.
+		const contextLimit = resolveEffectiveContextLimit(effectiveProvider);
 		const estimatedTokens = estimateMessagesTokens(promptMessages);
 		const usedPercent = contextLimit ? (estimatedTokens / contextLimit) * 100 : 0;
 
@@ -1221,46 +1358,24 @@ export const askAgent = async ({
 		extra.compaction = compactionInfo;
 	}
 
-	if (!includeDiagnostics) {
-		return {
-			text,
-			usedWeb: finalUsedWeb,
-			webQuery: finalWebQuery,
-			webResults: finalWebResults,
-			webSource: finalWebSource,
-			webErrors: finalWebErrors,
-			documents: documentResults.map((document) => ({
-				kind: document.kind,
-				fileName: document.fileName,
-				chars: document.chars,
-				pages: document.pages,
-				truncated: document.truncated,
-			})),
-			media: mediaContext.media,
-			toolExecutions: toolExecutionsRaw.map((execution) => ({
-				tool: execution.toolName,
-				server: execution.serverName,
-				ok: !execution.isError,
-				deduplicated: Boolean(execution.deduplicated),
-				viaTextFallback: Boolean(execution.viaTextFallback),
-			})),
-			hasTools,
-			mode: effectiveMode,
-			usage: usageInfo,
-			injectedContextChars,
-			injectedContext: injectedBreakdown,
-			...extra,
-		};
-	}
-
-	return {
+	// U1 (docs/AUDIT_2026-12.md): un solo envelope; los diagnostics son un
+	// extra condicional, no dos copias del objeto.
+	const envelope = {
 		text,
 		usedWeb: finalUsedWeb,
 		webQuery: finalWebQuery,
 		webResults: finalWebResults,
 		webSource: finalWebSource,
 		webErrors: finalWebErrors,
-		documents: documentResults,
+		documents: includeDiagnostics
+			? documentResults
+			: documentResults.map((document) => ({
+				kind: document.kind,
+				fileName: document.fileName,
+				chars: document.chars,
+				pages: document.pages,
+				truncated: document.truncated,
+			})),
 		media: mediaContext.media,
 		toolExecutions: toolExecutionsRaw.map((execution) => ({
 			tool: execution.toolName,
@@ -1274,9 +1389,10 @@ export const askAgent = async ({
 		usage: usageInfo,
 		injectedContextChars,
 		injectedContext: injectedBreakdown,
-		diagnostics,
+		...(includeDiagnostics ? { diagnostics } : {}),
 		...extra,
 	};
+	return envelope;
 };
 
 /**

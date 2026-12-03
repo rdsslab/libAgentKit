@@ -336,6 +336,17 @@ export async function enhancedAskAgent(options = {}) {
   if (requireSelfContainedEfectivo && taskTypeEfectivo === "web" && !validadores.web) {
     validadores.web = validateSelfContainedWeb;
   }
+  // U8 (docs/AUDIT_2026-12.md): los dos validadores web exigen políticas
+  // OPUESTAS (webTriad exige CSS/JS en archivos separados; self-contained
+  // exige TODO inline). Juntos son un bucle de corrección imposible; el modo
+  // self-contained gana y los del triad se retiran con nota.
+  if (validadores.web === validateSelfContainedWeb
+    && (validadores.html || validadores.css || validadores.js)) {
+    delete validadores.html;
+    delete validadores.css;
+    delete validadores.js;
+    mejorasAplicadas.push("web_validators:self_contained_overrides_triad");
+  }
 
   const resolvedMaxSteps = resolveMaxSteps(maxSteps);
   const stepPrompt = decomposeIntoTasks
