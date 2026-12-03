@@ -26,7 +26,7 @@ import {
 const BASE_URL = process.env.AGENT_BASE_URL ?? "http://localhost:11434";
 const MODEL = process.env.AGENT_MODEL ?? "lfm3-omni:2b";
 const VIDEO = process.env.AGENT_VIDEO
-  ?? new URL("./document_4907030934890481735.mp4", import.meta.url);
+  ?? new URL("./video.mp4", import.meta.url);
 const NOMBRE_VIDEO = basename(
   decodeURIComponent(typeof VIDEO === "string" ? VIDEO : VIDEO.pathname),
 );

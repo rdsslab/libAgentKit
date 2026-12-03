@@ -297,5 +297,6 @@ For a reproducible agent run:
 
 - [`README.md`](../README.md) — install, feature tour and longer examples.
 - [`CHANGELOG.md`](../CHANGELOG.md) — behavioral changes and compatibility notes.
-- [`tests/e2e/07-web-search/README.md`](../tests/e2e/07-web-search/README.md) — web-search fixtures and runs.
+- [`docs/AUDIT_2026-12.md`](../docs/AUDIT_2026-12.md) — audit findings, fixes and
+  effectiveness measurements.
 - [`graphify-out/GRAPH_REPORT.md`](../graphify-out/GRAPH_REPORT.md) — code map and god nodes.

@@ -317,7 +317,7 @@ const answer = await askAgent({
 Streaming sends headers immediately, so the 300 s limit no longer applies.
 Passing `think: false` is a provider-specific example: the harness never infers
 it from the model name. Use a runtime profile (below) to declare the limitation
-once. `tests/e2e/run_landing_comparison.mjs` uses both settings.
+once.
 
 ## Stateful sessions
 
@@ -410,7 +410,7 @@ node tools/profile-model.mjs \
   --model=lfm3-omni:2b \
   --provider=ollama-native \
   --base-url=http://127.0.0.1:11434 \
-  --output=tests/e2e/resultados_por_modelo/perfiles/lfm3.json
+  --output=perfiles/lfm3.json
 ```
 
 Optional flags: `--probes=reasoning,json,instruction,tools,web,code,context`,
@@ -434,7 +434,7 @@ import { askAgent, parseRuntimeProfile } from "@rdsslab/agentkit";
 import { readFile } from "node:fs/promises";
 
 const runtimeProfile = parseRuntimeProfile(
-  await readFile("tests/e2e/resultados_por_modelo/perfiles/lfm3.json", "utf8"),
+  await readFile("perfiles/lfm3.json", "utf8"),
 );
 
 const answer = await askAgent({
@@ -735,87 +735,42 @@ createModelRegistry(myMeasuredEntries).recommend({ taskType: "web" });
 - `MODEL_RECOMMENDATIONS` is the built-in baseline only; `createModelRegistry()`
   ranks measurements supplied by the host.
 
-### Canonical E2E runner
+### Quality options of `enhancedAskAgent()`
 
-`node tests/e2e/run_canonical.mjs --suite=local` runs the full six-prueba suite.
-Targets are injectable (`--targets=modelo@http://url[@local|remoto]` or
-`--base-url=`); `--repeat=N`, `--temperature=X` and `--run-id=id` produce a
-median with min–max ranges plus one artefact directory per run. Custom memory
-checks come from `--memory-checks=archivo.mjs`. The three-model comparison with
-before/after attribution of harness vs model failures is in
-[`MEJORAS_HARNESS_FINAL.md`](MEJORAS_HARNESS_FINAL.md) §12.7; the two-run
-validation of `lfm3-omni:2b` is in
-[`tests/e2e/RESUMEN_LFM3_FINAL__final.md`](tests/e2e/RESUMEN_LFM3_FINAL__final.md).
+The E2E runner scripts that used these options (`tests/e2e/run_canonical.mjs` and
+companions) were removed from this repository; the same capabilities are
+available directly on `enhancedAskAgent()`:
 
-Deterministic repairs are applied to code answers before scoring: unclosed
-Markdown fences (including two consecutive openings), trailing `console.log` /
-`print` examples, repeated tails and incomplete declarations. Embedded
-`<style>` / `<script>` is scored even when the model cut the closing tag; P06
-reports `cssTruncado` / `jsTruncado` so partial credit is not mistaken for a
-complete file. `validateLandingWiring()` accepts ID, class, tag and attribute
-selectors.
+- `requireSelfContained` applies `validateSelfContainedWeb()` to web answers:
+  relative `style.css` / `script.js`, remote `url(...)` and absolute URLs are
+  reported as dependencies; the inline SVG namespace is not. It overrides the
+  `webTriad` validators when both are requested (they demand opposite file
+  layouts).
+- `continueWebTruncation` resumes a truncated HTML answer **once** with
+  `maxContinuationTokens` (default 3072). The raw answer stays as evidence and
+  every join repair is recorded in `webContinuation.repairs`.
+- `decomposeIntoTasks` enables step decomposition; `maxSteps` caps the plan
+  (default 8) and `showSteps` makes it visible. Use `showSteps` only for
+  reasoning or chat: code/web validators expect a clean answer.
+- `profileWebStrategy` derives web generation, single-file validation and
+  bounded continuation from the profile measurements (threshold configurable
+  with `resolveWebStrategy(profile, { maxDurationMs })`, default 120000 ms). It
+  requires a `runtimeProfile`; map `hiddenReasoning` to the provider wire field
+  with the `ollama-native` adapter when needed.
 
-Two opt-in capabilities make a scoring change auditable without rerunning the
-models:
+`enhancedAskAgent()` exposes `selfContained`, `webContinuation`, `diagnostics`,
+`appliedImprovements` and `attempts` (English aliases of the legacy Spanish
+fields), plus `usage.timing.{loadDurationMs,promptEvalDurationMs,evalDurationMs}`
+and `streamedOutput.truncatedBy` (`"tokens"` or `"transport"`). A `taskType`
+hint selects the semantic reasoning default from the runtime profile; adapters
+map it to their own wire field. Deterministic repairs (unclosed fences, trailing
+`console.log` / `print` examples, repeated tails, incomplete declarations) are
+applied to code answers before scoring, and `<style>` / `<script>` wrappers are
+unwrapped so a cut closing tag is not mistaken for a missing file.
 
-- `--replay=dir[,dir...]` re-scores saved `resultados.json` with the current
-  rules. It does not call a provider or use the network; it writes
-  `RESUMEN_REPLAY__<runid>.md` and `resumen_replay_<runid>.json`.
-- `--retry-truncation` gives a code answer one retry at `2× maxTokens` (capped
-  at 8192) when the provider or `detectarTruncamiento()` reports a cut. It is
-  off by default so baselines stay comparable, each attempt has its own
-  timeout, and the injectable `debeReintentarPorTruncamiento()` helper keeps the
-  policy bounded (first attempt only, requires signals).
-- `--decompose-steps` enables step decomposition in the quality run;
-  `--max-steps=N` caps the plan (default 8) and `--show-steps` makes it visible.
-  All three are off by default and recorded in `metadata` and the Markdown
-  summary, so baselines remain unchanged. Use `--show-steps` only for reasoning
-  or chat: code/web validators expect a clean answer.
-- `--require-self-contained` applies `validateSelfContainedWeb()` to the landing
-  test: relative `style.css` / `script.js`, remote `url(...)` and absolute URLs
-  are reported as dependencies; inline SVG namespace is not. It adds a
-  `SelfContained` column and is off by default.
-- `--continue-web` resumes a truncated HTML answer **once** with
-  `--max-continuation-tokens=N` (default 3072). The raw answer stays as
-  evidence and every join repair is recorded in `webContinuation.repairs`.
-  Both flags are opt-in because a continuation cost ~15 minutes in the local
-  Qwen comparison.
-- `--profile=<json>` loads a saved runtime profile into every request and
-  `--task-scoped-guidance` filters its guidance by task type. Both are off by
-  default. `--only=P06` restricts a local run to the landing page.
-- `--profile-web-strategy` derives web generation, single-file validation and
-  bounded continuation from the profile measurements. Its threshold is
-  configurable with `--profile-web-strategy-max-duration-ms=N` (alias:
-  `--web-strategy-max-duration-ms=N`), default 120000 ms. It requires
-  `--profile=<json>`. Example for a slow profile:
-
-  ```bash
-  node tests/e2e/run_canonical.mjs --suite=local --targets=qwen3.5:4b@http://localhost:11434@local \
-    --only=P06 --provider=ollama-native \
-    --profile=tests/e2e/resultados_por_modelo/perfiles/qwen3.5_4b.json \
-    --profile-web-strategy --run-id=web-strategy-qwen-p06
-  ```
-
-  The `ollama-native` adapter is needed here so the profile's semantic
-  `hiddenReasoning` is mapped to `think: false`; the OpenAI-compatible adapter
-  does not translate that field.
-
-Programmatically, `enhancedAskAgent()` accepts `requireSelfContained`,
-`continueWebTruncation`, `maxContinuationTokens` and `profileWebStrategy`, and exposes
-`selfContained`, `webContinuation`, `diagnostics`, `appliedImprovements` and
-`attempts` (English aliases of the legacy Spanish fields). Usage diagnostics
-include `usage.timing.{loadDurationMs,promptEvalDurationMs,evalDurationMs}` and
-`streamedOutput.truncatedBy` (`"tokens"` or `"transport"`). A `taskType` hint
-selects the semantic reasoning default from the runtime profile; adapters map it
-to their own wire field. See
-[`tests/e2e/RESUMEN_MEJORAS_MEDICION.md`](tests/e2e/RESUMEN_MEJORAS_MEDICION.md)
-for measured replay and artifact results.
-
-Every run writes `diagnostico.json` and a summary section built by
-`buildDiagnostico()` / `resumirDiagnostico()`. Failure entries are classified as
-`modelo` or `harness`; `tipo: "accion"` records a deterministic repair applied
-by the harness, not a failure. The three-model attribution and the replay
-evidence are in [`MEJORAS_HARNESS_FINAL.md`](MEJORAS_HARNESS_FINAL.md) §12.7–12.8.
+The audit report (`docs/AUDIT_2026-12.md`) and
+`tests/effectiveness/effectiveness.test.js` carry the measured before/after
+evidence that used to live in the E2E result artifacts.
 
 ## Artifacts
 

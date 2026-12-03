@@ -21,7 +21,7 @@ import { askAgent, getModelConfig } from "../../src/index.js";
 const BASE_URL = process.env.AGENT_BASE_URL ?? "http://localhost:11434";
 const MODEL = process.env.AGENT_MODEL ?? "lfm3-omni:2b";
 const IMAGEN = process.env.AGENT_IMAGE
-  ?? new URL("./vista-aérea-de-quito-el-centro-de-la-ciudad.webp", import.meta.url);
+  ?? new URL("./image.webp", import.meta.url);
 const NOMBRE_IMAGEN = basename(
   decodeURIComponent(typeof IMAGEN === "string" ? IMAGEN : IMAGEN.pathname),
 );
