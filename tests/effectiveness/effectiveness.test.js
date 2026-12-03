@@ -226,19 +226,22 @@ test("H9: una tool alucinada solo se ejecuta como comando si run_command lo perm
 
 	const log2 = [];
 	const provider2 = registerScriptedAdapter("mock-efect-h9b", [{
-		toolCalls: [{ name: "nmap", arguments: {} }],
+		toolCalls: [{ name: "ls", arguments: {} }],
 		finalText: "informo",
 	}], log2);
 	const terminal = createTerminalTool({ allowedBinaries: ["uname"] });
 	const result2 = await askAgent({
 		provider: { provider: provider2 },
-		messages: [{ role: "user", content: "escanea" }],
+		messages: [{ role: "user", content: "lista archivos" }],
 		tools: { run_command: terminal },
 		capabilities: { terminal: true },
 		includeDiagnostics: true,
 	});
 	const raw2 = log2.find((e) => e.toolExecutions)?.toolExecutions?.[0];
-	measure("H9", "terminal oficial: reroute permitido pero allowlist decide", raw2?.raw?.error ?? raw2?.raw?.code ?? "?");
+	// `ls` existe en cualquier sistema pero NO está en la allowlist: el reroute
+	// sí se intenta y la barrera real es la allowlist (COMMAND_NOT_ALLOWED),
+	// independientemente de qué binarios tenga instalados la máquina.
+	measure("H9", "terminal oficial: reroute permitido pero allowlist decide", raw2?.raw?.code ?? "?");
 	assert.equal(raw2?.raw?.code, "COMMAND_NOT_ALLOWED", "la allowlist sigue siendo la barrera real");
 });
 
