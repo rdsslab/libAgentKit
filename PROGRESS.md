@@ -2,10 +2,10 @@
 
 ## Current State
 
-- commit: 14ddd4a (working tree: 0.8.1 P0–P4)
+- commit: 7a2a570
 - tests: 309 pass / 0 fail / 9 skipped (318 total)
-- in progress: final review of the 0.8.1 diff
-- next: review diff; commit only when the user asks
+- in progress: none — 0.8.1 listo para revisión
+- next: push only when the user asks
 - blockers: none
 
 ## In Progress
