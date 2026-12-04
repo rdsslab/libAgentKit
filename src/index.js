@@ -28,7 +28,7 @@ export const AGENTKIT_FEATURES = Object.freeze({
 	noAnswerAfterSearchFallback: true,
 	// Auditoría 2026-12 (docs/AUDIT_2026-12.md):
 	modelCapabilityDetection: true,   // H14: capacidades reales de /api/tags gobiernan medios/tools
-	officialDocsRescue: true,         // groundingPolicy.officialDocsRescue: citas de docs oficiales no bloquean
+	officialDocsRescue: true,         // rescate SIN listas: verificación fetch de las citas + hosts/patterns del host (default vacío)
 	validateAnswerSources: true,      // policies.validateAnswerSources: gate completo de citas (placeholder + labels)
 	botHarnessModules: true,          // math-exact, echo-guard, code-completeness, language, speech, web-quality, file-intent, answer-budget
 	providerChangeRedetection: true,  // setProvider() re-detecta capacidades y emite provider_changed
@@ -234,6 +234,7 @@ export {
 export {
 	isOfficialDocUrl,
 	onlyOfficialDocCitations,
+	verifyUnverifiedCitations,
 	techSourcesRelevant,
 	techHowToQuery,
 	enrichWebResults,

@@ -39,6 +39,7 @@ import {
 	validateCandidateEntities,
 	isSourceLikeName,
 	validateAnswerSources,
+	verifyUnverifiedCitations,
 	AgentSession,
 } from "../src/index.js";
 
@@ -91,12 +92,56 @@ test("speech-normalizer: cardinales y numeros a palabras", () => {
 	assert.ok(Array.isArray(chunks) && chunks.length >= 1);
 });
 
-test("web-source-quality: docs oficiales y relevancia técnica", () => {
-	assert.equal(isOfficialDocUrl("https://docs.github.com/es/actions"), true);
-	assert.equal(isOfficialDocUrl("https://blog.example.com/docs"), false);
-	assert.equal(onlyOfficialDocCitations({ invalid: ["https://docs.github.com/x"] }), true);
+test("web-source-quality: politica de dominios la aporta el host (sin listas de fabrica)", () => {
+	// Default vacio: nada es "oficial" sin configuracion.
+	assert.equal(isOfficialDocUrl("https://docs.github.com/es/actions"), false);
+	// La lista la pasa el host.
+	assert.equal(isOfficialDocUrl("https://docs.github.com/es/actions", { hosts: ["docs.github.com"] }), true);
+	assert.equal(isOfficialDocUrl("https://rust-docs.example.com/book", { hosts: ["example.com"] }), true, "subdominios heredan");
+	assert.equal(isOfficialDocUrl("https://blog.example.com/docs", { hosts: ["github.com"] }), false);
+	// Patrones glob sobre la URL completa.
+	assert.equal(isOfficialDocUrl("https://docs.rust-lang.org/book", { patterns: ["https://docs.rust-lang.org/*"] }), true);
+	assert.equal(isOfficialDocUrl("ftp://docs.rust-lang.org/book", { hosts: ["docs.rust-lang.org"] }), false, "protocolo no http(s)");
+	assert.equal(onlyOfficialDocCitations({ invalid: ["https://docs.github.com/x"] }), false, "sin policy no rescata");
+	assert.equal(onlyOfficialDocCitations({ invalid: ["https://docs.github.com/x"] }, { hosts: ["docs.github.com"] }), true);
+	assert.equal(onlyOfficialDocCitations({ invalid: ["https://docs.github.com/x", "https://spam.example/y"] }, { hosts: ["docs.github.com"] }), false);
 	assert.equal(techSourcesRelevant("como uso express en node", [{ title: "Express framework", url: "https://expressjs.com", text: "Express" }]), true);
 	assert.ok(techHowToQuery("como integrar la api de github").includes("github"));
+	assert.ok(!techHowToQuery("como integrar la api de github").includes("site:"), "sin config no hay site: quemado");
+	assert.ok(techHowToQuery("como integrar la api de github", { docsHosts: [{ pattern: "github", host: "docs.github.com" }] }).includes("site:docs.github.com"));
+});
+
+test("web-source-quality: verificacion por fetch (confianza por evidencia)", async () => {
+	const goodPage = "<html><body><p>Noboa es presidente del Ecuador desde 2023 y gano las elecciones.</p></body></html>";
+	const fakeFetchOk = async () => ({ ok: true, headers: { get: () => "text/html; charset=utf-8" }, text: async () => goodPage });
+	const fakeFetch404 = async () => ({ ok: false, status: 404, headers: { get: () => "text/html" }, text: async () => "" });
+	const fakeFetchParking = async () => ({ ok: true, headers: { get: () => "text/html" }, text: async () => "<html><body></body></html>" });
+
+	const ok = await verifyUnverifiedCitations({
+		sourceCheck: { invalid: ["https://docs.ejemplo.ec/presidencia"] },
+		grounding: { unsupported: ["Noboa"] },
+		fetchImpl: fakeFetchOk,
+	});
+	assert.equal(ok.ok, true, "pagina real y pertinente verifica");
+
+	const notFound = await verifyUnverifiedCitations({
+		sourceCheck: { invalid: ["https://inventado.example/x"] },
+		fetchImpl: fakeFetch404,
+	});
+	assert.equal(notFound.ok, false);
+
+	const parking = await verifyUnverifiedCitations({
+		sourceCheck: { invalid: ["https://parking.example/x"] },
+		grounding: { unsupported: ["Noboa"] },
+		fetchImpl: fakeFetchParking,
+	});
+	assert.equal(parking.ok, false, "pagina sin contenido ni afirmaciones no verifica");
+
+	const networkDown = await verifyUnverifiedCitations({
+		sourceCheck: { invalid: ["https://x.example/a"] },
+		fetchImpl: async () => { throw new Error("ECONNREFUSED"); },
+	});
+	assert.equal(networkDown.ok, false, "sin red no hay rescate");
 });
 
 test("web-source-quality: enrichWebResults nunca lanza y respeta el limite", async () => {
@@ -168,7 +213,7 @@ test("policies: validateAnswerSources completa migrada", () => {
 	assert.equal(validateAnswerSources("Mira https://real.example/x", []).ok, false);
 });
 
-test("AgentSession: officialDocsRescue acepta citas de documentación oficial", async () => {
+const rescueSession = async (officialDocsRescue, askText) => {
 	const events = [];
 	const provider = { provider: "fake-session", model: "fake-1", contextLength: 100000 };
 	const session = new AgentSession({
@@ -181,47 +226,56 @@ test("AgentSession: officialDocsRescue acepta citas de documentación oficial", 
 			source: "fixture",
 			results: [{ title: "Presidencia", url: "https://www.presidencia.gob.ec/", snippet: "Noboa es presidente." }],
 		}),
-		askAgentFn: async () => ({
-			text: "Guía oficial: [docs](https://docs.github.com/es/actions).",
-		}),
+		askAgentFn: async () => ({ text: askText }),
 		webDecisionPrefilter: true,
-		groundingPolicy: {
-			mode: "block",
-			officialDocsRescue: true,
-			fallback: () => "No verificado con las fuentes disponibles.",
-		},
+		groundingPolicy: { mode: "block", officialDocsRescue, fallback: () => "No verificado con las fuentes disponibles." },
 	});
 	const result = await session.ask("¿quién es el presidente del Ecuador?");
-	assert.equal(result.grounding.officialDocsRescued, true, "el rescate no se aplicó");
+	return { session, events, result };
+};
+
+const fakeDocsFetch = async () => ({
+	ok: true,
+	headers: { get: () => "text/html; charset=utf-8" },
+	text: async () => "<html><body><p>Documentacion oficial: Noboa es presidente del Ecuador.</p></body></html>",
+});
+
+test("AgentSession: officialDocsRescue verifica por fetch la cita rechazada", async () => {
+	const { session, events, result } = await rescueSession(
+		{ verify: true, verifyFetchImpl: fakeDocsFetch },
+		"Guía oficial: [docs](https://docs.github.com/es/actions)."
+	);
+	assert.equal(result.grounding.officialDocsRescued, true, "el rescate por fetch no se aplicó");
 	assert.equal(result.grounding.blocked, false);
-	assert.ok(result.text.includes("docs.github.com"), "la cita oficial sobrevive");
+	assert.ok(result.text.includes("docs.github.com"), "la cita verificada sobrevive");
 	assert.equal(session.history[1].content, result.text);
 	assert.equal(events.find((event) => event.type === "grounding").officialDocsRescued, true);
 });
 
+test("AgentSession: officialDocsRescue con hosts del host-app (sin fetch)", async () => {
+	const { result } = await rescueSession(
+		{ verify: false, hosts: ["docs.github.com"] },
+		"Guía oficial: [docs](https://docs.github.com/es/actions)."
+	);
+	assert.equal(result.grounding.officialDocsRescued, true);
+	assert.equal(result.grounding.blocked, false);
+});
+
 test("AgentSession: sin officialDocsRescue el mismo turno se bloquea (comportamiento previo intacto)", async () => {
-	const provider = { provider: "fake-session", model: "fake-1", contextLength: 100000 };
-	const session = new AgentSession({
-		provider,
-		system: "Asistente de prueba.",
-		config: {},
-		onEvent: () => {},
-		webSearchFn: async () => ({
-			ok: true,
-			source: "fixture",
-			results: [{ title: "Presidencia", url: "https://www.presidencia.gob.ec/", snippet: "Noboa es presidente." }],
-		}),
-		askAgentFn: async () => ({
-			text: "Guía oficial: [docs](https://docs.github.com/es/actions).",
-		}),
-		webDecisionPrefilter: true,
-		groundingPolicy: {
-			mode: "block",
-			fallback: () => "No verificado con las fuentes disponibles.",
-		},
-	});
-	const result = await session.ask("¿quién es el presidente del Ecuador?");
+	const { result } = await rescueSession(
+		undefined,
+		"Guía oficial: [docs](https://docs.github.com/es/actions)."
+	);
 	assert.equal(result.grounding.blocked, true);
 	assert.equal(result.grounding.officialDocsRescued, false);
 	assert.equal(result.text, "No verificado con las fuentes disponibles.");
+});
+
+test("AgentSession: officialDocsRescue con politica vacia nunca rescata (default seguro)", async () => {
+	const { result } = await rescueSession(
+		{ verify: false },
+		"Guía oficial: [docs](https://docs.github.com/es/actions)."
+	);
+	assert.equal(result.grounding.officialDocsRescued, false);
+	assert.equal(result.grounding.blocked, true);
 });

@@ -55,7 +55,7 @@ import {
 	short,
 } from "./policies.js";
 import { webSearch as defaultWebSearch } from "./websearch.js";
-import { onlyOfficialDocCitations } from "./web-source-quality.js";
+import { onlyOfficialDocCitations, verifyUnverifiedCitations } from "./web-source-quality.js";
 import { resolveInjectionBudget } from "./utils/injection-budget.js";
 import {
 	detectHiddenReasoning,
@@ -228,8 +228,11 @@ export class AgentSession {
 	 *   claims and cited URLs BEFORE the answer enters history/memory and
 	 *   replaces unsupported answers with an honest fallback. An object may
 	 *   carry `mode`, `fallback` (string or function), `minConfidence` and
-	 *   `officialDocsRescue` (accept answers whose only unverifiable citations
-	 *   point at official documentation domains). Default: `off`.
+	 *   `officialDocsRescue` (`true` or `{ verify, verifyFetchImpl,
+	 *   verifyTimeoutMs, maxVerifyPages, hosts, patterns }`): rescue answers
+	 *   whose only unverified citations check out by FETCHING the cited pages
+	 *   (default) or against a caller-supplied host/pattern policy. The kit
+	 *   ships no domain lists. Default: `off`.
 	 * @param {"auto"|"model"|"deterministic"} [options.webDecision="auto"] How the
 	 *   turn decides web search. `"auto"` keeps the legacy chain (prefilter →
 	 *   router → regex) EXCEPT when the turn carries the `web_search` tool and
@@ -1635,18 +1638,38 @@ export class AgentSession {
 			const confidenceRank = { low: 0, medium: 1, high: 2 };
 			const evidenceStrongEnough = (confidenceRank[grounding.confidence] ?? 0)
 				>= (confidenceRank[this.minGroundingConfidence] ?? 0);
-			// Rescate nativo de documentación oficial (política v255 del bot de
-			// Telegram): una respuesta correcta no se descarta solo porque citó
-			// docs.github.com / learn.microsoft.com y el snippet de la búsqueda no
-			// listaba ese dominio. Se acepta cuando el grounding factual no está
-			// contradicho y TODAS las citas rechazadas son de documentación
-			// oficial. Con `officialDocsRescue` el host delega aquí la decisión.
-			const officialDocsRescued = this.groundingPolicyMode === "block"
-				&& this.groundingPolicyOptions.officialDocsRescue === true
-				&& searchedTurn
-				&& grounding.ok !== false
-				&& sourceCheck.ok === false
-				&& onlyOfficialDocCitations(sourceCheck);
+			// Rescate de citas no verificables, SIN listas quemadas. La política
+			// sigue el modelo de permisos de los harness (OpenCode/Claude Code):
+			// el kit provee el mecanismo, el host aporta la política por config.
+			// `officialDocsRescue: true | { verify, verifyFetchImpl, verifyTimeoutMs,
+			// maxVerifyPages, hosts, patterns }`:
+			//   1. (default) verify: se descargan las citas rechazadas y se
+			//      comprueba que la página existe y es pertinente a las afirmaciones
+			//      (confianza por evidencia, no por reputación de dominio).
+			//   2. hosts/patterns: lista QUE APORTA EL HOST (default vacío); con
+			//      ella, onlyOfficialDocCitations decide sin red.
+			const rescueRaw = this.groundingPolicyOptions.officialDocsRescue;
+			const rescueConfig = rescueRaw === true ? {} : (isPlainObject(rescueRaw) ? rescueRaw : null);
+			let officialDocsRescued = false;
+			if (this.groundingPolicyMode === "block" && rescueConfig
+				&& searchedTurn && grounding.ok !== false && sourceCheck.ok === false) {
+				if (rescueConfig.verify !== false) {
+					try {
+						const verification = await verifyUnverifiedCitations({
+							sourceCheck,
+							grounding,
+							fetchImpl: typeof rescueConfig.verifyFetchImpl === "function" ? rescueConfig.verifyFetchImpl : undefined,
+							timeoutMs: rescueConfig.verifyTimeoutMs,
+							maxPages: rescueConfig.maxVerifyPages,
+						});
+						officialDocsRescued = verification.ok;
+					} catch {}
+				}
+				if (!officialDocsRescued
+					&& ((rescueConfig.hosts?.length || 0) + (rescueConfig.patterns?.length || 0)) > 0) {
+					officialDocsRescued = onlyOfficialDocCitations(sourceCheck, rescueConfig);
+				}
+			}
 			if (officialDocsRescued && sourceCleaned && originalAnswer) {
 				answer = originalAnswer;
 				if (isPlainObject(finalResult)) finalResult.text = answer;

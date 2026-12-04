@@ -1,6 +1,6 @@
 {
   "name": "@rdsslab/agentkit",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Provider-agnostic agent toolkit - core API only",
   "type": "module",
   "main": "src/index.js",
