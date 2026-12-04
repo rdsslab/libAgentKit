@@ -28,6 +28,9 @@ export const AGENTKIT_FEATURES = Object.freeze({
 	noAnswerAfterSearchFallback: true,
 	// Auditoría 2026-12 (docs/AUDIT_2026-12.md):
 	modelCapabilityDetection: true,   // H14: capacidades reales de /api/tags gobiernan medios/tools
+	officialDocsRescue: true,         // groundingPolicy.officialDocsRescue: citas de docs oficiales no bloquean
+	validateAnswerSources: true,      // policies.validateAnswerSources: gate completo de citas (placeholder + labels)
+	botHarnessModules: true,          // math-exact, echo-guard, code-completeness, language, speech, web-quality, file-intent, answer-budget
 	providerChangeRedetection: true,  // setProvider() re-detecta capacidades y emite provider_changed
 	modelDrivenWebDecision: true,     // P1: el modelo decide la búsqueda con la tool (sin regex)
 	effectiveContextFallback: true,   // H2: ventana conservadora por familia sin contextLength
@@ -58,6 +61,19 @@ export {
 	looksLikeMissingMedia,
 	mergeQuoted,
 	URL_RE,
+	normalizeForCompare,
+	PLACEHOLDER_CITATION_RE,
+	CITATION_LIKE_RE,
+	CANDIDATE_CONTEXT_RE,
+	NAME_STOPWORDS,
+	webSourceEntries,
+	sameHostOrUrl,
+	editDistance,
+	isSourceLikeName,
+	questionEntityTokens,
+	hasBarePlaceholderCitation,
+	validateCandidateEntities,
+	validateAnswerSources,
 } from "./policies.js";
 
 export {
@@ -137,6 +153,20 @@ export {
 	createOllamaTokenCounter,
 } from "./token-counter.js";
 
+// H4/H14 (docs/AUDIT_2026-12.md): capacidad real de modelos Ollama para hosts
+// externos. El bot de Telegram consulta /api/tags y /api/show con su propio
+// cacheo; con estos re-exports puede delegar en el kit (listOllamaModelsCached
+// ya trae TTL 60 s por URL y ollamaCapabilitiesToSemantic mapea vision/audio/
+// tools/thinking a los flags semanticos).
+export {
+	listOllamaModels,
+	listOllamaModelsCached,
+	showOllamaModel,
+	ollamaCapabilitiesToSemantic,
+	clearOllamaModelCache,
+	ollamaModelCacheSize,
+} from "./ollama.js";
+
 export {
 	MemoryStore,
 	resolveEmbeddings,
@@ -152,6 +182,80 @@ export {
 	providerSupportedMedia,
 	resolveSttFromConfig,
 } from "./media-context.js";
+
+// Bloques migrados del harness del bot de Telegram (v258): exact math,
+// anti-eco, completitud de código, idioma/TTS, calidad de fuentes web,
+// intención de archivos y presupuestos de respuesta. Comunes a cualquier
+// host que atienda conversaciones con modelos pequeños.
+export {
+	runCalculateTool,
+	tryMathAnswer,
+	tryMathExplanation,
+	wantsMathSteps,
+	normalizeMathText,
+	normalizeMathExplanationText,
+	formatMathValue,
+	solveLinearEquation,
+	mathTokenize,
+	mathParse,
+	mathEval,
+	runMathProgram,
+} from "./math-exact.js";
+
+export {
+	isMediaInstructionEcho,
+	isMediaMetadataEcho,
+	stripParadoxicalRefusal,
+	stripHarnessEcho,
+	ANSWER_META_RE,
+	MEDIA_ECHO_PHRASES,
+	MEDIA_METADATA_TERMS,
+} from "./utils/echo-guard.js";
+
+export {
+	cssBlocksBalanced,
+	codeCompletionNeeded,
+	looksIncompleteCode,
+} from "./utils/code-completeness.js";
+
+export {
+	langBase,
+	detectTextLanguage,
+} from "./language-detect.js";
+
+export {
+	spanishCardinal,
+	numbersForSpeech,
+	cleanForSpeech,
+	splitSentences,
+	splitForSpeech,
+} from "./speech-normalizer.js";
+
+export {
+	isOfficialDocUrl,
+	onlyOfficialDocCitations,
+	techSourcesRelevant,
+	techHowToQuery,
+	enrichWebResults,
+} from "./web-source-quality.js";
+
+export {
+	FILE_REQUEST_RE,
+	normalizeFileFormat,
+	detectFileRequestFormat,
+	detectAnswerFormat,
+	creationFormat,
+	detectArtifactTurn,
+} from "./file-intent.js";
+
+export {
+	requestedParagraphs,
+	countParagraphs,
+	trimIncompleteTail,
+	repetitionCut,
+	nonContiguousLoop,
+	LOOP_STOPWORDS,
+} from "./answer-budget.js";
 
 export {
 	ARTIFACT_FORMATS,

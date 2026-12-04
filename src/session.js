@@ -55,6 +55,7 @@ import {
 	short,
 } from "./policies.js";
 import { webSearch as defaultWebSearch } from "./websearch.js";
+import { onlyOfficialDocCitations } from "./web-source-quality.js";
 import { resolveInjectionBudget } from "./utils/injection-budget.js";
 import {
 	detectHiddenReasoning,
@@ -226,7 +227,9 @@ export class AgentSession {
 	 * @param {"off"|"block"|object} [options.groundingPolicy] `block` verifies
 	 *   claims and cited URLs BEFORE the answer enters history/memory and
 	 *   replaces unsupported answers with an honest fallback. An object may
-	 *   carry `mode` and `fallback` (string or function). Default: `off`.
+	 *   carry `mode`, `fallback` (string or function), `minConfidence` and
+	 *   `officialDocsRescue` (accept answers whose only unverifiable citations
+	 *   point at official documentation domains). Default: `off`.
 	 * @param {"auto"|"model"|"deterministic"} [options.webDecision="auto"] How the
 	 *   turn decides web search. `"auto"` keeps the legacy chain (prefilter →
 	 *   router → regex) EXCEPT when the turn carries the `web_search` tool and
@@ -1632,7 +1635,24 @@ export class AgentSession {
 			const confidenceRank = { low: 0, medium: 1, high: 2 };
 			const evidenceStrongEnough = (confidenceRank[grounding.confidence] ?? 0)
 				>= (confidenceRank[this.minGroundingConfidence] ?? 0);
+			// Rescate nativo de documentación oficial (política v255 del bot de
+			// Telegram): una respuesta correcta no se descarta solo porque citó
+			// docs.github.com / learn.microsoft.com y el snippet de la búsqueda no
+			// listaba ese dominio. Se acepta cuando el grounding factual no está
+			// contradicho y TODAS las citas rechazadas son de documentación
+			// oficial. Con `officialDocsRescue` el host delega aquí la decisión.
+			const officialDocsRescued = this.groundingPolicyMode === "block"
+				&& this.groundingPolicyOptions.officialDocsRescue === true
+				&& searchedTurn
+				&& grounding.ok !== false
+				&& sourceCheck.ok === false
+				&& onlyOfficialDocCitations(sourceCheck);
+			if (officialDocsRescued && sourceCleaned && originalAnswer) {
+				answer = originalAnswer;
+				if (isPlainObject(finalResult)) finalResult.text = answer;
+			}
 			const shouldBlock = this.groundingPolicyMode === "block" && searchedTurn && evidenceStrongEnough
+				&& !officialDocsRescued
 				&& (grounding.ok === false || (sourceCheck.ok === false && !sourceCleaned));
 			if (shouldBlock) {
 				const fallback = await this.buildGroundingFallback({
@@ -1649,6 +1669,7 @@ export class AgentSession {
 				...grounding,
 				sourceCheck,
 				sourceCleaned,
+				officialDocsRescued,
 				blocked: shouldBlock,
 			};
 			if (!isPlainObject(finalResult)) finalResult = { text: answer };
@@ -1660,6 +1681,7 @@ export class AgentSession {
 				sourceOk: sourceCheck.ok,
 				invalidSources: sourceCheck.invalid,
 				sourceCleaned,
+				officialDocsRescued,
 				blocked: shouldBlock,
 				noAnswerReplaced,
 			};
@@ -1687,6 +1709,7 @@ export class AgentSession {
 					sourceOk: sourceCheck.ok,
 					invalidSources: sourceCheck.invalid,
 					sourceCleaned,
+					officialDocsRescued,
 					blocked: shouldBlock,
 					noAnswerReplaced,
 					preview: short(answer, 240),

@@ -884,3 +884,185 @@ export const prefilterWebDecision = ({ text = "", quotedText = "", maxQueryChars
 	if (!query) return null;
 	return { search: true, query, source: "policy-yes" };
 };
+
+/* ------------------------------------------------------------------ */
+/* Grounding extras (moved from the Telegram bot harness v258).         */
+/* Complement `checkSources`/`checkGrounding`: placeholder citations    */
+/* without a URL, markdown labels naming a real result, and candidate   */
+/* lists whose proper names must be grounded in THIS turn's sources     */
+/* (or come from the user's own question).                              */
+/* ------------------------------------------------------------------ */
+/**
+ * Strong normalizer for substring comparisons (bot harness): lowercases,
+ * strips accents AND punctuation, collapses whitespace. `normalizeForMatch`
+ * keeps punctuation because sentence delimiters matter in prose; this one
+ * exists so invented-name checks compare content only.
+ */
+export const normalizeForCompare = (text) => String(text || "")
+	.toLowerCase()
+	.normalize("NFD")
+	.replace(/[\u0300-\u036f]/g, "")
+	.replace(/[^a-z0-9\s]/g, " ")
+	.replace(/\s+/g, " ")
+	.trim();
+
+export const PLACEHOLDER_CITATION_RE =
+  // v258: `segu[nú]n` nunca matcheaba "según" (la clase caía sobre la vocal
+  // equivocada); la rama entera estaba muerta desde v257.
+  /(?:\b(?:(?:segun|seg[uú]n)|de\s+acuerdo\s+con|con\s+base\s+en|por|en)\s+(?:el|la|los|las|una|un)?\s*(?:enlace|link|fuente|source|sitio|pagina|p[aá]gina|web)\b)|(?:\((?:ver\s+)?(?:el\s+|la\s+)?(?:enlace|link|fuente|source)\))|(?:\[(?:enlace|link|fuente|source)\])/i;
+
+export const CITATION_LIKE_RE =
+  /(?:https?:\/\/|www\.)|(?:\[[^\]]+\]\([^)]+\))|\b(?:segu[nú]n|de\s+acuerdo\s+con|con\s+base\s+en)\b|\b(?:enlace|link|fuente|source)\b/i;
+
+export const CANDIDATE_CONTEXT_RE = /\b(?:candidat[oa]s?|aspirantes?|postulantes?|alcaldes?|alcald[ií]a)\b/i;
+
+export const NAME_STOPWORDS = new Set([
+  'los', 'las', 'la', 'el', 'candidatos', 'candidatas', 'aspirantes', 'postulantes',
+  'alcalde', 'alcaldesa', 'alcaldes', 'alcaldia', 'elecciones', 'son', 'seran',
+  'segun', 'actual', 'para', 'por', 'del', 'los candidatos', 'fuente', 'fuentes',
+  'esto', 'esto es lo que dicen las fuentes', 'web', 'search', 'results', 'link', 'url'
+]);
+
+export function webSourceEntries(results) {
+  const out = [];
+  for (const r of (Array.isArray(results) ? results : [])) {
+    if (!r) continue;
+    const url = String(r.url || r.link || '').trim();
+    const title = String(r.title || '').trim();
+    if (url || title) out.push({ url: url, title: title });
+  }
+  return out;
+}
+
+export function sameHostOrUrl(candidate, sourceUrl) {
+  const a = String(candidate || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '');
+  const b = String(sourceUrl || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '');
+  if (!a || !b) return false;
+  return a === b || b.startsWith(a + '/') || a.startsWith(b + '/');
+}
+
+export function editDistance(a, b) {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(
+        prev[j] + 1,
+        row[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+export function isSourceLikeName(name, sources) {
+  const compact = normalizeForCompare(name).replace(/ /g, '');
+  if (compact.length < 5) return false;
+  for (const r of (Array.isArray(sources) ? sources : [])) {
+    const host = normalizeForCompare(
+      String((r && (r.url || r.link || r.href)) || '')
+        .replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[.\/]/)[0] || ''
+    ).replace(/ /g, '');
+    // Only the domain identifies a source. A city or candidate may appear in a
+    // headline, so matching the whole title would reject real people too.
+    if (host.length >= 5 && (host === compact || editDistance(host, compact) <= 2)) return true;
+  }
+  return false;
+}
+
+export function questionEntityTokens(text) {
+  const raw = String(text || '')
+    .replace(/^[¿¡\s]*(?:(?:por\s+favor|me\s+podr[ií]as)\s+)?(?:busca|buscar|investiga|investigar|averigua|averiguar|dime|consulta)\s+/i, '');
+  const tokens = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .match(/[a-z0-9]{4,}/g) || [];
+  return [...new Set(tokens.filter((t) => !WEB_STOPWORDS.has(t) && !/^\d+$/.test(t)))].slice(0, 6);
+}
+
+export function hasBarePlaceholderCitation(text) {
+  const value = String(text || '');
+  if (/https?:\/\//i.test(value)) return false;
+  // v258: `seg[uú]` cortaba antes de la "n", "según" escapaba.
+  return /\b(?:(?:segun|seg[uú]n)|de acuerdo (?:a|con))\s+(?:(?:el|la|los|las|este|esta)\s+)?(?:enlace|link|fuente|resultado|art[ií]culo|p[aá]gina)\b/i.test(value)
+    || /\b(?:segun|seg[uú]n)\s+(?:este|esta|eso)\b/i.test(value);
+}
+
+export function validateCandidateEntities(text, sources, ownText) {
+  if (!CANDIDATE_CONTEXT_RE.test(String(text || ''))) return { ok: true };
+  const list = Array.isArray(sources) ? sources : [];
+  if (!list.length) return { ok: true };
+  const verified = normalizeForCompare(list.map((r) => [
+    r && (r.title || r.name), r && (r.snippet || r.description || r.text), r && (r.url || r.link || r.href)
+  ].filter(Boolean).join(' ')).join(' '));
+  const own = normalizeForCompare(ownText);
+  for (const line of String(text || '').split('\n')) {
+    if (!CANDIDATE_CONTEXT_RE.test(line)) continue;
+    if (!/[:,]\s*\S/.test(line) && !/\b(?:son|ser[aá]n|incluye|entre)\b/i.test(line)) continue;
+    const names = line.match(/\b[A-ZÁÉÍÓÚÑ][\p{L}]+(?:\s+[A-ZÁÉÍÓÚÑ][\p{L}]+){0,3}/gu) || [];
+    for (const raw of names) {
+      const name = raw.trim();
+      if (NAME_STOPWORDS.has(name.toLowerCase()) || /^[A-ZÁÉÍÓÚÑ]{2,5}$/.test(name)) continue;
+      if (isSourceLikeName(name, list)) {
+        return { ok: false, reason: 'fuente presentada como candidato: ' + name };
+      }
+      const norm = normalizeForCompare(name);
+      if (norm.length >= 4 && !verified.includes(norm) && !own.includes(norm)) {
+        return { ok: false, reason: 'candidato no verificado: ' + name };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Full citation gate (moved from the Telegram bot harness v259).
+ *
+ * Complements `checkSources()` with two things the URL-only check cannot see:
+ *   1. Placeholder citations with no URL at all ("según el enlace", "[fuente]",
+ *      "(ver la fuente)") — the exact shape small models use to sound grounded.
+ *   2. Markdown link LABELS: `[titulo inventado](url-valida)` is rejected when
+ *      the label names nothing in this turn's results (title or host).
+ * Returns `{ ok, reason }`; an empty source list plus any citation is always a
+ * fabrication. Pure and provider-agnostic.
+ *
+ * @param {string} text Model answer.
+ * @param {Array<object>} sources Web results injected in THIS turn.
+ * @returns {{ok: boolean, reason?: string}}
+ */
+export function validateAnswerSources(text, sources) {
+	const answer = String(text || "").trim();
+	if (!answer) return { ok: true };
+	if (PLACEHOLDER_CITATION_RE.test(answer)) {
+		return { ok: false, reason: "cita placeholder sin URL verificada" };
+	}
+	if (!CITATION_LIKE_RE.test(answer)) return { ok: true };
+	const entries = webSourceEntries(sources);
+	if (!entries.length) return { ok: false, reason: "cita sin resultados de busqueda en este turno" };
+
+	const urls = answer.match(/(?:https?:\/\/|www\.)[^\s\])>]+/gi) || [];
+	for (const raw of urls) {
+		const clean = raw.replace(/[.,;:!?]+$/, "");
+		if (!entries.some((entry) => sameHostOrUrl(clean, entry.url))) {
+			return { ok: false, reason: "URL no presente en los resultados: " + short(clean, 80) };
+		}
+	}
+	const mdLabels = [];
+	const mdRe = /\[([^\]]+)\]\(([^)]+)\)/g;
+	let match;
+	while ((match = mdRe.exec(answer)) !== null) mdLabels.push(String(match[1]));
+	for (const label of mdLabels) {
+		const norm = normalizeForCompare(label);
+		if (!norm) continue;
+		const known = entries.some((entry) => {
+			const title = normalizeForCompare(entry.title);
+			const url = normalizeForCompare(
+				String(entry.url || "").replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]
+			);
+			return (title && (title.includes(norm) || norm.includes(title))) || (url && norm.includes(url));
+		});
+		if (!known) return { ok: false, reason: "titulo de cita no verificado: " + short(label, 80) };
+	}
+	return { ok: true };
+}
