@@ -57,6 +57,14 @@ import {
 import { webSearch as defaultWebSearch } from "./websearch.js";
 import { onlyOfficialDocCitations, verifyUnverifiedCitations } from "./web-source-quality.js";
 import { policyConfigFrom } from "./utils/policy-config.js";
+import {
+	createHarnessContext,
+	mergeHarnessContext,
+	harnessSnapshot,
+	restoreHarnessContext,
+	normalizeVerificationResult,
+	renderHarnessPrompt,
+} from "./harness.js";
 import { resolveInjectionBudget } from "./utils/injection-budget.js";
 import {
 	detectHiddenReasoning,
@@ -275,6 +283,14 @@ export class AgentSession {
 		 */
 		onVerifiedHosts,
 		/**
+		 * In-memory harness context (AGENTS.md / PROGRESS.md / feature list /
+		 * DECISIONS.md / verification command equivalents). The kit never reads
+		 * files: the host passes the data and may persist snapshots through
+		 * `onHarnessStateChange`.
+		 */
+		harness = {},
+		onHarnessStateChange,
+		/**
 		 * P1: cómo se decide la búsqueda web.
 		 * - "auto" (default): cadena legacy (prefilter → router → regex), con un
 		 *   cambio: si el turno lleva tool web_search y el modelo tiene tool
@@ -317,6 +333,12 @@ export class AgentSession {
 		// the trust-by-evidence loop: domains that passed fetch verification.
 		this.policyConfig = policyConfigFrom(sessionOptions);
 		this.onVerifiedHosts = typeof onVerifiedHosts === "function" ? onVerifiedHosts : null;
+		// Harness context is host-owned data. No filesystem access happens here;
+		// persistence is delegated to `onHarnessStateChange` when provided.
+		this.harness = createHarnessContext(harness);
+		this.onHarnessStateChange = typeof onHarnessStateChange === "function"
+			? onHarnessStateChange
+			: null;
 		// `minConfidence` avoids discarding an answer when the injected sources
 		// are too thin to support a strong claim. Default keeps legacy behaviour.
 		const requestedConfidence = String(this.groundingPolicyOptions.minConfidence ?? "low").toLowerCase();
@@ -399,6 +421,133 @@ export class AgentSession {
 				config: memory?.config ?? config,
 				configOptions: memory?.configOptions ?? configOptions,
 			});
+	}
+
+	/**
+	 * @returns {object} JSON-serializable harness snapshot.
+	 */
+	harnessState() {
+		return harnessSnapshot(this.harness);
+	}
+
+	/**
+	 * Merges a partial harness update (progress, features, decisions,
+	 * instructions, verification commands) and notifies the host.
+	 *
+	 * @param {object} [patch]
+	 * @returns {object} The new snapshot.
+	 */
+	updateHarness(patch = {}) {
+		this.harness = mergeHarnessContext(this.harness, patch);
+		const snapshot = harnessSnapshot(this.harness);
+		this.emit("harness_state", { harness: snapshot });
+		this.notifyHarnessChange(snapshot);
+		return snapshot;
+	}
+
+	/**
+	 * Stores a verification result and notifies the host. Persistence failures
+	 * never break a turn.
+	 *
+	 * @param {boolean|object} result
+	 * @returns {object} The new snapshot.
+	 */
+	setVerification(result) {
+		const normalized = normalizeVerificationResult(result);
+		this.harness = mergeHarnessContext(this.harness, { verification: { last: normalized } });
+		const snapshot = harnessSnapshot(this.harness);
+		this.emit("verification", { verification: normalized });
+		this.notifyHarnessChange(snapshot);
+		return snapshot;
+	}
+
+	/**
+	 * Runs the host-supplied `harness.verify()` (e.g. `make check`) and records
+	 * the result. Never throws: a failing verifier is reported as `ok: false`.
+	 *
+	 * @returns {Promise<object>}
+	 */
+	async runVerification() {
+		if (typeof this.harness.verify !== "function") {
+			return { skipped: true, reason: "no harness.verify function configured" };
+		}
+		try {
+			const result = await this.harness.verify();
+			this.setVerification(result);
+			return { skipped: false, ...normalizeVerificationResult(result) };
+		} catch (error) {
+			this.setVerification({ ok: false, output: String(error?.message || error) });
+			return { skipped: false, ...normalizeVerificationResult({ ok: false }) };
+		}
+	}
+
+	/**
+	 * @returns {string} Harness block for the system prompt ("" when empty).
+	 */
+	renderHarnessPrompt() {
+		return renderHarnessPrompt(this.harness);
+	}
+
+	/** @param {object} snapshot @returns {void} */
+	notifyHarnessChange(snapshot) {
+		if (typeof this.onHarnessStateChange !== "function") return;
+		try {
+			const result = this.onHarnessStateChange(snapshot);
+			if (result && typeof result.catch === "function") result.catch(() => {});
+		} catch (_error) {
+			// Host persistence must never break the agent loop.
+		}
+	}
+
+	/**
+	 * Serializes the live conversation (history, calibration, harness, memory
+	 * episodes) so a host without a filesystem can persist it wherever it wants.
+	 *
+	 * @returns {object}
+	 */
+	toJSON() {
+		return {
+			version: 1,
+			provider: this.provider,
+			system: this.system,
+			turn: this.turn,
+			history: this.history.map((message) => ({ ...message })),
+			entityHints: [...this.entityHints],
+			calibration: JSON.parse(JSON.stringify(this.calibration)),
+			harness: harnessSnapshot(this.harness),
+			memory: typeof this.memory.toJSON === "function"
+				? this.memory.toJSON()
+				: { episodes: [] },
+		};
+	}
+
+	/**
+	 * Rebuilds a session from `toJSON()`. Pass `verify` to re-attach the
+	 * host-run verification callback (functions do not survive JSON).
+	 *
+	 * @param {object} [snapshot]
+	 * @param {object} [options] Extra AgentSession options / overrides.
+	 * @returns {AgentSession}
+	 */
+	static restore(snapshot = {}, options = {}) {
+		const session = new AgentSession({
+			...options,
+			provider: options.provider ?? snapshot.provider,
+			system: options.system ?? snapshot.system,
+			harness: options.harness ?? restoreHarnessContext(snapshot.harness, { verify: options.verify }),
+		});
+		session.turn = Number(snapshot.turn) || 0;
+		session.history = Array.isArray(snapshot.history)
+			? snapshot.history.map((message) => ({ ...message }))
+			: [];
+		session.entityHints = Array.isArray(snapshot.entityHints) ? [...snapshot.entityHints] : [];
+		if (isPlainObject(snapshot.calibration)) {
+			session.calibration = { ...session.calibration, ...snapshot.calibration };
+		}
+		if (snapshot.memory && typeof session.memory.restore === "function") {
+			session.memory.restore(snapshot.memory);
+		}
+		return session;
 	}
 
 	/**
@@ -846,7 +995,7 @@ export class AgentSession {
 			1000,
 			Math.max(40, finite(this.webDecisionPrefilterOptions.maxQueryChars ?? WEB_DECISION_MAX_QUERY_CHARS, WEB_DECISION_MAX_QUERY_CHARS)),
 		);
-		const decision = prefilterWebDecision({ text, quotedText, maxQueryChars });
+		const decision = prefilterWebDecision({ text, quotedText, maxQueryChars, policyConfig: this.policyConfig });
 		if (!decision) return null;
 		this.emit("web_decision", {
 			...decision,
@@ -1153,6 +1302,7 @@ export class AgentSession {
 			const baseSystem = [
 				this.system,
 				systemOverride,
+				this.renderHarnessPrompt(),
 				resolveRuntimeGuidance(runtimeProfile).system.join("\n\n"),
 			].filter(Boolean).join("\n\n");
 			// Cap web injections to the space actually free in this turn. The
@@ -1440,6 +1590,7 @@ export class AgentSession {
 			const systemParts = [
 				this.system,
 				systemOverride,
+				this.renderHarnessPrompt(),
 				recallSystem,
 				sessionWeb.recap,
 				...(modelDrivenTurn ? [MODEL_WEB_TOOL_GUIDANCE] : []),
@@ -1472,6 +1623,9 @@ export class AgentSession {
 				runtimeProfile,
 				runtimeSignals: { ...this.runtimeSignals },
 				webSearch: effectiveWebOptions,
+				// Host policy hints are a session-level contract: forward them so
+				// askAgent()'s own pre-search uses the same vocabulary.
+				policyConfig: askOptions.policyConfig ?? this.policyConfig,
 				// The session already searched. askAgent() must not do it twice;
 				// tool-calling web_search is still available through its config.
 				preSearch: sessionWeb.attempted ? false : (askOptions.preSearch ?? this.defaults.preSearch),
@@ -1684,6 +1838,7 @@ export class AgentSession {
 							fetchImpl: typeof rescueConfig.verifyFetchImpl === "function" ? rescueConfig.verifyFetchImpl : undefined,
 							timeoutMs: rescueConfig.verifyTimeoutMs,
 							maxPages: rescueConfig.maxVerifyPages,
+							allowPrivateNetwork: rescueConfig.allowPrivateNetwork === true,
 						});
 						officialDocsRescued = verification.ok;
 						// v0.8.1: trust-by-evidence feedback loop — the host may

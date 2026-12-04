@@ -187,10 +187,14 @@ The one library-level exception is media STT: `attachments` of kind `audio`/`vid
 resolve `stt` from effective config (or from an injected `config`/`media.stt`).
 `resolveConfigSecrets()` supports `env:VAR` references there. See `ask5.js`.
 
-## Interactive TUI
+## Interactive TUI (host app)
+
+This package does **not** ship a TUI or a `tui` npm script. The interactive
+client lives in the host app and consumes the `i18n.js` and `clipboard.js`
+helpers from this package. In a host that defines one, a command such as:
 
 ```bash
-npm run tui          # from a real terminal (TTY)
+npm run tui          # host-defined; run from a real terminal (TTY)
 ```
 
 The TUI uses the same `askAgent()` engine as the library; it does not add a second

@@ -425,9 +425,11 @@ export const createTerminalTool = (options = {}) => {
 			}
 
 			const workingDirectory = path.resolve(cwd);
-			const outside = (Array.isArray(allowedRoots) ? allowedRoots : [])
-				.filter(Boolean)
-				.some((root) => !isInsideRoot(workingDirectory, root));
+			// Empty `allowedRoots` means unrestricted. With one or more roots the
+			// cwd must be inside AT LEAST ONE of them (not "inside all").
+			const roots = (Array.isArray(allowedRoots) ? allowedRoots : []).filter(Boolean);
+			const outside = roots.length > 0
+				&& !roots.some((root) => isInsideRoot(workingDirectory, root));
 			if (outside) {
 				audit({
 					command,

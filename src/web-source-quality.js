@@ -17,6 +17,7 @@
 
 import { htmlToText } from './documents.js';
 import { normalizeForCompare } from './policies.js';
+import { isPublicHttpUrl } from './utils/network.js';
 
 // OpenCode-style whole-value wildcard: '*' matches any run, '?' one char.
 const globToRegExp = (pattern) => {
@@ -88,6 +89,8 @@ export function onlyOfficialDocCitations(sourceCheck, options = {}) {
  * @param {Function} [options.fetchImpl] Injectable fetch (default globalThis.fetch).
  * @param {number} [options.timeoutMs=10000]
  * @param {number} [options.maxPages=3]
+ * @param {boolean} [options.allowPrivateNetwork=false] Opt-in for hosts that
+ *   legitimately fetch an internal docs server. Default blocks SSRF targets.
  * @returns {Promise<{ok: boolean, verified: string[], failed: Array<{url: string, reason: string}>}>}
  */
 export async function verifyUnverifiedCitations({
@@ -96,6 +99,7 @@ export async function verifyUnverifiedCitations({
 	fetchImpl,
 	timeoutMs = 10000,
 	maxPages = 3,
+	allowPrivateNetwork = false,
 } = {}) {
 	const invalid = sourceCheck && Array.isArray(sourceCheck.invalid) ? sourceCheck.invalid : [];
 	const verified = [];
@@ -105,6 +109,10 @@ export async function verifyUnverifiedCitations({
 		.map((entity) => normalizeForCompare(entity))
 		.filter((entity) => entity.length >= 3);
 	for (const url of invalid.slice(0, Math.max(1, maxPages))) {
+		if (!allowPrivateNetwork && !isPublicHttpUrl(url)) {
+			failed.push({ url, reason: 'url privada/no permitida (SSRF)' });
+			continue;
+		}
 		try {
 			const res = await fetchPage(url, {
 				headers: { 'User-Agent': 'Mozilla/5.0 (compatible; agentKit/1.0)', 'Accept-Language': 'es' },
@@ -153,7 +161,7 @@ function techSourcesRelevant(question, sources) {
 
 const ENRICH_LIMIT = 3;
 
-export async function enrichWebResults(results, { fetchImpl = globalThis.fetch, timeoutMs = 12000, skipHosts = [] } = {}) {
+export async function enrichWebResults(results, { fetchImpl = globalThis.fetch, timeoutMs = 12000, skipHosts = [], allowPrivateNetwork = false } = {}) {
 	const list = Array.isArray(results) ? results : [];
 	if (!list.length) return list;
 	const picked = list.slice(0, ENRICH_LIMIT);
@@ -170,6 +178,7 @@ export async function enrichWebResults(results, { fetchImpl = globalThis.fetch, 
 	const enriched = await Promise.all(picked.map(async (r) => {
 		const url = String((r && (r.url || r.link || r.href)) || '').trim();
 		if (!/^https?:\/\//i.test(url) || isSkipped(url)) return r;
+		if (!allowPrivateNetwork && !isPublicHttpUrl(url)) return r;
 		try {
 			const res = await fetchPage(url, {
 				headers: { 'User-Agent': 'Mozilla/5.0 (compatible; agentKit/1.0)', 'Accept-Language': 'es' },

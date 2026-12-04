@@ -28,6 +28,7 @@
 
 import { extractDocumentText } from "./documents.js";
 import { prepareMediaContext } from "./media-context.js";
+import { renderHarnessPrompt } from "./harness.js";
 import {
 	cleanWebQuery,
 	formatWebRecap,
@@ -630,6 +631,8 @@ export const askAgent = async ({
 	capabilities,
 	interactive = false,
 	mode = "build",
+	policyConfig,
+	harness,
 	onUserInputRequest,
 	onTextDelta,
 	onThinking,
@@ -695,6 +698,10 @@ export const askAgent = async ({
 	};
 	addSystemPart(system);
 	addSystemPart(providerSystem);
+	// In-memory harness context (instructions/DoD/progress/features/decisions).
+	// It is data supplied by the host; no file is read here. Empty contexts
+	// render an empty string and add nothing.
+	addSystemPart(renderHarnessPrompt(harness));
 	// Profiles produced by the model profiler can carry concrete prompt guidance.
 	// A profile without guidance adds nothing, so the default path is unchanged.
 	// Scoping is opt-in: the default still injects every recorded line.
@@ -855,13 +862,14 @@ export const askAgent = async ({
 		lastUserText,
 		webAllowed,
 		webSearchConfig: configuredTools.web_search,
+		policyConfig,
 	});
 
 	if (shouldPreSearch && lastUserText) {
 		// An explicit query wins; otherwise focus the verbose instruction using
 		// proper nouns from the memory recap supplied by AgentSession.
 		const explicitQuery = typeof webConfig.query === "string" ? webConfig.query.trim() : "";
-		webQuery = explicitQuery || cleanWebQuery(lastUserText, { context: webConfig.context });
+		webQuery = explicitQuery || cleanWebQuery(lastUserText, { context: webConfig.context, policyConfig });
 		const found = await runWebSearch({ ...webConfig, query: webQuery, signal });
 		webResults = found.results || [];
 		webSource = found.source;

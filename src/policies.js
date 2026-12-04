@@ -176,6 +176,8 @@ const isPlainObjectSafe = (value) => value != null && typeof value === "object" 
  * @param {boolean} [options.webAllowed=true] Whether the web capability allows it.
  * @param {object} [options.webSearchConfig] Per-call web options; `query` or
  *   `preSearch: true` forces the search.
+ * @param {object} [options.policyConfig] Injectable policy hints, forwarded to
+ *   `looksLikeWebQuery()` so host-supplied site/intent lists apply here too.
  * @returns {boolean}
  */
 export const shouldRunPreSearch = ({
@@ -183,11 +185,12 @@ export const shouldRunPreSearch = ({
   lastUserText,
   webAllowed = true,
   webSearchConfig = {},
+  policyConfig,
 } = {}) => {
   if (!webAllowed) return false;
   return preSearch === true
     || preSearch === "always"
-    || (preSearch === "auto" && looksLikeWebQuery(lastUserText))
+    || (preSearch === "auto" && looksLikeWebQuery(lastUserText, { policyConfig }))
     || (isPlainObjectSafe(webSearchConfig) && webSearchConfig.preSearch === true);
 };
 

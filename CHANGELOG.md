@@ -18,11 +18,49 @@ project uses [semantic versioning](https://semver.org/).
   Mechanism vocabulary stays as kit defaults (`codeCorrectionMarkers`,
   `taskMarkers`, `languageMarkers`) — the same category as Claude Code's
   built-in read-only command set.
-- **Session propagates `policyConfig`** to `checkGrounding()`, `checkSources()`
-  and the web-decision path (`looksLikeWebQuery`, `pickWebQuery` accepts it).
+- **Session propagates `policyConfig`** to `checkGrounding()`, `checkSources()`,
+  the web-decision path (`looksLikeWebQuery`, `pickWebQuery`,
+  `prefilterWebDecision`) and `askAgent()`/`cleanWebQuery()`. `askAgent()` also
+  accepts `policyConfig` directly, so a caller that skips the session sees the
+  same vocabulary.
+- **`src/ia.js` is now a facade.** The 4.3k-line monolith was split into
+  `src/providers/core.js` (shared helpers/presets), `src/providers/adapters.js`
+  (OpenAI-compatible, Ollama native, Anthropic, Gemini) and
+  `src/providers/mcp.js` (transports + `MCPToolRuntime`). `ia.js` re-exports the
+  public names, so existing imports keep working.
+- **`detectPromptLanguage()`** now falls back to the shared
+  `detectTextLanguage()`, leaving a single linguistic dictionary in the kit.
+
+### Fixed
+
+- **SSRF on model/search-driven fetches.** `verifyUnverifiedCitations()` and
+  `enrichWebResults()` reject loopback, private, link-local, metadata and
+  reserved targets by default; `allowPrivateNetwork: true` (also accepted by
+  `rescueConfig` on the session) is the explicit host opt-in for internal docs.
+  New dependency-free helper: `isPrivateHost()` / `isPublicHttpUrl()`.
+- **`allowedRoots` with several roots.** A cwd only had to be inside *all* of
+  them; it now has to be inside *at least one*. An empty list remains
+  unrestricted.
 
 ### Added
 
+- **Filesystem-free harness context.** `createHarnessContext`,
+  `mergeHarnessContext`, `harnessSnapshot`, `restoreHarnessContext` and
+  `renderHarnessPrompt` turn the process artefacts into data:
+  `AGENTS.md` → `instructions`, `PROGRESS.md` → `state.progress`,
+  `feature_list.json` → `state.features`, `DECISIONS.md` → `state.decisions`
+  and `make check` → `verify()` + `verification`. `AgentSession` accepts
+  `harness`/`onHarnessStateChange` and exposes `harnessState()`,
+  `updateHarness()`, `setVerification()`, `runVerification()`, `toJSON()` and
+  static `restore()`. `askAgent()` accepts the same `harness` object.
+- **`MemoryStore#toJSON()` / `restore()`**, so conversation state round-trips
+  through JSON without a database or filesystem.
+- **Optional `src/harness-file.js`** (`createFileHarnessStore`): the AGENTS/
+  PROGRESS/feature/decisions layout for hosts that do have a filesystem. It is
+  not imported by the core.
+- **Repository harness artifacts**: `AGENTS.md`, `PROGRESS.md`, `Makefile`
+  (`make check`), `feature_list.json`, `DECISIONS.md` and
+  `docs/ARCHITECTURE.md`.
 - **`onVerifiedHosts(hosts)` session callback**: after the official-docs rescue
   verifies citations by FETCH, the kit emits the hostnames that passed so the
   host can persist them (the "Allow always" pattern). The kit stores nothing.
@@ -37,8 +75,11 @@ project uses [semantic versioning](https://semver.org/).
 
 ### Tests
 
-- 297 tests / 288 pass / 0 fail. `tests/helpers/host-policy.js` acts as the
-  test host, injecting the vocabulary the library used to burn in.
+- 318 tests / 309 pass / 0 fail / 9 skipped. `tests/harness-context.test.js`
+  covers the SSRF guard, multi-root terminal policy, `policyConfig`
+  propagation, harness rendering/merge/snapshot/restore, session round-trips
+  and the file store. `tests/helpers/host-policy.js` acts as the test host,
+  injecting the vocabulary the library used to burn in.
 
 ---
 

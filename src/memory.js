@@ -347,6 +347,44 @@ export class MemoryStore {
 		};
 	}
 
+	/**
+	 * JSON-serializable memory state (episodes + vectors) for hosts with no
+	 * filesystem. Embedding config is NOT serialized; restore it via options.
+	 *
+	 * @returns {object}
+	 */
+	toJSON() {
+		return {
+			mode: this.mode,
+			topK: this.topK,
+			budget: this.budget,
+			episodes: this.episodes.map((episode) => JSON.parse(JSON.stringify(episode))),
+			vectors: this.vectors.map((vector) => (Array.isArray(vector) ? [...vector] : null)),
+		};
+	}
+
+	/**
+	 * Restores the rows produced by `toJSON()`.
+	 *
+	 * @param {object} [state]
+	 * @returns {void}
+	 */
+	restore(state = {}) {
+		if (!isPlainObject(state)) return;
+		if (Array.isArray(state.episodes)) {
+			this.episodes = state.episodes.map((episode) => JSON.parse(JSON.stringify(episode)));
+		}
+		if (Array.isArray(state.vectors)) {
+			this.vectors = state.vectors.map((vector) => (Array.isArray(vector) ? [...vector] : null));
+		}
+		const mode = String(state.mode || "").toLowerCase();
+		if (["lexical", "embeddings", "hybrid"].includes(mode)) this.mode = mode;
+		const topK = Number(state.topK);
+		if (Number.isFinite(topK) && topK > 0) this.topK = Math.floor(topK);
+		const budget = Number(state.budget);
+		if (Number.isFinite(budget) && budget > 0) this.budget = Math.floor(budget);
+	}
+
 	/** @param {object} episode @returns {string} User and assistant text joined. */
 	episodeText(episode) {
 		return [episode?.content, episode?.next?.content].filter(Boolean).join("\n");

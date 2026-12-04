@@ -63,7 +63,7 @@ export const DEFAULT_POLICY_CONFIG = Object.freeze({
 			"crear", "devuelve", "devolver", "resume", "resumir", "explica",
 			"explicar", "analiza", "analizar", "funcio[nó]n", "archivo",
 			"co[dó]digo", "p[aá]gina", "lista", "siguiente", "b[aá]sico",
-			"cl[ií]nica", "veterinaria", "c[oó]mo", "cu[aá]l", "cu[aá]nto",
+			"c[oó]mo", "cu[aá]l", "cu[aá]nto",
 		]),
 		en: Object.freeze([
 			"hello", "please", "thank you", "could you", "can you", "create",
@@ -93,8 +93,8 @@ export const createPolicyConfig = (overrides = {}) => {
 		codeCorrectionMarkers: asList(source.codeCorrectionMarkers ?? DEFAULT_POLICY_CONFIG.codeCorrectionMarkers),
 		taskMarkers: (() => {
 			const sourceTasks = isPlainObject(source.taskMarkers) ? source.taskMarkers : {};
-			// v0.8.1: defaults are empty, so host families must survive the merge
-			// (iterate BOTH key sets; a defaults-only loop would drop them).
+			// Merge mechanism defaults with host families: iterate BOTH key sets so
+			// a host can add new families without dropping the kit vocabulary.
 			const names = new Set([
 				...Object.keys(DEFAULT_POLICY_CONFIG.taskMarkers),
 				...Object.keys(sourceTasks),

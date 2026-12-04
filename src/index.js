@@ -389,6 +389,21 @@ export {
 } from "./utils/policy-config.js";
 
 export {
+	isPrivateHost,
+	isPublicHttpUrl,
+} from "./utils/network.js";
+
+export {
+	HARNESS_FEATURE_STATUSES,
+	createHarnessContext,
+	mergeHarnessContext,
+	harnessSnapshot,
+	restoreHarnessContext,
+	normalizeVerificationResult,
+	renderHarnessPrompt,
+} from "./harness.js";
+
+export {
 	validateSelfContainedWeb,
 } from "./utils/web-self-contained.js";
 

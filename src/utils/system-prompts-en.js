@@ -13,6 +13,7 @@
  */
 
 import { policyConfigFrom, termsPattern } from "./policy-config.js";
+import { detectTextLanguage } from "../language-detect.js";
 
 /**
  * El idioma de la respuesta NO va fijo en el prompt: se añade en
@@ -136,7 +137,10 @@ export function detectPromptLanguage(value, options = {}) {
 
   if (spanish > english) return "es";
   if (english > spanish) return "en";
-  return null;
+  // Single source of truth for the vocabulary fallback: the shared
+  // `detectTextLanguage()` used by the rest of the harness. Hosts can still
+  // override the markers above through `policyConfig.languageMarkers`.
+  return detectTextLanguage(texto, null);
 }
 
 /**
