@@ -7,6 +7,41 @@ project uses [semantic versioning](https://semver.org/).
 
 ---
 
+## [0.8.1] - 2026-12-04
+
+### Changed
+
+- **Domain knowledge is config, not code** (aligned with the OpenCode/Claude
+  Code permission models): `namedSites`, `webIntentTerms`, `fileDescriptors`
+  and `genericCapitalized` now ship EMPTY. Hosts supply their own lists via
+  `policyConfig`; missing config means the structural rules only.
+  Mechanism vocabulary stays as kit defaults (`codeCorrectionMarkers`,
+  `taskMarkers`, `languageMarkers`) — the same category as Claude Code's
+  built-in read-only command set.
+- **Session propagates `policyConfig`** to `checkGrounding()`, `checkSources()`
+  and the web-decision path (`looksLikeWebQuery`, `pickWebQuery` accepts it).
+
+### Added
+
+- **`onVerifiedHosts(hosts)` session callback**: after the official-docs rescue
+  verifies citations by FETCH, the kit emits the hostnames that passed so the
+  host can persist them (the "Allow always" pattern). The kit stores nothing.
+- **`techHowToQuery(text, { products })`**: the product/technology list is
+  caller-supplied (regex fragments allowed). Without it no question qualifies
+  as a tech how-to. `docsHosts` unchanged (caller-supplied since 0.8.0).
+- **`enrichWebResults(results, { skipHosts })`**: hosts without useful text are
+  caller-supplied; the burned YouTube skip is gone.
+- **`guidance.lineTags`** in the model profile: tags travel index-aligned with
+  `guidance.system`, so task-scoped guidance needs no phrase re-parsing.
+  `GUIDANCE_LINE_SIGNATURES` (model-family phrases) was removed.
+
+### Tests
+
+- 297 tests / 288 pass / 0 fail. `tests/helpers/host-policy.js` acts as the
+  test host, injecting the vocabulary the library used to burn in.
+
+---
+
 ## [0.6.0] - 2026-12-03
 
 ### Fixed
