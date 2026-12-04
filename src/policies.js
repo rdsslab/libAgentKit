@@ -977,6 +977,23 @@ export function isSourceLikeName(name, sources) {
   return false;
 }
 
+// v0.8.2: dictionary RESTORED — v0.7.0 referenced WEB_STOPWORDS without ever
+// defining it, so questionEntityTokens() threw ReferenceError at call time.
+// Linguistic mechanism vocabulary (like NAME_STOPWORDS): lives in the kit.
+const WEB_STOPWORDS = new Set([
+  'candidato', 'candidatos', 'candidata', 'candidatas', 'aspirantes', 'postulantes',
+  'alcalde', 'alcaldesa', 'alcaldes', 'alcaldia', 'elecciones', 'eleccion', 'comicios',
+  'lista', 'listado', 'nombres', 'nombre', 'quienes', 'cuales', 'buscar', 'busca',
+  'informacion', 'datos', 'actual', 'partido', 'partidos', 'resultados', 'resultado',
+  'internet', 'mundo', 'todos', 'todas', 'para', 'como', 'sobre', 'según', 'segun',
+  'quiero', 'necesito', 'dame', 'buscame', 'verdad', 'nuevos',
+  'extraigas', 'extraer', 'extrae', 'enlace', 'enlaces', 'link', 'links', 'url', 'urls',
+  'mensaje', 'anterior', 'respuesta', 'correcta', 'incorrecta', 'puedo', 'podria', 'podrias',
+  'hacer', 'crear', 'tener', 'tiene', 'tengo', 'desde', 'donde', 'cuando', 'porque',
+  'quien', 'cual', 'esta', 'este', 'esto', 'esas', 'esos', 'aqui', 'alla', 'tambien',
+  'solo', 'quieres', 'decir', 'paso', 'pasos', 'forma', 'manera', 'ayuda', 'favor'
+]);
+
 export function questionEntityTokens(text) {
   const raw = String(text || '')
     .replace(/^[¿¡\s]*(?:(?:por\s+favor|me\s+podr[ií]as)\s+)?(?:busca|buscar|investiga|investigar|averigua|averiguar|dime|consulta)\s+/i, '');

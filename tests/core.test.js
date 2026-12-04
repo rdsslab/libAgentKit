@@ -29,6 +29,7 @@ import {
 	checkGrounding,
 	checkSources,
 	formatHistoryRecap,
+	questionEntityTokens,
 } from "../src/policies.js";
 import { createPolicyConfig } from "../src/utils/policy-config.js";
 import { HOST_POLICY } from "./helpers/host-policy.js";
@@ -152,6 +153,18 @@ test("policies: cleanWebQuery cleans query text", () => {
 	const cleaned = cleanWebQuery("busca el clima en quito por favor");
 	assert.equal(typeof cleaned, "string");
 	assert.ok(cleaned.length > 0);
+});
+
+test("policies: questionEntityTokens filtra stopwords (diccionario restaurado en 0.8.2)", () => {
+	// v0.7.0 referenciaba WEB_STOPWORDS sin definirla: ReferenceError en cada
+	// llamada. El diccionario lingüístico vuelve a vivir en el kit.
+	assert.deepEqual(
+		questionEntityTokens("Busca candidatos a alcalde de quito 2023"),
+		["quito"],
+	);
+	assert.deepEqual(questionEntityTokens("quito quito"), ["quito"], "dedupe");
+	assert.deepEqual(questionEntityTokens("sí uk"), [], "tokens <4 o numéricos fuera");
+	assert.deepEqual(questionEntityTokens(""), []);
 });
 
 test("policies: cleanWebQuery extrae entidades del contexto de memoria", () => {

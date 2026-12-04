@@ -7,6 +7,23 @@ project uses [semantic versioning](https://semver.org/).
 
 ---
 
+## [0.8.2] - 2026-12-04
+
+### Fixed
+
+- **`questionEntityTokens()` threw `ReferenceError: WEB_STOPWORDS is not
+  defined`**: v0.7.0 moved the function into `policies.js` referencing the
+  `WEB_STOPWORDS` dictionary without shipping its definition. Every call
+  failed at runtime (hosts with a local copy never noticed). The linguistic
+  dictionary is restored — it is mechanism vocabulary, like `NAME_STOPWORDS`,
+  so it stays in the kit.
+
+### Tests
+
+- 319 tests / 310 pass / 0 fail (new regression test for the dictionary).
+
+---
+
 ## [0.8.1] - 2026-12-04
 
 ### Changed
