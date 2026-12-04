@@ -7,8 +7,10 @@
  *     real and pertinent to the claims (the primary rescue mechanism).
  *   - `isOfficialDocUrl()` / `onlyOfficialDocCitations()` take the host/pattern
  *     policy FROM THE CALLER (host app config), with an empty default.
- * - techHowToQuery accepts an optional docs-host table from config; without it
- *   no site: filter is added.
+ * - techHowToQuery takes the product/technology list AND the docs-host table
+ *   from config; without products no question qualifies as a tech how-to, and
+ *   without docsHosts no site: filter is added.
+ * - enrichWebResults takes a `skipHosts` table from config (empty default).
  * - enrichWebResults takes a fetchImpl (default globalThis.fetch) and never
  *   throws: failed enrichments return the original row.
  */
@@ -151,14 +153,23 @@ function techSourcesRelevant(question, sources) {
 
 const ENRICH_LIMIT = 3;
 
-export async function enrichWebResults(results, { fetchImpl = globalThis.fetch, timeoutMs = 12000 } = {}) {
+export async function enrichWebResults(results, { fetchImpl = globalThis.fetch, timeoutMs = 12000, skipHosts = [] } = {}) {
 	const list = Array.isArray(results) ? results : [];
 	if (!list.length) return list;
 	const picked = list.slice(0, ENRICH_LIMIT);
 	const fetchPage = typeof fetchImpl === 'function' ? fetchImpl : fetch;
+	// v0.8.1: hosts whose pages carry no useful text (media platforms) come from
+	// the caller. Empty default: nothing is skipped by name.
+	const skips = (Array.isArray(skipHosts) ? skipHosts : []).map((h) => String(h || '').toLowerCase().replace(/^www\./, '').replace(/\/+$/, '')).filter(Boolean);
+	const isSkipped = (url) => {
+		if (!skips.length) return false;
+		let host = '';
+		try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch (_) { return false; }
+		return skips.some((base) => host === base || host.endsWith('.' + base));
+	};
 	const enriched = await Promise.all(picked.map(async (r) => {
 		const url = String((r && (r.url || r.link || r.href)) || '').trim();
-		if (!/^https?:\/\//i.test(url) || /youtube\.com|youtu\.be/i.test(url)) return r;
+		if (!/^https?:\/\//i.test(url) || isSkipped(url)) return r;
 		try {
 			const res = await fetchPage(url, {
 				headers: { 'User-Agent': 'Mozilla/5.0 (compatible; agentKit/1.0)', 'Accept-Language': 'es' },
@@ -183,15 +194,23 @@ const TECH_STOPWORDS = new Set([
   'documentacion', 'oficial', 'site', 'que', 'los', 'las', 'del', 'una', 'con'
 ]);
 
-const TECH_HOWTO_RES = [
-  /\b(?:necesito|necesitas|quiero|como|c[óo]mo|cu[áa]l(?:es)?|pasos?|manera|forma|gu[ií]a)\b/i,
-  /\b(?:acceder|acceso|autenticar|autenticaci[oó]n|integrar|conectar|usar|utilizar|configurar|llamar|obtener|enviar|leer|escribir)\b/i,
-  /\b(?:google|gmail|calendar|calendario|drive|oauth|openid|microsoft|github|gitlab|facebook|instagram|twitter|node(?:\.?js|\s+js)?|javascript|typescript|python|php|java|spring|django|laravel|react|angular|vue|api|sdk|rest|graphql|npm|pip|composer|librer[ií]a|paquete|servicio|token|credenciales|correo)\b/i
-];
+// v0.8.1: only STRUCTURAL heuristics stay in code (need + action verbs). The
+// product/technology list is caller-supplied (`products`, regex fragments
+// allowed); without config no question qualifies as a tech how-to, and the
+// docs-host table stays caller-supplied too (`docsHosts`).
+const TECH_NEED_RE = /\b(?:necesito|necesitas|quiero|como|c[óo]mo|cu[áa]l(?:es)?|pasos?|manera|forma|gu[ií]a)\b/i;
+const TECH_ACTION_RE = /\b(?:acceder|acceso|autenticar|autenticaci[oó]n|integrar|conectar|usar|utilizar|configurar|llamar|obtener|enviar|leer|escribir)\b/i;
 
-export function techHowToQuery(text, { docsHosts = [] } = {}) {
+const productsPattern = (products) => {
+  const values = (Array.isArray(products) ? products : []).map((p) => String(p || '').trim()).filter(Boolean);
+  if (!values.length) return null;
+  try { return new RegExp('\\b(?:' + values.join('|') + ')\\b', 'i'); } catch (_) { return null; }
+};
+
+export function techHowToQuery(text, { docsHosts = [], products = [] } = {}) {
   const raw = String(text || '').trim();
-  if (raw.length > 220 || !TECH_HOWTO_RES.every((re) => re.test(raw))) return '';
+  const productRe = productsPattern(products);
+  if (raw.length > 220 || !TECH_NEED_RE.test(raw) || !TECH_ACTION_RE.test(raw) || !productRe || !productRe.test(raw)) return '';
   if (/\b(?:historial|memoria|recuerdos?|mensajes\s+anteriores)\b/i.test(raw)) return '';
   const cleaned = raw
     .replace(/^[¿¡\s]*(?:dime|di me|expl[ií]came|cu[éé]ntame)\s+(?:que\s+)?/i, '')

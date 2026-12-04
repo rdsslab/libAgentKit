@@ -16,8 +16,13 @@ import {
 	pickWebQuery,
 } from "../src/index.js";
 import { extractBingResults, extractGoogleNewsResults } from "../src/websearch.js";
+import { createPolicyConfig } from "../src/utils/policy-config.js";
+import { HOST_POLICY } from "./helpers/host-policy.js";
 
 const provider = (extra = {}) => ({ provider: "fake-session", model: "fake-1", contextLength: 100000, ...extra });
+
+// v0.8.1: the tests act as a host — the library ships no site/intent lists.
+const HOST_CONFIG = createPolicyConfig(HOST_POLICY);
 
 const makeSession = ({ webSearchFn, askAgentFn, ...options } = {}) => {
 	const events = [];
@@ -33,23 +38,28 @@ const makeSession = ({ webSearchFn, askAgentFn, ...options } = {}) => {
 			if (typeof askAgentFn === "function") return askAgentFn(request, calls.length);
 			return { text: "ok" };
 		},
+		policyConfig: HOST_CONFIG,
 		...options,
 	});
 	return { session, events, calls };
 };
 
 test("policies: sitios nombrados son consultas web, aunque no digan 'internet'", () => {
+	// v0.8.1: namedSites es config del host; sin ella, el sitio no es señal.
+	const policy = { policyConfig: HOST_CONFIG };
 	const text = "Busca en github a edwinspire, y si puedes acceder a su cuenta de LinkedIn extrae todos los datos públicos";
-	assert.equal(looksLikeWebQuery(text), true);
-	assert.equal(isGenericWebInstruction(text), false);
-	assert.equal(pickWebQuery({ ownText: text }), "Github edwinspire Linkedin");
+	assert.equal(looksLikeWebQuery(text, policy), true);
+	assert.equal(isGenericWebInstruction(text, policy), false);
+	assert.equal(pickWebQuery({ ownText: text, ...policy }), "Github edwinspire Linkedin");
 });
 
 test("policies: una instrucción genérica toma la query del mensaje citado", () => {
+	// v0.8.1: la tabla de sitios la aporta el host (helper).
+	const policy = { policyConfig: HOST_CONFIG };
 	const quoted = "Busca en github a edwinspire, y si puedes acceder a su cuenta de LinkedIn extrae todos los datos públicos";
-	assert.equal(isGenericWebInstruction("Busca en internet"), true);
-	assert.equal(pickWebQuery({ ownText: "Busca en internet" }), "");
-	assert.equal(pickWebQuery({ ownText: "Busca en internet", quotedText: quoted }), "Github edwinspire Linkedin");
+	assert.equal(isGenericWebInstruction("Busca en internet", policy), true);
+	assert.equal(pickWebQuery({ ownText: "Busca en internet", ...policy }), "");
+	assert.equal(pickWebQuery({ ownText: "Busca en internet", quotedText: quoted, ...policy }), "Github edwinspire Linkedin");
 });
 
 test("policies: detecta rechazos del modelo para ofrecer reintento", () => {

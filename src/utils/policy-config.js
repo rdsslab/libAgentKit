@@ -1,62 +1,50 @@
 /**
- * Injectable defaults for the deterministic policies.
+ * Injectable policy hints for the deterministic policies.
  *
- * The harness used to carry domain lists (site names, CSS/HTML descriptors,
- * "generic" proper nouns, language markers) inline in `policies.js`. They live
- * here so a host can replace them without forking the library. Every consumer
- * accepts an optional `policyConfig`; when absent, these defaults apply.
+ * v0.8.1 (aligned with OpenCode/Claude Code): the kit ships NO domain lists.
+ * Vendor/site names and intent phrases are CONFIG, not code: those defaults
+ * are EMPTY and hosts supply their own lists (AppVars, config files). What
+ * remains as a kit default is mechanism vocabulary only (technical enums and
+ * linguistic dictionaries), the same category as Claude Code's built-in
+ * read-only command set.
  *
  * These are *hints*, not an allow-list of supported services: an unknown site,
- * language or intent still works through the structural rules.
+ * language or intent still works through the structural rules. Model-guidance
+ * scoping needs no lists at all: tags travel index-aligned with the guidance
+ * lines (see model-profiler `lineTags`).
  */
 
 const isPlainObject = (value) => value != null && typeof value === "object" && !Array.isArray(value);
 const asList = (value) => (Array.isArray(value) ? value.map((item) => String(item)) : []);
 
 export const DEFAULT_POLICY_CONFIG = Object.freeze({
-	/** Sites that a user can name as a destination without saying "search". */
-	namedSites: Object.freeze([
-		"github", "gitlab", "bitbucket", "linkedin", "youtube", "twitter", "x.com",
-		"facebook", "instagram", "tiktok", "stackoverflow", "stackexchange",
-		"wikipedia", "reddit", "npm",
-	]),
+	/** Sites that a user can name as a destination without saying "search".
+	 * DOMAIN KNOWLEDGE — ships empty; the host supplies its own. */
+	namedSites: Object.freeze([]),
 
-	/** Intent nouns kept when turning a verbose instruction into a query. */
-	webIntentTerms: Object.freeze([
-		"altitud", "altura", "parque", "clima", "tiempo", "precios?", "distancia",
-		"poblaci[oó]n", "capital", "pa[ií]s", "monumento", "historia", "horario",
-		"ubicaci[oó]n", "coordenadas", "repositorios?", "perfil", "seguidores",
-		"datos\\s*p[uú]blicos", "presidente", "president", "alcalde", "mayor",
-		"gobernador", "governor", "primer ministro", "prime minister",
-		"campe[oó]n", "ganador", "altitude", "height", "park", "climate",
-		"weather", "prices?", "distance", "population", "country", "monument",
-		"history", "schedule", "location", "coordinates", "repos?", "profile",
-		"followers", "public\\s*data",
-	]),
+	/** Intent nouns kept when turning a verbose instruction into a query.
+	 * DOMAIN KNOWLEDGE — ships empty. */
+	webIntentTerms: Object.freeze([]),
 
-	/** Generic file-name descriptors: noise in a slug, never a search intent. */
-	fileDescriptors: Object.freeze([
-		"vista", "aerea", "imagen", "image", "foto", "fotos", "video", "webp",
-		"jpg", "jpeg", "png", "pdf", "primero", "plano", "centro", "ciudad",
-		"calle", "street", "msg", "turn", "usuario", "bot", "resumen", "memoria",
-	]),
+	/** Generic file-name descriptors: noise in a slug, never a search intent.
+	 * DOMAIN KNOWLEDGE — ships empty. */
+	fileDescriptors: Object.freeze([]),
 
-	/** Capitalized common nouns: formatting artefacts, not invented claims. */
-	genericCapitalized: Object.freeze([
-		"internet", "web", "google", "youtube", "facebook", "instagram", "twitter",
-		"telegram", "whatsapp", "wikipedia", "reddit", "github", "gitlab", "linkedin",
-		"pdf", "json", "txt", "csv", "excel", "word", "usb", "led", "wifi", "cpu",
-		"gpu", "arduino", "raspberry", "linux", "windows", "mac",
-	]),
+	/** Capitalized common nouns: formatting artefacts, not invented claims.
+	 * DOMAIN KNOWLEDGE (brand/site nouns) — ships empty. */
+	genericCapitalized: Object.freeze([]),
 
-	/** Words that mark a correction as *code review*, not a factual dispute. */
+	/** Words that mark a correction as *code review*, not a factual dispute.
+	 * TECHNICAL VOCABULARY (like Claude Code's read-only command set): stays
+	 * as a kit default; hosts may replace it. */
 	codeCorrectionMarkers: Object.freeze([
 		"code", "codigo", "codigo fuente", "script", "funcion", "function", "clase", "class",
 		"syntax", "sintaxis", "bug", "compila", "compile", "tests?", "pruebas?",
 		"archivo", "file", "javascript", "python", "html", "css", "variable",
 	]),
 
-	/** Structural hints for routing a prompt to a system-prompt family. */
+	/** Structural hints for routing a prompt to a system-prompt family.
+	 * TECHNICAL VOCABULARY (format/technology enums) — stays as a kit default. */
 	taskMarkers: Object.freeze({
 		html: Object.freeze(["html", "web page", "webpage", "landing", "page", "p[aá]gina", "formulario", "form"]),
 		css: Object.freeze(["css", "stylesheet", "hoja de estilos", "responsive"]),
@@ -66,7 +54,8 @@ export const DEFAULT_POLICY_CONFIG = Object.freeze({
 		reasoning: Object.freeze(["analiza", "analyze", "razona", "reason", "compara", "compare"]),
 	}),
 
-	/** Function words used only when punctuation gives no evidence. */
+	/** Function words used only when punctuation gives no evidence.
+	 * LINGUISTIC DICTIONARY (like stopwords) — stays as a kit default. */
 	languageMarkers: Object.freeze({
 		es: Object.freeze([
 			"hola", "por favor", "gracias", "podr[ií]as", "puedes", "necesito",
@@ -104,9 +93,15 @@ export const createPolicyConfig = (overrides = {}) => {
 		codeCorrectionMarkers: asList(source.codeCorrectionMarkers ?? DEFAULT_POLICY_CONFIG.codeCorrectionMarkers),
 		taskMarkers: (() => {
 			const sourceTasks = isPlainObject(source.taskMarkers) ? source.taskMarkers : {};
+			// v0.8.1: defaults are empty, so host families must survive the merge
+			// (iterate BOTH key sets; a defaults-only loop would drop them).
+			const names = new Set([
+				...Object.keys(DEFAULT_POLICY_CONFIG.taskMarkers),
+				...Object.keys(sourceTasks),
+			]);
 			const result = {};
-			for (const [name, terms] of Object.entries(DEFAULT_POLICY_CONFIG.taskMarkers)) {
-				result[name] = asList(sourceTasks[name] ?? terms);
+			for (const name of names) {
+				result[name] = asList(sourceTasks[name] ?? DEFAULT_POLICY_CONFIG.taskMarkers[name]);
 			}
 			return Object.freeze(result);
 		})(),

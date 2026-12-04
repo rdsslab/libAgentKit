@@ -219,17 +219,13 @@ const GUIDANCE_TASK_ALIASES = Object.freeze({
 	"web-complex": ["web"],
 });
 
-const GUIDANCE_LINE_SIGNATURES = Object.freeze([
-	{ pattern: /^For short non-reasoning tasks\b/i, tags: ["reasoning", "chat"] },
-	{ pattern: /^When JSON is requested\b/i, tags: ["json"] },
-	{ pattern: /^Follow output constraints exactly\b/i, tags: ["instruction"] },
-	{ pattern: /^Call a provided tool directly\b/i, tags: ["tools"] },
-	{ pattern: /^For web pages\b/i, tags: ["web", "html", "css", "web-js"] },
-	{ pattern: /^For code tasks\b/i, tags: ["code", "js", "javascript"] },
-]);
-
+// v0.8.1: the phrase-signature list is gone. Guidance tags now travel WITH the
+// lines that own them: `guidance.lineTags` (index-aligned with `guidance.system`,
+// emitted by the generator) or the host's explicit `guidance.byTaskType` map.
+// No model-family phrases are matched anywhere in the kit.
 const guidanceTagsForLine = (line, profile) => {
-	const byTaskType = profile?.guidance?.byTaskType;
+	const guidance = isPlainObject(profile?.guidance) ? profile.guidance : {};
+	const byTaskType = guidance.byTaskType;
 	if (isPlainObject(byTaskType)) {
 		const explicit = Object.entries(byTaskType)
 			.filter(([, lines]) => (Array.isArray(lines) ? lines : [lines])
@@ -238,7 +234,10 @@ const guidanceTagsForLine = (line, profile) => {
 			.map(([tag]) => tag);
 		if (explicit.length) return explicit;
 	}
-	return GUIDANCE_LINE_SIGNATURES.find(({ pattern }) => pattern.test(line))?.tags ?? [];
+	const system = Array.isArray(guidance.system) ? guidance.system.map((item) => String(item).trim()) : [];
+	const lineTags = Array.isArray(guidance.lineTags) ? guidance.lineTags : [];
+	const index = system.indexOf(line);
+	return index >= 0 && Array.isArray(lineTags[index]) ? lineTags[index] : [];
 };
 
 const expandGuidanceTags = (taskType) => {

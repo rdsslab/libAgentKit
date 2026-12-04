@@ -69,11 +69,16 @@ test("policies: listas inyectables sustituyen a los defaults", () => {
 	assert.equal(looksLikeWebQuery("busca en myinventedsite", { policyConfig: config }), true);
 	assert.equal(looksLikeWebQuery("busca en github", { policyConfig: config }), false);
 
+	// v0.8.1: sin config NO hay sustantivos protegidos (grounding estricto);
+	// el host recupera el comportamiento antiguo inyectando su lista.
 	const results = [{ title: "Fuente", url: "https://example.org", snippet: "contenido" }];
-	assert.equal(checkGrounding({ text: "Datos de Internet aquí.", webResults: results }).ok, true);
-	const strict = checkGrounding({ text: "Datos de Internet aquí.", webResults: results, policyConfig: config });
-	assert.equal(strict.ok, false);
-	assert.ok(strict.unsupported.includes("Internet"));
+	assert.equal(checkGrounding({ text: "Datos de Internet aquí.", webResults: results }).ok, false);
+	const lenient = checkGrounding({
+		text: "Datos de Internet aquí.",
+		webResults: results,
+		policyConfig: createPolicyConfig({ genericCapitalized: ["internet"] }),
+	});
+	assert.equal(lenient.ok, true);
 });
 
 test("media-context: una imagen no se envía a un adaptador que no la soporta", async () => {

@@ -215,7 +215,14 @@ const buildGuidance = (measurements) => {
 			byTaskType[tag].push(text);
 		}
 	}
-	return { system: entries.map(({ text }) => text), byTaskType };
+	// v0.8.1: `lineTags` is index-aligned with `system` so consumers can scope
+	// guidance by tag WITHOUT re-parsing the line text (the old phrase-signature
+	// mechanism is gone — the tags travel with the lines that own them).
+	return {
+		system: entries.map(({ text }) => text),
+		lineTags: entries.map(({ tags }) => tags),
+		byTaskType,
+	};
 };
 
 const buildProfile = ({ provider, measurements, startedAt }) => {

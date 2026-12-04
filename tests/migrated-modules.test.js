@@ -42,6 +42,8 @@ import {
 	verifyUnverifiedCitations,
 	AgentSession,
 } from "../src/index.js";
+import { createPolicyConfig } from "../src/utils/policy-config.js";
+import { TECH_PRODUCTS } from "./helpers/host-policy.js";
 
 test("math-exact: aritmetica exacta con fracciones", () => {
 	assert.equal(runCalculateTool({ expression: "2+2*3" }).result, "8.");
@@ -106,9 +108,12 @@ test("web-source-quality: politica de dominios la aporta el host (sin listas de 
 	assert.equal(onlyOfficialDocCitations({ invalid: ["https://docs.github.com/x"] }, { hosts: ["docs.github.com"] }), true);
 	assert.equal(onlyOfficialDocCitations({ invalid: ["https://docs.github.com/x", "https://spam.example/y"] }, { hosts: ["docs.github.com"] }), false);
 	assert.equal(techSourcesRelevant("como uso express en node", [{ title: "Express framework", url: "https://expressjs.com", text: "Express" }]), true);
-	assert.ok(techHowToQuery("como integrar la api de github").includes("github"));
-	assert.ok(!techHowToQuery("como integrar la api de github").includes("site:"), "sin config no hay site: quemado");
-	assert.ok(techHowToQuery("como integrar la api de github", { docsHosts: [{ pattern: "github", host: "docs.github.com" }] }).includes("site:docs.github.com"));
+	// v0.8.1: la lista de productos la aporta el host; sin ella no hay how-to.
+	assert.equal(techHowToQuery("como integrar la api de github"), "", "sin products no califica");
+	const howTo = techHowToQuery("como integrar la api de github", { products: TECH_PRODUCTS });
+	assert.ok(howTo.includes("github"));
+	assert.ok(!howTo.includes("site:"), "sin config no hay site: quemado");
+	assert.ok(techHowToQuery("como integrar la api de github", { products: TECH_PRODUCTS, docsHosts: [{ pattern: "github", host: "docs.github.com" }] }).includes("site:docs.github.com"));
 });
 
 test("web-source-quality: verificacion por fetch (confianza por evidencia)", async () => {
@@ -213,7 +218,7 @@ test("policies: validateAnswerSources completa migrada", () => {
 	assert.equal(validateAnswerSources("Mira https://real.example/x", []).ok, false);
 });
 
-const rescueSession = async (officialDocsRescue, askText) => {
+const rescueSession = async (officialDocsRescue, askText, extra = {}) => {
 	const events = [];
 	const provider = { provider: "fake-session", model: "fake-1", contextLength: 100000 };
 	const session = new AgentSession({
@@ -229,6 +234,7 @@ const rescueSession = async (officialDocsRescue, askText) => {
 		askAgentFn: async () => ({ text: askText }),
 		webDecisionPrefilter: true,
 		groundingPolicy: { mode: "block", officialDocsRescue, fallback: () => "No verificado con las fuentes disponibles." },
+		...extra,
 	});
 	const result = await session.ask("¿quién es el presidente del Ecuador?");
 	return { session, events, result };
@@ -278,4 +284,50 @@ test("AgentSession: officialDocsRescue con politica vacia nunca rescata (default
 	);
 	assert.equal(result.grounding.officialDocsRescued, false);
 	assert.equal(result.grounding.blocked, true);
+});
+
+test("AgentSession: onVerifiedHosts emite los dominios que pasaron la verificación fetch", async () => {
+	// v0.8.1: bucle de confianza por evidencia — el host decide persistir.
+	const learned = [];
+	const { result } = await rescueSession(
+		{ verify: true, verifyFetchImpl: fakeDocsFetch },
+		"Guía oficial: [docs](https://docs.github.com/es/actions).",
+		{ onVerifiedHosts: (hosts) => learned.push(...hosts) }
+	);
+	assert.equal(result.grounding.officialDocsRescued, true);
+	assert.deepEqual(learned, ["docs.github.com"]);
+});
+
+test("policy-config: los defaults de conocimiento van vacíos y el host inyecta", () => {
+	// v0.8.1: sin listas de dominios de fábrica (modelo OpenCode/Claude Code).
+	const defaults = createPolicyConfig();
+	assert.deepEqual(defaults.namedSites, []);
+	assert.deepEqual(defaults.webIntentTerms, []);
+	assert.deepEqual(defaults.fileDescriptors, []);
+	assert.deepEqual(defaults.genericCapitalized, []);
+	// El vocabulario de mecanismo sí viaja con el kit (diccionarios/técnicos).
+	assert.ok(defaults.codeCorrectionMarkers.includes("bug"));
+	assert.ok(defaults.taskMarkers.html.includes("html"));
+	// El host sustituye sin tocar el resto.
+	const host = createPolicyConfig({ namedSites: ["misitio"] });
+	assert.deepEqual(host.namedSites, ["misitio"]);
+	assert.ok(host.taskMarkers.html.includes("html"), "las familias default sobreviven al merge");
+	assert.ok(host.taskMarkers.custom === undefined);
+	const hostFamily = createPolicyConfig({ taskMarkers: { custom: ["mimarker"] } });
+	assert.deepEqual(hostFamily.taskMarkers.custom, ["mimarker"]);
+});
+
+test("web-source-quality: enrichWebResults respeta skipHosts del host", async () => {
+	const longText = "<html><body><p>" + "guia completa de integracion con ejemplos detallados y explicaciones paso a paso para desarrolladores que necesitan resultados. ".repeat(3) + "</p></body></html>";
+	const fetchSpy = async () => ({ ok: true, headers: { get: () => "text/html" }, text: async () => longText });
+	const rows = [
+		{ title: "video", url: "https://www.youtube.com/watch?v=x" },
+		{ title: "docs", url: "https://example.com/guia" },
+	];
+	const skipped = await enrichWebResults(rows, { fetchImpl: fetchSpy, skipHosts: ["youtube.com", "youtu.be"] });
+	assert.equal(skipped[0].text, undefined, "youtube se salta por config del host");
+	assert.ok(skipped[1].text && skipped[1].text.length > 120, "example.com se enriquece");
+	// Sin config no se salta nada (default vacío).
+	const none = await enrichWebResults(rows, { fetchImpl: fetchSpy });
+	assert.ok(none[0].text && none[0].text.length > 120, "sin skipHosts nada se excluye");
 });

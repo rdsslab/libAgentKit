@@ -154,14 +154,21 @@ test("runtime-profile: guías filtradas por tarea sin borrar el perfil por defec
   );
   assert.equal(resolveRuntimeGuidance(profile, { taskScoped: true, taskType: "tools" }).suffix, "SUFIJO");
 
-  // Perfiles guardados antes de `byTaskType` siguen siendo filtrables.
-  const legacy = parseRuntimeProfile({
+  // v0.8.1: las etiquetas viajan indexadas con las líneas (`lineTags`); el
+  // re-parsing de frases por familia de modelo ya no existe.
+  const tagged = parseRuntimeProfile({
     source: "probe",
     hiddenReasoning: false,
-    guidance: { system: ["Call a provided tool directly when needed.", "For web pages, return one complete self-contained HTML document."] },
+    guidance: {
+      system: ["Call a provided tool directly when needed.", "For web pages, return one complete self-contained HTML document."],
+      lineTags: [["tools"], ["web", "html", "css", "web-js"]],
+    },
   });
-  assert.deepEqual(resolveRuntimeGuidance(legacy, { taskScoped: true, taskType: "tools" }).system, [
+  assert.deepEqual(resolveRuntimeGuidance(tagged, { taskScoped: true, taskType: "tools" }).system, [
     "Call a provided tool directly when needed.",
+  ]);
+  assert.deepEqual(resolveRuntimeGuidance(tagged, { taskScoped: true, tags: ["web"] }).system, [
+    "For web pages, return one complete self-contained HTML document.",
   ]);
 });
 

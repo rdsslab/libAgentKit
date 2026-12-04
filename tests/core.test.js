@@ -30,6 +30,8 @@ import {
 	checkSources,
 	formatHistoryRecap,
 } from "../src/policies.js";
+import { createPolicyConfig } from "../src/utils/policy-config.js";
+import { HOST_POLICY } from "./helpers/host-policy.js";
 
 test("config: defaultConfig returns valid structure", () => {
 	const cfg = defaultConfig();
@@ -153,22 +155,26 @@ test("policies: cleanWebQuery cleans query text", () => {
 });
 
 test("policies: cleanWebQuery extrae entidades del contexto de memoria", () => {
+	// v0.8.1: las listas de intención/descriptores las aporta el host.
 	const verbose = "Busca en internet datos verificables sobre el lugar que viste en la imagen: altitud de la ciudad y el parque que aparece en primer plano.";
 	const context = "Analiza la imagen de Quito, Ecuador. La imagen es una vista aérea de Quito.";
-	assert.equal(cleanWebQuery("busca el clima en quito por favor"), "el clima en quito");
-	assert.equal(cleanWebQuery(verbose, { context }), "Quito Ecuador altitud parque");
+	const policy = { policyConfig: createPolicyConfig(HOST_POLICY) };
+	assert.equal(cleanWebQuery("busca el clima en quito por favor", policy), "el clima en quito");
+	assert.equal(cleanWebQuery(verbose, { context, ...policy }), "Quito Ecuador altitud parque");
 });
 
 test("policies: la regla estructural descarta andamiaje sin borrar intenciones", () => {
+	// v0.8.1: el host aporta el vocabulario de intención (ver helper).
 	const verbose = "Busca datos verificables sobre el lugar que viste en la imagen: altitud y parque.";
 	const noisyContext = [
 		"MENSAJES ANTIGUOS RECUPERADOS DEL HISTORIAL DEL USUARIO:",
 		'- usuario: Analiza la imagen adjunta "vista-aérea-de-quito-el-centro-de-la-ciudad.webp".',
 		"  bot: Based on the provided aerial view. The image shows a dense city. However, I cannot identify it.",
 	].join("\n");
-	assert.equal(cleanWebQuery(verbose, { context: noisyContext }), "Quito altitud parque");
+	const policy = { policyConfig: createPolicyConfig(HOST_POLICY) };
+	assert.equal(cleanWebQuery(verbose, { context: noisyContext, ...policy }), "Quito altitud parque");
 	// "capital" no está en una lista de stopwords: al abrir frase es intención.
-	assert.equal(cleanWebQuery("¿Cuál es la capital de Ecuador?"), "Ecuador capital");
+	assert.equal(cleanWebQuery("¿Cuál es la capital de Ecuador?", policy), "Ecuador capital");
 });
 
 test("policies: checkGrounding detecta cifras y entidades sin respaldo web", () => {

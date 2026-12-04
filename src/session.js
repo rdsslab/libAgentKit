@@ -56,6 +56,7 @@ import {
 } from "./policies.js";
 import { webSearch as defaultWebSearch } from "./websearch.js";
 import { onlyOfficialDocCitations, verifyUnverifiedCitations } from "./web-source-quality.js";
+import { policyConfigFrom } from "./utils/policy-config.js";
 import { resolveInjectionBudget } from "./utils/injection-budget.js";
 import {
 	detectHiddenReasoning,
@@ -247,7 +248,8 @@ export class AgentSession {
 	 *   Changing the provider/model with `setProvider()` emits `provider_changed`
 	 *   and forces capability re-detection for the next turn.
 	 */
-	constructor({
+	constructor(sessionOptions = {}) {
+		const {
 		provider,
 		system = "",
 		onEvent,
@@ -258,6 +260,20 @@ export class AgentSession {
 		webDecisionWithModel = false,
 		webDecisionPrefilter = false,
 		groundingPolicy = "off",
+		/**
+		 * v0.8.1: host-supplied policy hints for the deterministic policies
+		 * (namedSites, webIntentTerms, fileDescriptors, genericCapitalized,
+		 * codeCorrectionMarkers, taskMarkers, languageMarkers). Empty defaults:
+		 * without config only the structural rules apply.
+		 */
+		policyConfig,
+		/**
+		 * v0.8.1: `(hosts: string[]) => void` — trust-by-evidence feedback.
+		 * Called with the hostnames whose citations PASSED fetch verification,
+		 * so the host can persist them (the "Allow always" pattern) and skip
+		 * re-fetching on later turns. The kit never stores them itself.
+		 */
+		onVerifiedHosts,
 		/**
 		 * P1: cómo se decide la búsqueda web.
 		 * - "auto" (default): cadena legacy (prefilter → router → regex), con un
@@ -276,7 +292,7 @@ export class AgentSession {
 		eventLevel = "full",
 		runtimeProfiling = null,
 		...defaults
-	} = {}) {
+		} = sessionOptions;
 		this.provider = provider;
 		this.system = system;
 		this.onEvent = typeof onEvent === "function" ? onEvent : null;
@@ -296,6 +312,11 @@ export class AgentSession {
 			? (groundingPolicy.mode ?? groundingPolicy.policy)
 			: groundingPolicy) === "block" ? "block" : "off";
 		this.groundingPolicyOptions = isPlainObject(groundingPolicy) ? groundingPolicy : {};
+		// v0.8.1: policy hints are HOST-supplied (empty defaults, like the
+		// permission models of OpenCode/Claude Code). `onVerifiedHosts` closes
+		// the trust-by-evidence loop: domains that passed fetch verification.
+		this.policyConfig = policyConfigFrom(sessionOptions);
+		this.onVerifiedHosts = typeof onVerifiedHosts === "function" ? onVerifiedHosts : null;
 		// `minConfidence` avoids discarding an answer when the injected sources
 		// are too thin to support a strong claim. Default keeps legacy behaviour.
 		const requestedConfidence = String(this.groundingPolicyOptions.minConfidence ?? "low").toLowerCase();
@@ -599,7 +620,7 @@ export class AgentSession {
 		const web = isPlainObject(askOptions.webSearch) ? askOptions.webSearch : {};
 		const wantsWeb = askOptions.preSearch === true
 			|| askOptions.preSearch === "always"
-			|| looksLikeWebQuery(String(text ?? ""))
+			|| looksLikeWebQuery(String(text ?? ""), { policyConfig: this.policyConfig })
 			|| web.preSearch === true;
 		const webChars = wantsWeb ? finite(web.maxInjectedContextChars, 2200) : 0;
 		const docChars = Math.min(4000, Array.isArray(askOptions.documents) ? askOptions.documents.length * 1200 : 0);
@@ -1192,7 +1213,7 @@ export class AgentSession {
 				})
 				: null;
 			const turnDecision = policyDecision ?? modelWebDecision;
-			const deterministicWeb = modelDrivenTurn ? false : looksLikeWebQuery(String(text ?? ""));
+			const deterministicWeb = modelDrivenTurn ? false : looksLikeWebQuery(String(text ?? ""), { policyConfig: this.policyConfig });
 			const decisionQuery = turnDecision?.search === true
 				? String(turnDecision.query || "").trim()
 				: "";
@@ -1361,6 +1382,7 @@ export class AgentSession {
 						ownText: String(text ?? ""),
 						quotedText,
 						context: String(effectiveWebOptions.context || ""),
+						policyConfig: this.policyConfig,
 					});
 				if (query) {
 					sessionWeb.attempted = true;
@@ -1502,6 +1524,7 @@ export class AgentSession {
 						ownText: String(text ?? ""),
 						quotedText,
 						context: String(effectiveWebOptions.context || ""),
+						policyConfig: this.policyConfig,
 					});
 				if (retryQuery) {
 					suggestion = {
@@ -1613,8 +1636,8 @@ export class AgentSession {
 			const groundingResults = sessionWeb.used
 				? sessionWeb.results
 				: (Array.isArray(finalResult?.webResults) ? finalResult.webResults : []);
-			const grounding = checkGrounding({ text: answer, webResults: groundingResults, userText: text });
-			const sourceCheck = checkSources({ text: answer, webResults: groundingResults });
+			const grounding = checkGrounding({ text: answer, webResults: groundingResults, userText: text, policyConfig: this.policyConfig });
+			const sourceCheck = checkSources({ text: answer, webResults: groundingResults, policyConfig: this.policyConfig });
 			const searchedTurn = sessionWeb.used
 				|| finalResult?.usedWeb === true
 				|| groundingResults.length > 0;
@@ -1663,6 +1686,18 @@ export class AgentSession {
 							maxPages: rescueConfig.maxVerifyPages,
 						});
 						officialDocsRescued = verification.ok;
+						// v0.8.1: trust-by-evidence feedback loop — the host may
+						// persist domains that PASSED fetch verification (the
+						// "Allow always" pattern). The kit stays storage-agnostic;
+						// without the callback the evidence is simply not kept.
+						if (officialDocsRescued && typeof this.onVerifiedHosts === "function") {
+							try {
+								const hosts = [...new Set((verification.verified || [])
+									.map((url) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch (_) { return ""; } })
+									.filter(Boolean))];
+								if (hosts.length) this.onVerifiedHosts(hosts);
+							} catch {}
+						}
 					} catch {}
 				}
 				if (!officialDocsRescued

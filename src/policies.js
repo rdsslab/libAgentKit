@@ -323,22 +323,23 @@ export const isGenericWebInstruction = (text) => GENERIC_WEB_INSTRUCTION_RE.test
  * @param {string} [options.ownText] Current user message.
  * @param {string} [options.quotedText] Message the user is quoting.
  * @param {string} [options.context] Proper nouns from memory/attachments.
+ * @param {object} [options.policyConfig] Injectable policy hints (v0.8.1).
  * @returns {string} Search query, or an empty string when neither text looks like a web query.
  */
-export const pickWebQuery = ({ ownText = "", quotedText = "", context = "" } = {}) => {
+export const pickWebQuery = ({ ownText = "", quotedText = "", context = "", policyConfig } = {}) => {
 	const own = String(ownText || "");
 	const quoted = String(quotedText || "");
-	const ownLooks = looksLikeWebQuery(own);
+	const ownLooks = looksLikeWebQuery(own, { policyConfig });
 	const generic = isGenericWebInstruction(own);
-	const ownQuery = ownLooks ? cleanWebQuery(own, { context }) : "";
+	const ownQuery = ownLooks ? cleanWebQuery(own, { context, policyConfig }) : "";
 
 	if (ownLooks && !generic && ownQuery.length >= 8) {
 		return ownQuery;
 	}
 	if (quoted) {
-		const quotedQuery = looksLikeWebQuery(quoted)
-			? cleanWebQuery(quoted, { context })
-			: cleanWebQuery(quoted, { context: [ownQuery, context].filter(Boolean).join("\n") });
+		const quotedQuery = looksLikeWebQuery(quoted, { policyConfig })
+			? cleanWebQuery(quoted, { context, policyConfig })
+			: cleanWebQuery(quoted, { context: [ownQuery, context].filter(Boolean).join("\n"), policyConfig });
 		if (quotedQuery && quotedQuery.length >= 3) {
 			return quotedQuery;
 		}
