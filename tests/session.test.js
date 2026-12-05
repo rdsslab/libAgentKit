@@ -761,3 +761,69 @@ test("index: resuelve perfiles sin depender de nombres de modelo", () => {
 	assert.deepEqual(a, b);
 	assert.equal(a.hiddenReasoning, false);
 });
+
+// --- v0.8.3: quality gates (opt-in) -----------------------------------------
+
+const GIBBERISH = "The focus next- step in, or the,, for a few 100gGERMANSANTOTA PUTICTIVE, as it's the final word is a feature, is to let me know, it, to the the, or orals: (for example, \"the old men\" (whin) a, the the, and the elements l";
+const CLEAN = "La Junta Provincial Electoral del Guayas señaló que la diferencia en la disputa por la Alcaldía de Guayaquil permite hablar de una tendencia irreversible, aunque su presidenta evitó nombrar a una ganadora antes del conteo oficial.";
+
+test("AgentSession: qualityGate reintenta una vez y acepta la respuesta sana", async () => {
+	const { session, events, calls } = makeSession({
+		streaming: false,
+		qualityGate: { degenerate: true },
+		askAgentFn: (_request, turn) => ({ text: turn === 1 ? GIBBERISH : CLEAN }),
+	});
+	const result = await session.ask("Describe la imagen");
+	const answer = typeof result === "string" ? result : result.text;
+	assert.equal(answer, CLEAN, "el usuario recibe la respuesta del reintento");
+	const gateEvents = events.filter((event) => event.type === "quality_gate");
+	assert.equal(gateEvents.length, 2, "un intento fallido + un resultado");
+	assert.equal(gateEvents[0].kind, "degenerate");
+	assert.equal(gateEvents[1].accepted, true);
+	assert.equal(calls.length, 2, "una llamada original + un reintento");
+	assert.match(calls[1].system, /coherente/, "el reintento lleva la instruccion correctiva");
+});
+
+test("AgentSession: qualityGate con reintento inservible cae al camino de no-respuesta", async () => {
+	const { session, events } = makeSession({
+		streaming: false,
+		qualityGate: { degenerate: true },
+		askAgentFn: () => ({ text: GIBBERISH }),
+	});
+	const result = await session.ask("Describe la imagen");
+	const answer = typeof result === "string" ? result : result.text;
+	assert.equal(String(answer).trim(), "", "respuesta vacia => suggestion de busqueda");
+	const types = events.filter((event) => event.type === "quality_gate").map((event) => event.accepted);
+	assert.deepEqual(types, [false, false]);
+	// Sin query de busqueda disponible el turno termina vacio: el host decide
+	// si ofrece busqueda o fallback (asi lo hace el bot con pendingSearches).
+});
+
+test("AgentSession: qualityGate.language reintenta con instruccion de idioma", async () => {
+	const { session, calls } = makeSession({
+		streaming: false,
+		qualityGate: { language: "es" },
+		askAgentFn: (request, turn) => {
+			// Turno 1: ignora el idioma. Turno 2: el "modelo" obedece la instruccion.
+			if (turn === 1) return { text: "This is a long enough English answer to be classified reliably by the detector, with plenty of marker words like the and of and to and in." };
+			assert.match(request.system, /exclusivamente en es/, "la instruccion llega al provider");
+			return { text: "Por supuesto. La respuesta completa en español con sufficiente longitud para que el detector la clasifique confiablemente." };
+		},
+	});
+	const result = await session.ask("¿Quién es el alcalde? Responde en español");
+	const answer = typeof result === "string" ? result : result.text;
+	assert.match(String(answer), /español/, "el usuario recibe la respuesta en el idioma pedido");
+	assert.equal(calls.length, 2);
+});
+
+test("AgentSession: qualityGate es opt-in y no corre en streaming", async () => {
+	const { session, calls } = makeSession({
+		// streaming por defecto (true): la compuerta NO debe actuar.
+		qualityGate: { degenerate: true },
+		askAgentFn: () => ({ text: GIBBERISH }),
+	});
+	const result = await session.ask("x");
+	const answer = typeof result === "string" ? result : result.text;
+	assert.equal(answer, GIBBERISH, "sin compuerta en streaming: comportamiento anterior");
+	assert.equal(calls.length, 1);
+});

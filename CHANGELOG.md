@@ -7,6 +7,40 @@ project uses [semantic versioning](https://semver.org/).
 
 ---
 
+## [0.8.3] - 2026-12-05
+
+### Added
+
+- **`looksDegenerate(text)`**: detects degenerate model output — fragment loops
+  (",,", "'s's"), consecutive word duplications, case chaos inside tokens,
+  shouting ALL-CAPS runs and glyphs from unrelated scripts. Fenced code blocks
+  are stripped first so artifact answers are not penalized. Born from the
+  Telegram incident where a tiny model's incoherent answers reached users
+  verbatim.
+- **`looksLikeAnswerFeedback(text, { policyConfig })`**: true when the message
+  is pure negative feedback ("No es una buena respuesta") instead of a question.
+  `prefilterWebDecision()` now refuses to search those (source
+  `policy-feedback`). Hosts can add phrasings via
+  `policyConfig.feedbackPhrases` (ships empty; the universal es/en set is the
+  kit's).
+- **`answerLanguageMismatch({ request, answer })`**: the requested language
+  code when the answer violates an explicit "responde en español" style
+  instruction, or null. Only fires on explicit instructions.
+- **`sanitizeForTts(text)`**: strips non-pronounceable scripts and control
+  characters; `TextToSpeech.synthesize()` retries once with it when a provider
+  rejects the text with an unsupported-character synthesis error.
+- **`AgentSession` option `qualityGate`**: `{ degenerate: true, language: "es" }`.
+  Opt-in; non-streaming only. One retry with a corrective instruction; a still
+  unusable retry becomes an empty answer so the existing no-answer machinery
+  (web suggestion / sources fallback) takes over. Emits `quality_gate` events.
+
+### Tests
+
+- 328 tests / 319 pass / 0 fail (quality gates incl. real incident samples,
+  feedback prefilter, TTS sanitize, gate retry semantics).
+
+---
+
 ## [0.8.2] - 2026-12-04
 
 ### Fixed

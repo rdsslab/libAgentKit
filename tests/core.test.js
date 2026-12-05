@@ -30,6 +30,10 @@ import {
 	checkSources,
 	formatHistoryRecap,
 	questionEntityTokens,
+	looksDegenerate,
+	looksLikeAnswerFeedback,
+	answerLanguageMismatch,
+	prefilterWebDecision,
 } from "../src/policies.js";
 import { createPolicyConfig } from "../src/utils/policy-config.js";
 import { HOST_POLICY } from "./helpers/host-policy.js";
@@ -165,6 +169,74 @@ test("policies: questionEntityTokens filtra stopwords (diccionario restaurado en
 	assert.deepEqual(questionEntityTokens("quito quito"), ["quito"], "dedupe");
 	assert.deepEqual(questionEntityTokens("sí uk"), [], "tokens <4 o numéricos fuera");
 	assert.deepEqual(questionEntityTokens(""), []);
+});
+
+// --- v0.8.3: quality gates --------------------------------------------------
+
+// Salidas reales del incidente 2026-12-05 (lfm3-omni:2b por Telegram).
+const GIBBERISH_139 = "The focus next- step in, or the,, for a few 100gGERMANSANTOTA PUTICTIVE, as it's the final word is a feature, is to let me know, it, to the the, or orals: (for example, \"the old men\" (whin) a, the the, and the elements l";
+const GIBBERISH_145 = "the scannf of,, in in-unused-to-toy for the the the the focus main focus is, the most forthisforgesogean 1, this one's's's's: the first first use use/from-that-motivated by (the right all statement...... The What--this? is to be the most, or or noner,, as that, the ultimate end of the way not to be be beehive... (selfmeaning, \"to describe a, the conclusion of the scene is also present the first to to the rest ( (no specific word word, but it's's the the the same role:—aaunt, ők, in this date,, and and and and then the end for the letter of the list includes: a guessed you, and in the same as a a certain range (toto) what,, but but not not not not uncommon of inanan/ a specific,, especially,";
+const CLEAN_ANSWER = "La Junta Provincial Electoral del Guayas señaló que la diferencia en la disputa por la Alcaldía de Guayaquil permite hablar de una tendencia irreversible, aunque su presidenta, Cornelia Correa, evitó nombrar a una ganadora antes del conteo oficial.";
+
+test("policies: looksDegenerate detecta el galimatias real del incidente", () => {
+	assert.equal(looksDegenerate(GIBBERISH_139), true, "fragmentos + caps caoticos");
+	assert.equal(looksDegenerate(GIBBERISH_145), true, "duplicaciones consecutivas + ,,");
+	assert.equal(looksDegenerate(CLEAN_ANSWER), false, "respuesta normal en español");
+	assert.equal(looksDegenerate("Hola. ¿En qué puedo ayudarte?"), false, "respuesta corta");
+	assert.equal(looksDegenerate(""), false);
+	// Codigo cercado no debe penalizar el texto que lo rodea.
+	const withCode = "Aqui tienes el archivo pedido:\n\n```js\nconst x = { a: 1, b: 2 };\n```\n\nEste codigo define el objeto solicitado y puedes ejecutarlo directamente en tu entorno.";
+	assert.equal(looksDegenerate(withCode), false, "respuesta con artefacto de codigo");
+});
+
+test("policies: looksLikeAnswerFeedback detecta feedback puro, no preguntas", () => {
+	assert.equal(looksLikeAnswerFeedback("No es una buena respuesta"), true);
+	assert.equal(looksLikeAnswerFeedback("mala respuesta"), true);
+	assert.equal(looksLikeAnswerFeedback("no me sirve"), true);
+	assert.equal(looksLikeAnswerFeedback("wrong answer"), true);
+	assert.equal(looksLikeAnswerFeedback("No es una buena respuesta, busca de nuevo"), false, "con instruccion de re-busqueda: correction path");
+	assert.equal(looksLikeAnswerFeedback("Hola"), false);
+	assert.equal(looksLikeAnswerFeedback("Quien es el alcalde de guayaquil?"), false);
+	// Extension por policyConfig (frases del host).
+	assert.equal(looksLikeAnswerFeedback("respuesta horrible"), false);
+	assert.equal(
+		looksLikeAnswerFeedback("respuesta horrible", { policyConfig: { feedbackPhrases: ["respuesta horrible"] } }),
+		true,
+		"frase del host",
+	);
+});
+
+test("policies: prefilterWebDecision rechaza feedback puro (policy-feedback)", () => {
+	const decision = prefilterWebDecision({ text: "No es una buena respuesta" });
+	assert.deepEqual(decision, { search: false, query: "", source: "policy-feedback" });
+});
+
+test("media: sanitizeForTts quita scripts no pronunciables y conserva el texto", async () => {
+	const { sanitizeForTts } = await import("../src/media.js");
+	assert.equal(sanitizeForTts("Hola ונ mundo 喎 qué tal"), "Hola mundo qué tal");
+	assert.equal(sanitizeForTts("Texto normal con acentos: áéíóú ñ"), "Texto normal con acentos: áéíóú ñ");
+	assert.equal(sanitizeForTts("Números 123 y puntuación, ¿no?"), "Números 123 y puntuación, ¿no?");
+	assert.equal(sanitizeForTts(""), "");
+});
+
+test("policies: answerLanguageMismatch solo con instruccion explicita", () => {
+	assert.equal(
+		answerLanguageMismatch({ request: "Responde en español", answer: GIBBERISH_139 }),
+		"es",
+		"pide español, responde ingles",
+	);
+	assert.equal(
+		answerLanguageMismatch({ request: "Responde en inglés por favor", answer: CLEAN_ANSWER }),
+		"en",
+		"pide ingles, responde español",
+	);
+	assert.equal(answerLanguageMismatch({ request: "Responde en español", answer: CLEAN_ANSWER }), null, "cumple");
+	assert.equal(answerLanguageMismatch({ request: "Hola", answer: GIBBERISH_139 }), null, "sin instruccion explicita");
+	assert.equal(
+		answerLanguageMismatch({ request: "Responde en español", answer: "Corto." }),
+		null,
+		"respuesta corta no clasificable",
+	);
 });
 
 test("policies: cleanWebQuery extrae entidades del contexto de memoria", () => {

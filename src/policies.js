@@ -10,6 +10,7 @@
  */
 
 import { createPolicyConfig, policyConfigFrom, termsPattern } from "./utils/policy-config.js";
+import { detectTextLanguage } from "./language-detect.js";
 
 /**
  * Truncates a value with an ellipsis.
@@ -704,6 +705,111 @@ export const looksLikeNoAnswer = (text) => {
 	return NO_ANSWER_RE.test(normalized);
 };
 
+// --- v0.8.3: quality gates -------------------------------------------------
+// Tiny models sometimes return text that *looks* like an answer but is
+// incoherent: fragment loops (",,", "'s's"), the same word repeated in a row,
+// random mid-word capitals, or glyphs from an unrelated script. None of the
+// existing refusal/loop guards catch it, so it reached the user verbatim
+// (incident 2026-12-05: lfm3-omni gibberish answers).
+
+// Scripts a Spanish/English answer never legitimately mixes in.
+const NON_LATIN_SCRIPT_RE = /[\u0590-\u05FF\u0600-\u06FF\u0400-\u04FF\u0370-\u03FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g;
+// "sNGi" / "gGER": a lowercase run, then 2+ uppercase, then lowercase again,
+// inside one token. Legit acronyms are either short (PNG, URL) or all-caps.
+const CASE_CHAOS_RE = /[a-z][A-Z]{2,}[a-z]/;
+// Two consecutive ALL-CAPS tokens of shouting length, mid-sentence.
+const SHOUT_RUN_RE = /(^|[^A-Za-z0-9])[A-Z]{7,}[^A-Za-z0-9]+[A-Z]{7,}($|[^A-Za-z0-9])/;
+
+/**
+ * Detects degenerate model output: incoherent text that is not an exact
+ * repetition (which `nonContiguousLoop` already covers) and not a refusal
+ * (which `looksLikeNoAnswer` covers). Score-based: two or more independent
+ * signals. Fenced code blocks are stripped first, so artifact answers are not
+ * penalized for their punctuation.
+ *
+ * @param {string} text Model answer.
+ * @returns {boolean}
+ */
+export const looksDegenerate = (text) => {
+	const value = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/https?:\/\/\S+/g, " ");
+	if (value.length < 60) return false;
+	let signals = 0;
+	// 1. The same word twice (or more) in a row: "the the", "in in-", "a a a".
+	if (/\b([a-z]{3,})(\s+[-–:(]?\s*\1\b){1,}/i.test(value)) signals += 1;
+	// 2. Fragment runs: ",," "::" "''s" — never legitimate prose.
+	if (/(?:,{2,}|;{2,}|::{2,})/.test(value) || /'s's/.test(value)) signals += 1;
+	// 3. Case chaos inside one token, or two shouting-length ALL-CAPS tokens.
+	if (CASE_CHAOS_RE.test(value) || SHOUT_RUN_RE.test(value)) signals += 1;
+	// 4. Glyphs from an unrelated script in an otherwise Latin answer.
+	const foreign = value.match(NON_LATIN_SCRIPT_RE);
+	if (foreign && foreign.length >= 2) signals += 1;
+	return signals >= 2;
+};
+
+// Feedback markers: the whole message is a negative evaluation of the previous
+// answer, not a new question. Searching the literal text produced queries like
+// "No es una buena respuesta" (incident 2026-12-05). Mechanism vocabulary, like
+// WEB_STOPWORDS; hosts can extend via policyConfig.feedbackPhrases.
+const ANSWER_FEEDBACK_RE = /\b(?:no es (?:una )?buena respuesta|no es buena (?:la )?respuesta|mala respuesta|respuesta mala|pesima respuesta|respuesta pesima|malisima respuesta|no me sirve|no me sirvio|no responde lo que (?:pedi|pregunte)|no contesta lo que (?:pedi|pregunte)|respuesta equivocada|bad answer|not a good answer|poor answer|wrong answer)\b/i;
+
+/**
+ * True when the message is pure negative feedback about the previous answer —
+ * no lookup-worthy content besides the marker. "No es una buena respuesta,
+ * busca de nuevo" is NOT pure feedback: "busca" survives and the correction
+ * path should handle it.
+ *
+ * @param {string} text User message.
+ * @param {{policyConfig?: object}} [options]
+ * @returns {boolean}
+ */
+export const looksLikeAnswerFeedback = (text, options = {}) => {
+	const value = String(text || "").trim();
+	if (!value || value.length > 140) return false;
+	const normalized = normalizeForMatch(value);
+	const custom = policyConfigFrom(options).feedbackPhrases;
+	const markers = [];
+	if (ANSWER_FEEDBACK_RE.test(normalized)) markers.push(ANSWER_FEEDBACK_RE);
+	if (Array.isArray(custom) && custom.length) {
+		try {
+			const customRe = new RegExp(`\\b(?:${custom.map((p) => String(p).trim()).join("|")})\\b`, "i");
+			if (customRe.test(normalized)) markers.push(customRe);
+		} catch {}
+	}
+	if (!markers.length) return false;
+	let rest = normalized;
+	for (const marker of markers) rest = rest.replace(marker, " ");
+	rest = rest.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+	return rest.split(" ").filter((token) => token.length >= 4).length === 0;
+};
+
+// Explicit language instruction in the request: "responde en español".
+const LANGUAGE_REQUEST_RE = /\b(?:responde|contesta|habla|escribe|dime)\s+(?:siempre\s+|solo\s+|exclusivamente\s+)?en\s+(espanol|castellano|spanish|ingles|english)\b/i;
+const LANGUAGE_REQUEST_CODES = { espanol: "es", castellano: "es", spanish: "es", ingles: "en", english: "en" };
+
+/**
+ * Returns the requested language code when the ANSWER violates an explicit
+ * language instruction in the REQUEST, or `null` when compliant. Only fires
+ * on explicit instructions ("responde en español") — the host's default
+ * language is the host's business. Answers shorter than `minChars` are not
+ * reliably classifiable and are always compliant.
+ *
+ * @param {object} [options]
+ * @param {string} [options.request] User message.
+ * @param {string} [options.answer] Model answer.
+ * @param {number} [options.minChars] Minimum answer length to judge (80).
+ * @returns {string|null} Wanted language code, or null.
+ */
+export const answerLanguageMismatch = ({ request, answer, minChars = 80 } = {}) => {
+	const match = LANGUAGE_REQUEST_RE.exec(normalizeForMatch(request));
+	if (!match) return null;
+	const wanted = LANGUAGE_REQUEST_CODES[match[1]] || null;
+	if (!wanted) return null;
+	const value = String(answer || "");
+	if (value.length < minChars) return null;
+	const detected = detectTextLanguage(value, null);
+	return detected && detected !== wanted ? wanted : null;
+};
+
 // A bare flag must stand alone or be followed by a separator. Otherwise a
 // normal Spanish sentence like "no entiendo la pregunta" would be parsed as
 // `false` plus a query.
@@ -839,6 +945,11 @@ export const prefilterWebDecision = ({ text = "", quotedText = "", maxQueryChars
 
 	const no = { search: false, query: "", source: "policy-no" };
 	if (PREFILTER_NO_RE.test(normalized) || PREFILTER_MATH_RE.test(normalized)) return no;
+	// v0.8.3: pure feedback about the previous answer is not a lookup. Searching
+	// the literal text sent "No es una buena respuesta" to a search engine.
+	if (looksLikeAnswerFeedback(own, { policyConfig: config })) {
+		return { search: false, query: "", source: "policy-feedback" };
+	}
 
 	const quoted = String(quotedText || "").trim();
 	// The user's own correction (or one in the message they reply to) skips the

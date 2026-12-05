@@ -559,6 +559,22 @@ export const registerTtsProviderType = (type, handler) => {
 
 export const listTtsProviderTypes = () => Array.from(ttsProviderTypes.keys());
 
+/**
+ * v0.8.3: strips glyphs a TTS engine for a Latin language cannot pronounce:
+ * hebrew/arabic/cyrillic/greek/CJK/kana blocks, plus zero-width and control
+ * characters. Letters, digits, punctuation and accents survive. Used as a
+ * one-shot fallback when a provider rejects the text with an
+ * "unsupported character" synthesis error.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export const sanitizeForTts = (text) => String(text || "")
+	.replace(/[\u0590-\u05FF\u0600-\u06FF\u0400-\u04FF\u0370-\u03FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g, " ")
+	.replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\u0000-\u0008\u000B-\u001F]/g, "")
+	.replace(/\s{2,}/g, " ")
+	.trim();
+
 export class TextToSpeech {
 	constructor({
 		providers,
@@ -631,9 +647,9 @@ export class TextToSpeech {
 		const fetchImpl = getFetch({ fetchImpl: this.fetchImpl });
 		const signal = withTimeoutSignal(Number(provider.timeoutMs ?? this.timeoutMs), options.signal);
 
-		const result = await handler({
+		const callProvider = (text) => handler({
 			provider: { ...provider, name: providerName },
-			text: input,
+			text,
 			voice: options.voice ?? this.voice ?? provider.voice,
 			language: options.language ?? this.language,
 			format: options.format ?? this.format,
@@ -642,7 +658,20 @@ export class TextToSpeech {
 			fetchImpl,
 		});
 
-		return { ...result, provider: providerName };
+		// v0.8.3: degenerate model output can carry glyphs from unrelated
+		// scripts (hebrew, CJK) that TTS engines reject, failing the whole
+		// chunk. Retry once with those characters stripped before giving up.
+		try {
+			const result = await callProvider(input);
+			return { ...result, provider: providerName };
+		} catch (error) {
+			const message = String(error && (error.message || error));
+			if (!/unsupported character|synthesis_failed/i.test(message)) throw error;
+			const sanitized = sanitizeForTts(input);
+			if (!sanitized || sanitized === input) throw error;
+			const result = await callProvider(sanitized);
+			return { ...result, provider: providerName, sanitized: true };
+		}
 	}
 }
 

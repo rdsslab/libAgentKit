@@ -43,6 +43,10 @@ export const DEFAULT_POLICY_CONFIG = Object.freeze({
 		"archivo", "file", "javascript", "python", "html", "css", "variable",
 	]),
 
+	/** Host phrasings for pure negative feedback (looksLikeAnswerFeedback).
+	 * DOMAIN KNOWLEDGE — ships empty; the universal es/en set is in policies.js. */
+	feedbackPhrases: Object.freeze([]),
+
 	/** Structural hints for routing a prompt to a system-prompt family.
 	 * TECHNICAL VOCABULARY (format/technology enums) — stays as a kit default. */
 	taskMarkers: Object.freeze({
@@ -91,6 +95,9 @@ export const createPolicyConfig = (overrides = {}) => {
 		fileDescriptors: asList(source.fileDescriptors ?? DEFAULT_POLICY_CONFIG.fileDescriptors),
 		genericCapitalized: asList(source.genericCapitalized ?? DEFAULT_POLICY_CONFIG.genericCapitalized),
 		codeCorrectionMarkers: asList(source.codeCorrectionMarkers ?? DEFAULT_POLICY_CONFIG.codeCorrectionMarkers),
+		// v0.8.3: host feedback markers for looksLikeAnswerFeedback(). The kit
+		// ships the universal es/en set; this list only ADDS host phrasings.
+		feedbackPhrases: asList(source.feedbackPhrases ?? DEFAULT_POLICY_CONFIG.feedbackPhrases),
 		taskMarkers: (() => {
 			const sourceTasks = isPlainObject(source.taskMarkers) ? source.taskMarkers : {};
 			// Merge mechanism defaults with host families: iterate BOTH key sets so

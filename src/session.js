@@ -42,9 +42,11 @@ import { clearOllamaModelCache } from "./ollama.js";
 import { MemoryStore } from "./memory.js";
 import { resolveToolCapability } from "./capabilities.js";
 import {
+	answerLanguageMismatch,
 	checkGrounding,
 	checkSources,
 	formatWebRecap,
+	looksDegenerate,
 	looksLikeNoAnswer,
 	looksLikeRecall,
 	looksLikeWebQuery,
@@ -54,6 +56,17 @@ import {
 	pickWebQuery,
 	short,
 } from "./policies.js";
+
+// v0.8.3: corrective instructions for the opt-in quality gates. They are the
+// same sentences for every host: mechanism wording, not domain knowledge.
+const QUALITY_RETRY_DEGENERATE =
+	"Reescribe tu respuesta: breve, coherente y en español correcto. Sin fragmentos repetidos ni palabras inventadas. Si no puedes responder bien, responde exactamente: NO_SE.";
+const QUALITY_RETRY_LANGUAGE =
+	"Responde exclusivamente en %LANG%. Traduce al %LANG% tu respuesta anterior y entrega solo esa version.";
+
+// NO_SE marker: the retry instruction gives the model an honest escape hatch;
+// looksLikeNoAnswer must recognize it so the fallback machinery runs.
+const QUALITY_ESCAPE_RE = /^\s*NO_SE\s*$/;
 import { webSearch as defaultWebSearch } from "./websearch.js";
 import { onlyOfficialDocCitations, verifyUnverifiedCitations } from "./web-source-quality.js";
 import { policyConfigFrom } from "./utils/policy-config.js";
@@ -299,6 +312,15 @@ export class AgentSession {
 		 * - "deterministic": comportamiento 0.4 (regex decide).
 		 */
 		webDecision = "auto",
+		/**
+		 * v0.8.3: opt-in quality gates, checked on the non-streaming answer.
+		 * `{ degenerate: true }` retries once when `looksDegenerate()` fires;
+		 * `language: "es"` retries once when the answer violates an explicit
+		 * "responde en español" in the request. A still-unusable retry becomes
+		 * an empty answer so the existing no-answer machinery takes over.
+		 * @type {object|undefined}
+		 */
+		qualityGate,
 		config,
 		configOptions,
 		webSearchFn,
@@ -333,6 +355,9 @@ export class AgentSession {
 		// the trust-by-evidence loop: domains that passed fetch verification.
 		this.policyConfig = policyConfigFrom(sessionOptions);
 		this.onVerifiedHosts = typeof onVerifiedHosts === "function" ? onVerifiedHosts : null;
+		this.qualityGate = isPlainObject(qualityGate)
+			? { degenerate: qualityGate.degenerate === true, language: typeof qualityGate.language === "string" ? qualityGate.language : null }
+			: null;
 		// Harness context is host-owned data. No filesystem access happens here;
 		// persistence is delegated to `onHarnessStateChange` when provided.
 		this.harness = createHarnessContext(harness);
@@ -1612,7 +1637,7 @@ export class AgentSession {
 				message: "The model is processing the question.",
 			});
 
-			const result = await this.askAgentFn({
+			const askArgs = {
 				provider: resolved.provider,
 				system: systemParts.join("\n\n"),
 				history: [...this.history],
@@ -1641,11 +1666,71 @@ export class AgentSession {
 					: undefined,
 				onToolStart: (event) => this.emit("tool", { phase: "start", ...(event || {}) }),
 				onToolFinish: (event) => this.emit("tool", { phase: "finish", ...(event || {}) }),
-			});
+			};
+			const result = await this.askAgentFn(askArgs);
 
 			let answer = typeof result === "string" ? result : String(result?.text ?? "");
 			let finalResult = result;
 			let suggestion = null;
+
+			// v0.8.3: opt-in quality gates. A tiny model can return coherent-looking
+			// garbage (fragment loops, mixed scripts) or violate an explicit
+			// "responde en español". Both used to reach the user verbatim. ONE
+			// retry with a corrective instruction; if the retry is still degenerate
+			// the answer becomes empty and the existing no-answer machinery
+			// (suggestion / sources fallback) takes over. Never runs while
+			// streaming: deltas would already have been delivered.
+			const gate = isPlainObject(this.qualityGate) ? this.qualityGate : null;
+			if (gate && !this.streaming) {
+				let retryInstruction = "";
+				if (gate.degenerate && looksDegenerate(answer)) {
+					retryInstruction = QUALITY_RETRY_DEGENERATE;
+					this.emit("quality_gate", {
+						kind: "degenerate",
+						accepted: false,
+						preview: short(answer, 160),
+						message: "Degenerate output detected; retrying once with a coherence instruction.",
+					});
+				} else if (gate.language) {
+					const wanted = answerLanguageMismatch({ request: String(text ?? ""), answer });
+					if (wanted) {
+						retryInstruction = QUALITY_RETRY_LANGUAGE.replace("%LANG%", wanted);
+						this.emit("quality_gate", {
+							kind: "language",
+							wanted,
+							preview: short(answer, 160),
+							message: `Answer violates the explicit language instruction; retrying in ${wanted}.`,
+						});
+					}
+				}
+				if (retryInstruction) {
+					const retryResult = await this.askAgentFn({
+						...askArgs,
+						system: askArgs.system + "\n\n" + retryInstruction,
+					});
+					const retryAnswer = typeof retryResult === "string" ? retryResult : String(retryResult?.text ?? "");
+					const retryUsable = retryAnswer.trim()
+						&& !QUALITY_ESCAPE_RE.test(retryAnswer)
+						&& !looksDegenerate(retryAnswer);
+					this.emit("quality_gate", {
+						kind: gate.degenerate && looksDegenerate(answer) ? "degenerate" : "language",
+						accepted: Boolean(retryUsable),
+						preview: short(retryAnswer, 160),
+						message: retryUsable
+							? "Quality retry produced a usable answer."
+							: "Quality retry still unusable; falling back to the no-answer path.",
+					});
+					if (retryUsable) {
+						answer = retryAnswer;
+						finalResult = retryResult;
+					} else {
+						// Empty => looksLikeNoAnswer('') is true => suggestion/fallback.
+						answer = "";
+						if (isPlainObject(finalResult)) finalResult.text = "";
+						else finalResult = "";
+					}
+				}
+			}
 
 			// A small model often answers "no tengo acceso" even when a deterministic
 			// query exists. If the lookup DID succeed, a bare refusal must not be
