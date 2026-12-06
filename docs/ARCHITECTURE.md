@@ -1,122 +1,81 @@
-# Architecture
+# Arquitectura
 
-`@rdsslab/agentkit` is a provider-agnostic agent toolkit. It is split into
-small ES modules with two hard boundaries: **domain policy comes from the host**
-and **the core never needs a filesystem**.
+> Complemento normativo de `docs/PASO2_CONTRATOS_LOOP.md` (contratos) y
+> `docs/PASO1_INVENTARIO_PREVIO.md` (de dónde viene cada idea).
 
-## Layers
+## Mapa de módulos y regla de dependencias
 
 ```
-host app
-  │  provider/model/credentials, policyConfig, tools, harness data
-  ▼
-src/index.js ── public facade (static re-exports)
-src/ia.js    ── provider facade (dynamic SDK loading)
-  │
-  ├── providers/core.js     constants, presets, message/content normalisation,
-  │                         streaming collectors, usage, tool-intent parsing
-  ├── providers/adapters.js OpenAI-compatible, Ollama native, Anthropic, Gemini
-  └── providers/mcp.js      MCP transports + MCPToolRuntime
-  │
-  ▼
-src/agent.js     one model turn: prompt assembly, tools, web injection, retries
-src/session.js   multi-turn state: history, memory recall, compaction, harness,
-                 calibration, web decision, grounding/rescue
-src/policies.js  deterministic routing/web decisions
+src/                      NÚCLEO — sin dependencias salvo ajv
+  contracts/              errores estables, envelope v1, eventos metadata-only
+  core/                   ids, límites, tools (ajv+permisos), loop, sesión,
+                          ask_user, artefactos, adjuntos, hilos, compactación, estado
+  providers/              ollama.js · openai-compat.js (fetch nativo) · capacidades+caché
+
+tools/                    OPCIONALES DE PRODUCCIÓN — una carpeta por tool
+  calculator/  run-command/  web-search/  create-file/
+  speech/whisper-local/   speech/supertonic-tts/
+  media/frames/           video → fotogramas + audio → transcripción (STT inyectado)
+
+eval/ + scripts/          corpus versionado, evaluadores, runner, comparador
+tests/                    123 pruebas offline (node:test, ~2 s)
+examples/                 (reservado; demos mínimas de documentación)
 ```
 
-`src/index.js` re-exports the public surface. `src/ia.js` stays import-compatible
-with earlier releases; it imports the provider modules and re-exports the public
-names. New provider code goes in `src/providers/`.
+**Regla verificada en cada `npm test`** (`tests/architecture.test.js`):
+`src/` nunca importa de `tools/`, `eval/` ni `examples/`; las tools solo
+importan el núcleo (y `node:*`), nunca otras tools. Las integraciones entre
+opcionales se hacen **por inyección del host** (p. ej. el transcriber de
+whisper se inyecta en el adaptador de frames).
 
-## Provider layer
+## El bucle de un turno
 
-| File | Responsibility |
-| --- | --- |
-| `providers/core.js` | Provider presets, `resolveProviderConfig`, message/media normalisation, SSE/stream collectors, usage normalisation, tool-call intent parsing. No provider SDK import. |
-| `providers/adapters.js` | `BaseProviderAdapter` and the four families. Each adapter translates the common request into its SDK/HTTP shape and returns the common completion/usage shape. SDK imports are static here but this file is only reached through `ia.js`. |
-| `providers/mcp.js` | Streamable HTTP (legacy SSE fallback) and stdio MCP connections, tool registry, approval/cache and execution log. |
+```text
+session.send(input, signal)
+  │ validar entrada → resolver hilo → adjuntos (gating por capacidades)
+  │ auto-compactación → armar mensajes (system + resumen derivado + hilos + historial)
+  ▼
+╔══ bucle acotado (round ≤ maxToolRounds) ═══════════════════════════╗
+║ provider.chat(messages, tools, signal)                            ║
+║   ├─ error de red → reintento (≤ providerRetries, D-09)           ║
+║   ├─ texto sin toolCalls → fin                                    ║
+║   └─ toolCalls[] → Fase A (resolución secuencial y determinista): ║
+║        identidad → allowedTools → REGLAS DE PERMISO (última       ║
+║        coincidencia gana; ask → hook del host) → esquema ajv      ║
+║      Fase B (ejecución): en PARALELO si todas son readOnly        ║
+║        (Promise.allSettled), si no secuencial; timeout por tool;  ║
+║        un reintento solo para idempotent+readOnly; ask_user       ║
+║        termina el turno como needs_input                          ║
+╚═══════════════════════════════════════════════════════════════════╝
+  │ construir envelope v1 UNA vez → confirmar en historial → devolver
+```
 
-`askIAWithProviderMCP()` resolves a provider name through the adapter registry,
-connects MCP servers, runs tool rounds and merges usage. The provider is always
-explicit: the layer never reads credentials from config or environment.
+## Flujo multimedia (opcional)
 
-## Agent loop and session
+```text
+voz:    host → whisper-local transcribe() → texto como contexto marcado
+TTS:    modelo llama speak → bytes de audio → ARTIFACTO (el host entrega)
+video:  host → frames adapter → fotogramas (timestamps) + audio →
+        transcriber inyectado → adjuntos de imagen + contexto con
+        estrategia (frames | frames+stt) y limitaciones declaradas
+```
 
-`askAgent()` (agent.js) is a single turn. `AgentSession` (session.js) owns
-conversation state and orchestrates:
+## Proveedores
 
-1. language/runtime guidance and system-prompt assembly;
-2. memory recall and optional compaction;
-3. web decision (explicit → model router → deterministic pre-search);
-4. the provider call with tools;
-5. grounding/source checks and the official-docs rescue;
-6. persistence of the turn, calibration samples and harness notifications.
+- Ambos adaptadores usan `fetch` nativo, **no streaming** por ahora
+  (documentado como pendiente; §7 lo condiciona).
+- Un solo knob de timeout (lección H17 del repo previo: dos knobs causaban
+  generaciones zombis).
+- Capacidades: `/api/tags` + `/api/show` para Ollama con caché TTL 60 s e
+  invalidación en `setProvider`; OpenAI-compatible → `unknown` salvo
+  declaración del host. `unknown` nunca se trata como soporte.
 
-Policy hints (`policyConfig`) flow from the session into `shouldRunPreSearch`,
-`cleanWebQuery`, `prefilterWebDecision` and `askAgent`, so one host vocabulary
-drives every routing decision.
+## Números medidos (2026-12-06)
 
-## Memory and context
-
-- `memory.js`: `MemoryStore` with lexical, embedding and hybrid modes, timeout
-  and failure backoff, plus `toJSON()`/`restore()` for hosts with no database.
-- `compaction.js`, `token-counter.js`, `answer-budget.js`,
-  `utils/injection-budget.js`: context-window management and injection caps.
-- `utils/runtime-profile.js`, `utils/model-profiler.js`: optional probing and
-  model guidance, with tags travelling index-aligned with guidance lines.
-
-## Documents, media and web
-
-- `documents.js`, `media.js`, `media-context.js`, `video.js`: text extraction,
-  native media fallback, STT/TTS adapters.
-- `websearch.js`: provider-independent search/fetch.
-- `web-source-quality.js`: source validation, citation verification, enrichment.
-- `utils/network.js`: synchronous SSRF guard. Model- and search-driven fetches
-  reject loopback, private, link-local, metadata and reserved targets unless the
-  host passes `allowPrivateNetwork: true`. DNS rebinding needs a host-supplied
-  `fetchImpl`.
-
-## Harness context
-
-`harness.js` defines the process artefacts as data:
-
-| Host artefact | Harness field |
-| --- | --- |
-| `AGENTS.md` | `harness.instructions` |
-| `PROGRESS.md` | `harness.state.progress` |
-| `feature_list.json` | `harness.state.features` |
-| `DECISIONS.md` | `harness.state.decisions` |
-| `make check` | `harness.verify()` + `harness.verification` |
-
-`createHarnessContext`, `mergeHarnessContext`, `harnessSnapshot`,
-`restoreHarnessContext` and `renderHarnessPrompt` are pure. `AgentSession`
-accepts `harness` and `onHarnessStateChange`, renders the block into the system
-prompt, and exposes `harnessState`, `updateHarness`, `setVerification`,
-`runVerification`, `toJSON` and static `restore`.
-
-`harness-file.js` is the optional filesystem adapter. It is deliberately not
-imported by `index.js` or any core module, so a sandboxed runtime can use the
-harness without `node:fs`.
-
-## Tools and security boundaries
-
-- `terminal.js`: no shell, binary allowlist (empty by default), minimal
-  environment, secret scrubbing, approval and audit hooks. `allowedRoots`
-  empty means unrestricted; otherwise the cwd must be inside at least one root.
-- `mcp.js` + `providers/mcp.js`: remote tool discovery is trusted only after the
-  host enables MCP; execution still goes through approvals.
-- `utils/policy-config.js`: mechanism vocabulary and empty domain defaults.
-- Tests act as the host through `tests/helpers/host-policy.js`.
-
-## Extension points
-
-| Need | Hook |
-| --- | --- |
-| New provider | `registerAIProviderAdapter(name, factory)` |
-| Custom fetch / DNS policy | `fetchImpl` on web helpers |
-| Domain vocabulary | `policyConfig` (session or per call) |
-| Persist harness | `onHarnessStateChange` (or `createFileHarnessStore`) |
-| Persist conversation/memory | `AgentSession#toJSON` + `AgentSession.restore` |
-| Verification command | `harness.verify` / `runVerification()` |
-| Tool policy | `toolHandlers`, `approve`, `validateArgs`, `onAudit` |
+| Concepto | Valor |
+|---|---|
+| Núcleo (`src/`) | 2.530 líneas, 1 dependencia directa (ajv) |
+| Tools opcionales | 1.903 líneas, 0 dependencias nuevas |
+| Evaluación + scripts | 1.159 líneas |
+| Pruebas | 123 offline (~2 s) + live opt-in |
+| `node_modules` instalado | 3,1 MB (frente a 24–72 MB de frameworks evaluados) |

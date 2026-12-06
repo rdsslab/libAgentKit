@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Node 22 is the floor: pdfjs-dist v6 uses Promise.withResolvers.
+        # Node 22 is the declared floor (package.json engines).
         node: ["22", "24"]
     steps:
       - uses: actions/checkout@v4

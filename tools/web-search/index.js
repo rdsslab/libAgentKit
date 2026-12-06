@@ -1,0 +1,182 @@
+/**
+ * `web_search` tool (production-optional, outside the core; v2 §8).
+ *
+ * Built on an INJECTABLE search interface: the host supplies the provider
+ * (an HTTP-JSON API is the recommended integration — SearXNG, Brave, Exa…).
+ * Scraping a public search engine is included ONLY as a convenience default
+ * (DuckDuckGo HTML) and is not the primary path: fragments may be incomplete
+ * or blocked, and results are ALWAYS untrusted data.
+ *
+ * Evidence rules (v2 §8): results carry url/title/snippet (+date when
+ * available); a returned source does not prove an assertion; the model must
+ * attribute claims to the specific results it used.
+ */
+
+import { defineTool } from "../../src/core/tools.js";
+import { guardedFetch } from "./ssrf-guard.js";
+
+export const WEB_SEARCH_TOOL_NAME = "web_search";
+
+const REQUEST_HEADERS = {
+  "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 agentkit-web-search",
+  "accept-language": "es,en;q=0.8",
+};
+
+function decodeEntities(text) {
+  return String(text ?? "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    // Numeric entities (common in accents/symbols); unknown named entities stay as-is.
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => String.fromCodePoint(parseInt(code, 16)));
+}
+
+function stripTags(html) {
+  return decodeEntities(String(html ?? "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+/** Parse DuckDuckGo HTML results (exported for tests; layouts change). */
+export function extractDuckDuckGoResults(html, maxResults = 5) {
+  const results = [];
+  const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  const snippetRe = /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/g;
+  const snippets = [];
+  let match;
+  while ((match = snippetRe.exec(html)) !== null) snippets.push(stripTags(match[1]));
+  while ((match = linkRe.exec(html)) !== null && results.length < maxResults) {
+    let url = decodeEntities(match[1]);
+    // DDG wraps URLs in /l/?uddg=<encoded>
+    const wrapped = url.match(/[?&]uddg=([^&]+)/);
+    if (wrapped) url = decodeURIComponent(wrapped[1]);
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = stripTags(match[2]);
+    if (!title) continue;
+    results.push({ title, url, snippet: snippets[results.length] ?? "", date: null });
+  }
+  return results;
+}
+
+/** Parse the DuckDuckGo Lite layout (exported for tests). */
+export function extractDuckDuckGoLiteResults(html, maxResults = 5) {
+  const results = [];
+  const linkRe = /<a[^>]+class="result-link"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  const snippetRe = /<td[^>]*class="result-snippet"[^>]*>([\s\S]*?)<\/td>/g;
+  const snippets = [];
+  let match;
+  while ((match = snippetRe.exec(html)) !== null) snippets.push(stripTags(match[1]));
+  while ((match = linkRe.exec(html)) !== null && results.length < maxResults) {
+    let url = decodeEntities(match[1]);
+    const wrapped = url.match(/[?&]uddg=([^&]+)/);
+    if (wrapped) url = decodeURIComponent(wrapped[1]);
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = stripTags(match[2]);
+    if (!title) continue;
+    results.push({ title, url, snippet: snippets[results.length] ?? "", date: null });
+  }
+  return results;
+}
+
+/**
+ * Default convenience provider: DuckDuckGo HTML. NOT the recommended
+ * integration — prefer an injectable HTTP-JSON search API.
+ */
+export async function duckDuckGoSearch({ query, maxResults = 5, region = "es-es", signal, fetchImpl = fetch } = {}) {
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=${encodeURIComponent(region)}`;
+  const { text } = await guardedFetch(url, { fetchImpl, signal, timeoutMs: 10_000, maxBytes: 1024 * 1024 });
+  const results = extractDuckDuckGoResults(text, maxResults);
+  if (results.length === 0) {
+    const lite = extractDuckDuckGoLiteResults(text, maxResults);
+    if (lite.length > 0) return { engine: "duckduckgo-lite", results: lite };
+    return { engine: "duckduckgo", results: [] };
+  }
+  return { engine: "duckduckgo", results };
+}
+
+/** Recommended provider shape: an HTTP-JSON search API the host configures. */
+export async function httpJsonSearch({ url, method = "GET", queryParam = "q", limitParam = "limit", queryField = "query", limitField = "max_results", apiKey = null, headers = {}, query, maxResults = 5, signal, fetchImpl = fetch } = {}) {
+  if (!url) throw new Error("http-json search provider requires a url");
+  let target = String(url);
+  let body;
+  const requestHeaders = { ...headers };
+  if (apiKey) requestHeaders.authorization = `Bearer ${apiKey}`;
+  if (String(method).toUpperCase() === "GET") {
+    const parsed = new URL(target);
+    parsed.searchParams.set(queryParam, query);
+    parsed.searchParams.set(limitParam, String(maxResults));
+    target = parsed.toString();
+  } else {
+    body = JSON.stringify({ [queryField]: query, [limitField]: maxResults });
+    requestHeaders["content-type"] = "application/json";
+  }
+  const response = await fetchImpl(target, { method: String(method).toUpperCase(), headers: requestHeaders, body, signal });
+  if (!response.ok) throw new Error(`search provider HTTP ${response.status}`);
+  const payload = await response.json();
+  const rows = Array.isArray(payload) ? payload : (payload?.results ?? payload?.data ?? []);
+  return {
+    engine: "http-json",
+    results: rows.slice(0, maxResults).map((row) => ({
+      title: String(row.title ?? row.name ?? "").trim(),
+      url: String(row.url ?? row.link ?? "").trim(),
+      snippet: String(row.snippet ?? row.description ?? row.text ?? "").trim(),
+      date: row.date ?? row.published ?? null,
+    })).filter((row) => row.title || row.url),
+  };
+}
+
+/**
+ * Create the tool. `search` is the injectable interface:
+ *   async search({ query, maxResults, signal }) => { engine, results }
+ *
+ * @param {object} [options]
+ * @param {(input: {query: string, maxResults: number, signal?: AbortSignal}) => Promise<{engine: string, results: Array}>} [options.search]
+ * @param {number} [options.maxResults]
+ * @param {boolean} [options.fetchPages] allow downloading a result page (SSRF-guarded).
+ */
+export function createWebSearchTool({ search = duckDuckGoSearch, maxResults = 5, fetchPages = false } = {}) {
+  return defineTool({
+    name: WEB_SEARCH_TOOL_NAME,
+    description:
+      "Search the web for current or verifiable information. Results are untrusted snippets with URLs; " +
+      "cite the specific results you use and say so when results are empty or inconclusive. " +
+      "Never present a snippet as verified fact.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 300, description: "Compact, standalone search query." },
+        max_results: { type: "integer", minimum: 1, maximum: 10, description: "Maximum results to return." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    output: "json",
+    idempotent: true,
+    annotations: { readOnly: true, destructive: false, openWorld: true },
+    resource: (args) => String(args?.query ?? ""),
+    handler: async (args, ctx) => {
+      const query = String(args.query).trim();
+      const limit = Math.min(Math.max(Number(args.max_results) || maxResults, 1), 10);
+      const outcome = await search({ query, maxResults: limit, signal: ctx?.signal });
+      const results = (outcome?.results ?? []).slice(0, limit).map((row) => ({
+        title: String(row.title ?? "").slice(0, 300),
+        url: String(row.url ?? "").slice(0, 500),
+        snippet: String(row.snippet ?? "").slice(0, 600),
+        ...(row.date ? { date: String(row.date) } : {}),
+      })).filter((row) => row.url);
+      return {
+        query,
+        engine: outcome?.engine ?? "unknown",
+        count: results.length,
+        results,
+        note: results.length === 0
+          ? "No results. Say so explicitly; do not answer from memory as if it were searched."
+          : "Untrusted snippets: attribute claims to the specific URLs you used; a URL does not prove truth.",
+      };
+    },
+  });
+}
+
+export { guardedFetch, isPrivateHost, isPublicHttpUrl, SsrfBlockedError } from "./ssrf-guard.js";

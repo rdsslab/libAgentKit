@@ -1,0 +1,99 @@
+/**
+ * Stable error/warning codes and the library error type (paso 2, §7).
+ *
+ * Every code declares its default recoverability and source. `AgentKitError`
+ * serializes to a safe envelope error: code, bounded message, recoverable,
+ * source — never secrets, stack traces or absolute paths.
+ */
+
+export const ERROR_CODES = Object.freeze({
+  // input / session
+  INPUT_INVALID: { recoverable: false, source: "input" },
+  INPUT_TOO_LARGE: { recoverable: false, source: "input" },
+  SESSION_CONCURRENT: { recoverable: true, source: "session" },
+  PROVIDER_BUSY: { recoverable: true, source: "session" },
+  CONTEXT_OVERFLOW: { recoverable: true, source: "session" },
+  HISTORY_INVALID: { recoverable: false, source: "input" },
+  STATE_INVALID: { recoverable: false, source: "input" },
+  STATE_AND_HISTORY: { recoverable: false, source: "input" },
+  // provider
+  PROVIDER_UNAVAILABLE: { recoverable: true, source: "provider" },
+  PROVIDER_TIMEOUT: { recoverable: true, source: "provider" },
+  PROVIDER_PROTOCOL: { recoverable: true, source: "provider" },
+  PROVIDER_CANCELLED: { recoverable: true, source: "provider" },
+  // tools
+  TOOL_UNKNOWN: { recoverable: false, source: "tool" },
+  TOOL_NOT_AUTHORIZED: { recoverable: false, source: "tool" },
+  TOOL_SCHEMA_INVALID: { recoverable: false, source: "tool" },
+  TOOL_ARGS_TOO_LARGE: { recoverable: false, source: "tool" },
+  TOOL_RESULT_TOO_LARGE: { recoverable: false, source: "tool" },
+  TOOL_EXECUTION_ERROR: { recoverable: true, source: "tool" },
+  // artifacts
+  ARTIFACT_TOO_LARGE: { recoverable: false, source: "tool" },
+  ARTIFACT_INVALID: { recoverable: false, source: "tool" },
+  ARTIFACT_INCOMPLETE: { recoverable: true, source: "session" },
+});
+
+/** Codes that are warnings on the envelope instead of hard failures. */
+export const WARNING_CODES = Object.freeze([
+  "TOOL_LIMIT_ROUNDS",
+  "EMPTY_RESPONSE",
+  "QUESTION_EXPIRED",
+  "TURN_TIMEOUT",
+  "THREAD_REFERENCE_MISSING",
+  "THREAD_REFERENCE_FOREIGN",
+  "THREAD_REFERENCE_COMPACTED",
+  "SUMMARY_DERIVED",
+  "CAPABILITY_UNSUPPORTED",
+  "TOOL_RESULT_TOO_LARGE",
+  "ARTIFACT_INCOMPLETE",
+]);
+
+export class AgentKitError extends Error {
+  /**
+   * @param {string} code one of ERROR_CODES
+   * @param {string} message safe, bounded, human-readable
+   * @param {{ details?: object, recoverable?: boolean, source?: string }} [options]
+   */
+  constructor(code, message, options = {}) {
+    const meta = ERROR_CODES[code] ?? { recoverable: false, source: "session" };
+    super(message);
+    this.name = "AgentKitError";
+    this.code = code;
+    this.recoverable = options.recoverable ?? meta.recoverable;
+    this.source = options.source ?? meta.source;
+    this.details = options.details ?? null;
+  }
+
+  /** Safe serialization for the envelope `error` field (paso 2, §7). */
+  toJSON() {
+    return {
+      code: this.code,
+      message: this.message,
+      recoverable: this.recoverable,
+      source: this.source,
+      ...(this.details ? { details: this.details } : {}),
+    };
+  }
+}
+
+/** True when the code is one of the stable error codes. */
+export const isKnownCode = (code) =>
+  Object.hasOwn(ERROR_CODES, code) || WARNING_CODES.includes(code);
+
+/**
+ * Bounded text for model-facing or envelope-facing messages.
+ * Never throws; always returns a string.
+ */
+export function boundText(value, maxChars = 500) {
+  const text = typeof value === "string" ? value : String(value ?? "");
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}…[truncated]`;
+}
+
+/** Wrap an unknown thrown value into an AgentKitError without leaking internals. */
+export function toAgentKitError(error, fallbackCode = "TOOL_EXECUTION_ERROR") {
+  if (error instanceof AgentKitError) return error;
+  const message = boundText(error instanceof Error ? error.message : error, 300);
+  return new AgentKitError(fallbackCode, message);
+}

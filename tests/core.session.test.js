@@ -1,0 +1,194 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { createAgent } from "../src/core/session.js";
+import { defineTool } from "../src/core/tools.js";
+import { validateEnvelope } from "../src/contracts/envelope.js";
+import { AgentKitError } from "../src/contracts/errors.js";
+import { createFakeProvider, tinyPng } from "./helpers.js";
+
+const echo = defineTool({
+  name: "echo",
+  description: "echoes",
+  parameters: { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false },
+  handler: async ({ value }) => `echo:${value}`,
+});
+
+function buildAgent(script, options = {}) {
+  const provider = createFakeProvider({ script, ...options.provider });
+  const agent = createAgent({ provider, tools: [echo], ...options.agent });
+  return { agent, provider };
+}
+
+test("session: envelope v1 with text block; the returned value is the committed one (D-02)", async () => {
+  const { agent, provider } = buildAgent([{ text: "respuesta final", toolCalls: [] }]);
+  const session = agent.createSession({ id: "s1", system: "sistema" });
+  const result = await session.send({ messageId: "u-1", text: "hola" });
+  validateEnvelope(result);
+  assert.equal(result.version, 1);
+  assert.equal(result.status, "completed");
+  assert.ok(result.messageId.startsWith("assistant-")); // generated, opaque
+  assert.deepEqual(result.content, [{ type: "text", text: "respuesta final" }]);
+  // Committed values match the returned envelope exactly (D-02): no silent divergence.
+  const state = session.exportState();
+  const last = state.session.history.at(-1);
+  assert.equal(last.messageId, result.messageId);
+  assert.equal(last.role, "assistant");
+  assert.equal(last.status, result.status);
+  assert.equal(last.text, result.content[0].text);
+  assert.equal(provider.calls[0].messages[0].text, "sistema");
+});
+
+test("session: concurrent send is rejected (D-01)", async () => {
+  const { agent } = buildAgent([{ text: "lento", toolCalls: [] }]);
+  const session = agent.createSession();
+  const first = session.send({ text: "uno" });
+  await assert.rejects(() => session.send({ text: "dos" }), (error) => error instanceof AgentKitError && error.code === "SESSION_CONCURRENT");
+  await first;
+});
+
+test("session: tool loop runs inside a turn and metadata is bounded", async () => {
+  const { agent } = buildAgent([
+    { text: "", toolCalls: [{ id: "c1", name: "echo", arguments: { value: "x" } }] },
+    { text: "hecho", toolCalls: [] },
+  ]);
+  const session = agent.createSession();
+  const result = await session.send({ text: "usa la tool" });
+  assert.equal(result.status, "completed");
+  assert.equal(result.toolExecutions.length, 1);
+  assert.equal(result.toolExecutions[0].ok, true);
+  assert.equal(result.toolExecutions[0].args, undefined); // metadata-only by default
+});
+
+test("session: needs_input + explicit resume via replyToMessageId; expired question warns (D-03)", async () => {
+  const { agent } = buildAgent([
+    { text: "", toolCalls: [{ id: "c1", name: "ask_user", arguments: { text: "¿Qué ciudad?", options: ["Quito"] } }] },
+    { text: "El pronóstico para Quito es…", toolCalls: [] },
+  ]);
+  const session = agent.createSession();
+  const first = await session.send({ text: "pronóstico" });
+  assert.equal(first.status, "needs_input");
+  const question = first.content.find((b) => b.type === "question");
+  assert.equal(question.text, "¿Qué ciudad?");
+  assert.equal(session.pendingQuestion()?.messageId, first.messageId);
+
+  const second = await session.send({ messageId: "u-2", text: "Quito", replyToMessageId: first.messageId });
+  assert.equal(second.status, "completed");
+  // The assistant reply references the user message that triggered it (§11.1).
+  assert.equal(second.inReplyToMessageId, "u-2");
+  assert.equal(session.pendingQuestion(), null);
+  assert.ok(!second.warnings.some((w) => w.code === "QUESTION_EXPIRED"));
+});
+
+test("session: a message that does not answer the pending question closes it with a warning", async () => {
+  const { agent } = buildAgent([
+    { text: "", toolCalls: [{ id: "c1", name: "ask_user", arguments: { text: "¿Cuál?" } }] },
+    { text: "ok", toolCalls: [] },
+  ]);
+  const session = agent.createSession();
+  const first = await session.send({ text: "pregunta" });
+  const second = await session.send({ text: "otra cosa" });
+  assert.ok(second.warnings.some((w) => w.code === "QUESTION_EXPIRED"));
+  assert.equal(session.pendingQuestion(), null);
+  assert.ok(first);
+});
+
+test("session: two sessions stay isolated (no history or index contamination)", async () => {
+  const { agent } = buildAgent([{ text: "respuesta", toolCalls: [] }]);
+  const a = agent.createSession({ id: "a" });
+  const b = agent.createSession({ id: "b" });
+  await a.send({ messageId: "a-1", text: "pregunta A" });
+  await b.send({ messageId: "b-1", text: "pregunta B" });
+  const stateA = a.exportState();
+  const stateB = b.exportState();
+  assert.equal(stateA.session.history.length, 2);
+  assert.equal(stateB.session.history.length, 2);
+  assert.ok(stateA.session.history.every((e) => e.messageId !== "b-1"));
+  assert.ok(stateB.session.history.every((e) => e.messageId !== "a-1"));
+});
+
+test("session: attachments to a non-vision model are omitted with an explicit warning (D-07)", async () => {
+  const { agent } = buildAgent([{ text: "sin imagen", toolCalls: [] }], {
+    provider: { capabilities: { vision: false, toolCalling: true } },
+  });
+  const session = agent.createSession();
+  const result = await session.send({ text: "mira esto", attachments: [{ data: tinyPng(), mimeType: "image/png", name: "x.png" }] });
+  const warning = result.warnings.find((w) => w.code === "CAPABILITY_UNSUPPORTED");
+  assert.ok(warning);
+  assert.match(warning.message, /omitted/);
+});
+
+test("session: image reaches a vision-capable provider", async () => {
+  const { agent, provider } = buildAgent([{ text: "veo azul", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+  });
+  const session = agent.createSession();
+  const result = await session.send({ text: "¿qué color?", attachments: [{ data: tinyPng(), mimeType: "image/png", name: "x.png" }] });
+  assert.equal(result.status, "completed");
+  const sent = provider.calls[0].messages.at(-1);
+  assert.equal(sent.images.length, 1);
+  assert.equal(sent.images[0].mimeType, "image/png");
+});
+
+test("session: export/import round-trip; state and history are mutually exclusive (D-10)", async () => {
+  const { agent } = buildAgent([{ text: "r1", toolCalls: [] }, { text: "r2", toolCalls: [] }]);
+  const session = agent.createSession({ id: "s", conversationId: "conv" });
+  await session.send({ messageId: "u1", text: "p1" });
+  await session.send({ messageId: "u2", text: "p2", replyToMessageId: "u1" });
+  const state = session.exportState();
+  assert.equal(state.kind, "agentkit.session-state");
+  assert.equal(state.version, 1);
+
+  const { createAgent: freshAgentFactory } = await import("../src/core/session.js");
+  const provider2 = createFakeProvider({ script: [{ text: "r3", toolCalls: [] }] });
+  const agent2 = freshAgentFactory({ provider: provider2, tools: [echo] });
+  const restored = agent2.createSession({ state });
+  assert.equal(restored.exportState().session.history.length, 4);
+  const followup = await restored.send({ messageId: "u3", text: "p3" });
+  assert.equal(followup.status, "completed");
+  const sent = provider2.calls[0].messages;
+  assert.ok(sent.some((m) => m.role === "user" && m.text === "p1"));
+
+  assert.throws(
+    () => agent2.createSession({ state, history: [{ role: "user", text: "x" }] }),
+    (error) => error.code === "STATE_AND_HISTORY",
+  );
+});
+
+test("session: setProvider rejects mid-turn (D-04) and updates capabilities", async () => {
+  const { agent, provider } = buildAgent([{ text: "lento", toolCalls: [] }]);
+  const session = agent.createSession();
+  const inFlight = session.send({ text: "uno" });
+  await assert.rejects(() => session.setProvider(provider), (error) => error.code === "PROVIDER_BUSY");
+  await inFlight;
+
+  const { createOpenAICompatibleProvider } = await import("../src/index.js");
+  const openai = createOpenAICompatibleProvider({ baseUrl: "http://localhost:9/v1", model: "other", capabilities: { vision: true, toolCalling: true, contextWindow: 4096 } });
+  const caps = await session.setProvider(openai);
+  assert.equal(caps.vision.value, "supported");
+  assert.equal(caps.vision.source, "host-override");
+  assert.equal(session.capabilities().contextWindow.value, 4096);
+});
+
+test("session: oversized attachment is rejected before any provider call", async () => {
+  const { agent, provider } = buildAgent([{ text: "no", toolCalls: [] }]);
+  const session = agent.createSession();
+  await assert.rejects(
+    () => session.send({ text: "mira", attachments: [{ data: Buffer.alloc(30 * 1024 * 1024), mimeType: "image/png" }] }),
+    (error) => error.code === "INPUT_TOO_LARGE",
+  );
+  assert.equal(provider.calls.length, 0);
+});
+
+test("session: imported history is validated — tool role entries are rejected (D-06)", () => {
+  const { agent } = buildAgent([{ text: "x", toolCalls: [] }]);
+  // createSession is synchronous: throws are asserted with assert.throws.
+  assert.throws(
+    () => agent.createSession({ history: [{ role: "tool", text: "leak" }] }),
+    (error) => error.code === "HISTORY_INVALID",
+  );
+  assert.throws(
+    () => agent.createSession({ history: [{ role: "user", text: "a" }, { role: "user", text: "b", messageId: "imported-0" }] }),
+    (error) => error.code === "HISTORY_INVALID",
+  );
+});

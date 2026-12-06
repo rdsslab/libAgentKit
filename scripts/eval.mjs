@@ -1,0 +1,408 @@
+#!/usr/bin/env node
+/**
+ * Evaluation runner (v2 §11.6). Creates a unique, never-overwritten
+ * results/<provider>/<model-slug>/<run-id>/ directory with a manifest, one
+ * JSON per case and a readable summary. Offline runs use the scripted
+ * provider (mechanics); live runs are opt-in against a local Ollama, check
+ * availability first, never download models, and record what was skipped.
+ *
+ *   node scripts/eval.mjs --provider scripted --suite core.v1 --output results/
+ *   node scripts/eval.mjs --provider ollama --model qwen3.5:4b --suite core.v1 --output results/
+ *   node scripts/eval.mjs --list-cases
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { parseArgs } from "node:util";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import { createAgent } from "../src/core/session.js";
+import { createOllamaProvider } from "../src/providers/ollama.js";
+import { AgentKitError } from "../src/contracts/errors.js";
+import { createScriptedProvider, buildTools } from "../eval/fake-provider.mjs";
+import { evaluateExpectations } from "../eval/evaluators.mjs";
+import { buildImageFixture } from "../eval/fixtures.mjs";
+
+const FFMPEG_AVAILABLE = spawnSync("which", ["ffmpeg"]).status === 0 && spawnSync("which", ["ffprobe"]).status === 0;
+
+/** Deterministic two-tone video (blue 1s → yellow 1s); requires system ffmpeg. */
+function buildTwoToneVideo(workDir) {
+  const outPath = path.join(workDir, "two-tone.mp4");
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error",
+    "-f", "lavfi", "-i", "color=c=blue:size=96x96:duration=1",
+    "-f", "lavfi", "-i", "color=c=yellow:size=96x96:duration=1",
+    "-filter_complex", "[0][1]concat=n=2:v=1[a]",
+    "-map", "[a]",
+    "-pix_fmt", "yuv420p",
+    outPath,
+  ], { timeout: 30_000 });
+  return fs.readFileSync(outPath);
+}
+
+async function probeHttpJson(url, wantOk) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return { up: false, reason: `HTTP ${response.status} from ${url}` };
+    const body = await response.json().catch(() => ({}));
+    return { up: wantOk(body), body };
+  } catch (error) {
+    return { up: false, reason: `${url} unreachable: ${String(error?.message ?? error).slice(0, 100)}` };
+  }
+}
+
+/**
+ * Build a video WITH real speech: supertonic-tts synthesizes the phrase,
+ * ffmpeg muxes it into the two-tone clip. Requires both local services.
+ */
+async function buildTwoToneVideoWithSpeech({ workDir, supertonicUrl }) {
+  const speech = await fetch(`${String(supertonicUrl).replace(/\/+$/, "")}/v1/audio/speech`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "supertonic-3", input: "El cielo despejado es azul.", voice: "F1", response_format: "wav", speed: 1.0 }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!speech.ok) throw new Error(`supertonic HTTP ${speech.status}`);
+  const audioWav = Buffer.from(await speech.arrayBuffer());
+  const videoBytes = buildTwoToneVideo(workDir);
+  const videoPath = path.join(workDir, "video.mp4");
+  const audioPath = path.join(workDir, "speech.wav");
+  const outPath = path.join(workDir, "video-with-speech.mp4");
+  fs.writeFileSync(videoPath, videoBytes);
+  fs.writeFileSync(audioPath, audioWav);
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error",
+    "-i", videoPath, "-i", audioPath,
+    "-map", "0:v", "-map", "1:a",
+    "-c:v", "copy", "-c:a", "aac", "-shortest",
+    outPath,
+  ], { timeout: 30_000 });
+  return fs.readFileSync(outPath);
+}
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function loadCorpus(suite) {
+  const corpusPath = path.join(ROOT, "eval", `${suite}.json`);
+  if (!fs.existsSync(corpusPath)) {
+    throw new Error(`suite not found: ${corpusPath}`);
+  }
+  const corpus = JSON.parse(fs.readFileSync(corpusPath, "utf8"));
+  if (corpus.kind !== "agentkit.eval-corpus") throw new Error(`not an eval corpus: ${corpusPath}`);
+  return corpus;
+}
+
+function slugify(value) {
+  return String(value ?? "unknown").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "unknown";
+}
+
+/** Exclusive directory creation: never overwrite an existing run (§11.6). */
+function createRunDirectory({ output, provider, modelSlug }) {
+  const base = path.resolve(output);
+  const parent = path.join(base, slugify(provider), modelSlug);
+  fs.mkdirSync(parent, { recursive: true });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(4).toString("hex")}`;
+    const runDir = path.join(parent, runId);
+    try {
+      fs.mkdirSync(runDir); // no recursive: fails with EEXIST on collision
+      return { runId, runDir };
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error("could not create a unique run directory");
+}
+
+function percentile(values, p) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
+  return sorted[Math.max(0, index)];
+}
+
+/** Probe a local Ollama: availability, requested model, digest. Never downloads. */
+async function probeOllama({ baseUrl, model }) {
+  const base = String(baseUrl).replace(/\/+$/, "");
+  try {
+    const response = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return { available: false, reason: `HTTP ${response.status} from ${base}/api/tags` };
+    const body = await response.json();
+    const entry = (body?.models ?? []).find((m) => m.name === model || m.name === `${model}:latest` || m.model === model);
+    if (!entry) {
+      const names = (body?.models ?? []).map((m) => m.name).slice(0, 10).join(", ");
+      return { available: false, reason: `model "${model}" not present (available: ${names || "none"})` };
+    }
+    return { available: true, digest: entry.digest ?? null, size: entry.size ?? null };
+  } catch (error) {
+    return { available: false, reason: `Ollama unreachable at ${base}: ${String(error?.message ?? error).slice(0, 120)}` };
+  }
+}
+
+/** Run one corpus case against the session; returns the per-case record. */
+async function runCase(casen, { createProvider, model }) {
+  const started = Date.now();
+  const context = { pendingMessageId: null, firstAssistantMessageId: null, concurrentError: null };
+  const turnRecords = [];
+  const tools = await buildTools(casen.tools ?? [], { fakeSearch: casen.fakeSearch });
+  const flatScript = (casen.turns ?? []).flatMap((turn) => turn.providerScript ?? []);
+  const provider = createProvider(flatScript);
+  const agent = createAgent({
+    provider,
+    tools,
+    permissions: casen.permissions ?? null,
+  });
+  const session = agent.createSession({
+    id: `eval-${casen.id}`,
+    limits: casen.limits ?? {},
+  });
+
+  // Media fixtures that require system dependencies are skipped with a reason.
+  const needsVideo = (casen.turns ?? []).some((turn) => turn.videoFixture);
+  const needsSpeechVideo = (casen.turns ?? []).some((turn) => turn.videoFixture === "twoToneVideoWithSpeech");
+  if (needsVideo && !FFMPEG_AVAILABLE) {
+    return { skipped: true, reason: "case needs system ffmpeg (not installed)" };
+  }
+  const supertonicUrl = process.env.AGENTKIT_SUPERTONIC_URL ?? "http://127.0.0.1:8001";
+  const whisperUrl = process.env.AGENTKIT_WHISPER_URL ?? "http://127.0.0.1:8080";
+  if (needsSpeechVideo) {
+    const supertonic = await probeHttpJson(`${supertonicUrl}/v1/health`, (body) => body?.status === "ok");
+    if (!supertonic.up) return { skipped: true, reason: `case needs supertonic-tts (${supertonic.reason}); set AGENTKIT_SUPERTONIC_URL` };
+    const whisper = await probeHttpJson(`${whisperUrl}/health`, (body) => body?.status === "UP");
+    if (!whisper.up) return { skipped: true, reason: `case needs whisper-local (${whisper.reason}); set AGENTKIT_WHISPER_URL` };
+  }
+
+  for (let index = 0; index < (casen.turns ?? []).length; index += 1) {
+    const turn = casen.turns[index];
+    const turnMessageId = `${casen.id}-u${index + 1}`;
+    let text = turn.text ?? "";
+    const attachments = [];
+    if (turn.imageFixture) {
+      attachments.push({ kind: "image", data: buildImageFixture(turn.imageFixture), mimeType: "image/png", name: `${turn.imageFixture}.png` });
+    }
+    if (turn.videoFixture) {
+      const { createVideoFrameExtractor, prepareVideoAttachments } = await import("../tools/media/frames/index.js");
+      const withSpeech = turn.videoFixture === "twoToneVideoWithSpeech";
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "agentkit-eval-video-"));
+      try {
+        let videoBytes;
+        let transcriber = null;
+        if (withSpeech) {
+          videoBytes = await buildTwoToneVideoWithSpeech({ workDir, supertonicUrl });
+          const { createWhisperLocalTranscriber } = await import("../tools/speech/whisper-local/index.js");
+          transcriber = createWhisperLocalTranscriber({ baseUrl: whisperUrl, model: "base", timeoutMs: 120_000 });
+        } else {
+          videoBytes = buildTwoToneVideo(workDir);
+        }
+        const extractor = createVideoFrameExtractor({
+          maxFrames: turn.extractor?.maxFrames ?? 3,
+          width: turn.extractor?.width ?? 128,
+          ...(withSpeech ? { transcriber } : {}),
+        });
+        const extracted = await extractor.extractFrames({ data: videoBytes, mimeType: "video/mp4" });
+        const prepared = prepareVideoAttachments(extracted, { label: withSpeech ? "video-with-speech.mp4" : "two-tone.mp4" });
+        context.transcriptText = extracted.transcript?.text ?? "";
+        attachments.push(...prepared.attachments);
+        text = `${text}\n\n${prepared.contextText}`;
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
+    }
+    const input = { messageId: turnMessageId, text, attachments };
+    if (turn.replyToPendingQuestion && context.pendingMessageId) input.replyToMessageId = context.pendingMessageId;
+    if (turn.replyToFirstAssistant && context.firstAssistantMessageId) input.replyToMessageId = context.firstAssistantMessageId;
+    context.turnMessageId = turnMessageId;
+
+    const controller = new AbortController();
+    const turnStarted = Date.now();
+    const sendPromise = session.send({ ...input, signal: controller.signal });
+    if (casen.cancelAfterRequest) controller.abort();
+
+    if (casen.concurrentSecondSend) {
+      // While the delayed first send is in flight, a second one must be rejected.
+      try {
+        await session.send({ messageId: `${turnMessageId}-b`, text: turn.text ?? "" });
+      } catch (second) {
+        context.concurrentError = second instanceof AgentKitError ? second.code : String(second?.message ?? "error");
+      }
+    }
+
+    let envelope = null;
+    let error = null;
+    try {
+      envelope = await sendPromise;
+    } catch (caught) {
+      error = caught;
+    }
+
+    if (envelope) {
+      if (!context.firstAssistantMessageId && envelope.status === "completed") {
+        context.firstAssistantMessageId = envelope.messageId;
+      }
+      if (envelope.status === "needs_input") context.pendingMessageId = envelope.messageId;
+    }
+    const failures = error
+      ? [`turn ${index + 1} threw: ${error instanceof AgentKitError ? `${error.code}: ${error.message}` : String(error?.message ?? error)}`]
+      : evaluateExpectations(envelope, turn.expect ?? {}, context);
+    turnRecords.push({
+      turn: index + 1,
+      status: envelope?.status ?? (error instanceof AgentKitError ? error.code : "threw"),
+      warnings: envelope?.warnings.map((w) => w.code) ?? [],
+      textPreview: (envelope?.content.map((b) => (b.type === "text" ? b.text : b.type === "question" ? `[pregunta] ${b.text}` : `[${b.type}]`)).join(" ") ?? "").slice(0, 300),
+      durationMs: Date.now() - turnStarted,
+      failures,
+    });
+    if (error && !casen.concurrentSecondSend) break;
+  }
+
+  const allFailures = turnRecords.flatMap((r) => r.failures);
+  return {
+    id: casen.id,
+    family: casen.family,
+    language: casen.language ?? "unknown",
+    mode: casen.mode,
+    ok: allFailures.length === 0 && turnRecords.length === (casen.turns ?? []).length,
+    failures: allFailures,
+    turns: turnRecords,
+    durationMs: Date.now() - started,
+  };
+}
+
+function writeSummary(runDir, { corpus, provider, model, records, skipped, digest }) {
+  const passed = records.filter((r) => r.ok);
+  const failed = records.filter((r) => !r.ok);
+  const durations = records.map((r) => r.durationMs);
+  const byFamily = {};
+  for (const record of records) {
+    byFamily[record.family] ??= { pass: 0, fail: 0 };
+    byFamily[record.family][record.ok ? "pass" : "fail"] += 1;
+  }
+  const lines = [];
+  lines.push(`# Evaluación — ${corpus.name} (${corpus.version})`);
+  lines.push("");
+  lines.push(`- Proveedor/modelo: **${provider}/${model}**${digest ? ` (digest ${digest.slice(0, 12)}…)` : ""}`);
+  lines.push(`- Casos: ${passed.length} pass · ${failed.length} fail · ${skipped.length} skipped`);
+  lines.push(`- Duración: p50 ${percentile(durations, 50) ?? "-"} ms · p95 ${percentile(durations, 95) ?? "-"} ms`);
+  lines.push("");
+  lines.push("| Familia | pass | fail |");
+  lines.push("|---|---|---|");
+  for (const [family, counts] of Object.entries(byFamily)) {
+    lines.push(`| ${family} | ${counts.pass} | ${counts.fail} |`);
+  }
+  if (failed.length > 0) {
+    lines.push("");
+    lines.push("## Fallos");
+    for (const record of failed) {
+      lines.push(`- **${record.id}**: ${record.failures.join(" · ")}`);
+    }
+  }
+  if (skipped.length > 0) {
+    lines.push("");
+    lines.push("## Omitidos (con motivo)");
+    for (const skip of skipped) {
+      lines.push(`- **${skip.id}**: ${skip.reason}`);
+    }
+  }
+  lines.push("");
+  lines.push("Nota: los casos offline prueban la mecánica del harness con providers scripted;");
+  lines.push("no demuestran que un modelo real sepa usar herramientas (v2 §10). Ninguna cifra");
+  lines.push("de este reporte implica ausencia de alucinaciones.");
+  fs.writeFileSync(path.join(runDir, "summary.md"), lines.join("\n"), "utf8");
+  return { passed: passed.length, failed: failed.length, byFamily, p50: percentile(durations, 50), p95: percentile(durations, 95) };
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      provider: { type: "string", default: "scripted" },
+      model: { type: "string", default: "scripted-v1" },
+      suite: { type: "string", default: "core.v1" },
+      output: { type: "string", default: "results" },
+      case: { type: "string" },
+      "ollama-url": { type: "string", default: "http://127.0.0.1:11434" },
+      "list-cases": { type: "boolean", default: false },
+    },
+  });
+
+  const corpus = loadCorpus(values.suite);
+  if (values["list-cases"]) {
+    for (const casen of corpus.cases) {
+      console.log(`${casen.id.padEnd(40)} ${casen.family.padEnd(14)} ${casen.language} ${casen.mode}`);
+    }
+    return;
+  }
+
+  let cases = corpus.cases;
+  if (values.case) cases = cases.filter((c) => c.id === values.case || c.family === values.case);
+  const wantedMode = values.provider === "scripted" ? "offline" : "live";
+  const runnable = cases.filter((c) => c.mode === wantedMode || c.mode === "both");
+  const skipped = cases
+    .filter((c) => !runnable.includes(c))
+    .map((c) => ({ id: c.id, reason: `case mode is "${c.mode}", runner provider is ${values.provider}` }));
+
+  let createProvider;
+  let digest = null;
+  if (values.provider === "scripted") {
+    // A FRESH scripted provider per case: each case owns its script.
+    createProvider = (flatScript) => createScriptedProvider({ script: flatScript, model: values.model });
+  } else if (values.provider === "ollama") {
+    const probe = await probeOllama({ baseUrl: values["ollama-url"], model: values.model });
+    if (!probe.available) {
+      console.error(`[skip] Ollama/model unavailable: ${probe.reason}`);
+      console.error("[skip] No models were downloaded and nothing was sent to remote providers (v2 §11.6).");
+      skipped.forEach((s) => console.error(`[skip] ${s.id}: ${s.reason}`));
+      process.exitCode = 2;
+      return;
+    }
+    digest = probe.digest;
+    const shared = createOllamaProvider({ baseUrl: values["ollama-url"], model: values.model });
+    createProvider = () => shared; // live: the real provider, no script
+  } else {
+    throw new Error(`unknown provider "${values.provider}" (use scripted | ollama)`);
+  }
+
+  const { runId, runDir } = createRunDirectory({ output: values.output, provider: values.provider, modelSlug: slugify(values.model) });
+  const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+
+  const records = [];
+  for (const casen of runnable) {
+    process.stdout.write(`[run] ${casen.id} … `);
+    const record = await runCase(casen, { createProvider, model: values.model });
+    if (record.skipped) {
+      skipped.push({ id: casen.id, reason: record.reason });
+      console.log(`skipped (${record.reason})`);
+      continue;
+    }
+    record.manifestRef = { corpus: corpus.name, corpusVersion: corpus.version };
+    records.push(record);
+    fs.mkdirSync(path.join(runDir, "cases"), { recursive: true });
+    fs.writeFileSync(path.join(runDir, "cases", `${slugify(casen.id)}.json`), JSON.stringify(record, null, 2), "utf8");
+    console.log(record.ok ? "pass" : `FAIL (${record.failures.length})`);
+  }
+
+  const manifest = {
+    kind: "agentkit.eval-run",
+    version: 1,
+    runId,
+    startedAt: new Date().toISOString(),
+    harness: { name: packageJson.name, version: packageJson.version },
+    runner: { suite: corpus.name, corpusVersion: corpus.version },
+    provider: { id: values.provider, model: values.model, ...(digest ? { digest } : {}) },
+    configuration: { suite: values.suite, node: process.version },
+    cases: records.map((r) => ({ id: r.id, ok: r.ok, family: r.family })),
+    skipped,
+  };
+  fs.writeFileSync(path.join(runDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+  const totals = writeSummary(runDir, { corpus, provider: values.provider, model: values.model, records, skipped, digest });
+  console.log(`\n[done] ${runDir}`);
+  console.log(`[done] ${totals.passed} pass · ${totals.failed} fail · ${skipped.length} skipped → summary.md`);
+  if (totals.failed > 0) process.exitCode = 1;
+}
+
+main().catch((error) => {
+  console.error(`[error] ${error?.stack ?? error}`);
+  process.exitCode = 1;
+});
