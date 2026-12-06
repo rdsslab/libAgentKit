@@ -115,6 +115,25 @@ inglés). Resultados inmutables con manifiesto; el comparador marca cambios de
 modelo/dataset. Ver `eval/README.md` y los resultados medidos en
 `docs/PASO7_INFORME_ENTREGA.md`.
 
+## CLI interactivo de pruebas
+
+```bash
+node scripts/cli.mjs --provider ollama --model qwen3.5:4b --tools calculator,web_search
+node scripts/cli.mjs --provider ollama --model qwen3.5:4b --ask "¿Cuánto es 7*6?"
+node scripts/cli.mjs --analyze results/cli/<log>.jsonl      # análisis del log
+```
+
+REPL con `you>`: muestra `status`, texto, uso de **tools verificado por turno**
+(🔧 ok/✖ código + duración), artefactos **guardados en disco** (el CLI actúa
+como consumidor y confirma la entrega), warnings y usage. Comandos:
+`/tools` (capacidades efectivas), `/history`, `/exit`. Cada sesión queda en un
+**log JSONL** (`results/cli/…`, gitignored) con config + eventos del harness +
+envelope completo por turno — analyzable con jq o con `--analyze`, que reporta
+uso de tools, histograma de warnings y oportunidades de mejora (tools
+alucinadas, respuestas vacías, timeouts). Herramientas disponibles por flag:
+`--tools calculator,create_file,web_search,run_command,speak,transcribe_audio`
+(`run_command` requiere `--allow-binaries`, vacía = inerte).
+
 ## Seguridad (resumen — detalles en `docs/SECURITY.md`)
 
 - El núcleo no hace red salvo al endpoint del proveedor: sin disco, shell ni

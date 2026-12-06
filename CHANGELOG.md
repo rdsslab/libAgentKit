@@ -51,6 +51,13 @@ El código de v0.8.3 permanece en el historial de git (análisis en
   comparador `scripts/compare.mjs` (2+ ejecuciones, marca cambios de configuración).
 - Resultados live medidos con qwen3.5:4b y lfm3-omni:2b (ver informe de entrega).
 
+### Added (CLI)
+- `agentkit` (`scripts/cli.mjs`): REPL interactivo + modo one-shot (`--ask`)
+  con selección de proveedor/modelo/tools, **uso de tools verificado por
+  turno**, artefactos guardados en disco (el CLI actúa como consumidor) y
+  **log JSONL** por sesión con analizador (`--analyze`: uso de tools,
+  histograma de warnings, oportunidades de mejora como tools alucinadas).
+
 ### Changed
 - Node ≥22; distribución pensada para npm (antes: URL de git).
 - 1 dependencia directa (ajv); adaptadores con `fetch` nativo.

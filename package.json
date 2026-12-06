@@ -4,6 +4,9 @@
   "description": "Minimalist agent harness core: versioned result envelope, bounded tool loop, artifacts, threads and local providers (Ollama, OpenAI-compatible).",
   "type": "module",
   "main": "src/index.js",
+  "bin": {
+    "agentkit": "scripts/cli.mjs"
+  },
   "files": [
     "src/",
     "examples/",

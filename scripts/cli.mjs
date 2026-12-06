@@ -1,0 +1,262 @@
+#!/usr/bin/env node
+/**
+ * agentkit CLI — interactive testing harness (v2 §13: the consumer app role).
+ *
+ *   agentkit --provider ollama --model qwen3.5:4b
+ *   agentkit --provider scripted --script steps.json --ask "¿7*6?"   # offline
+ *   agentkit --analyze results/cli/…/session.jsonl                   # analizar log
+ *
+ * Per turn it prints: status, text, tool usage (🔧 ok/failed + duration),
+ * artifacts (saved to disk — creating ≠ delivering), warnings and usage.
+ * Everything lands in a JSONL session log for later analysis.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import readline from "node:readline/promises";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+
+import { createAgent, createOllamaProvider, createOpenAICompatibleProvider } from "../src/index.js";
+import { AgentKitError } from "../src/contracts/errors.js";
+import { createScriptedProvider } from "../eval/fake-provider.mjs";
+import { createCliLogger, analyzeCliLog } from "./cli-log.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function slugify(value) {
+  return String(value ?? "unknown").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "unknown";
+}
+
+async function buildTools(names, { allowBinaries = [] } = {}) {
+  const tools = [];
+  for (const name of names) {
+    if (name === "calculator") {
+      const { createCalculatorTool } = await import("../tools/calculator/index.js");
+      tools.push(createCalculatorTool());
+    } else if (name === "create_file") {
+      const { createCreateFileTool } = await import("../tools/create-file/index.js");
+      tools.push(createCreateFileTool());
+    } else if (name === "web_search") {
+      const { createWebSearchTool, duckDuckGoSearch } = await import("../tools/web-search/index.js");
+      tools.push(createWebSearchTool({ search: duckDuckGoSearch }));
+      console.error("[nota] web_search usa scraping de DuckDuckGo por defecto; los resultados son datos no confiables.");
+    } else if (name === "run_command") {
+      const { createRunCommandTool } = await import("../tools/run-command/index.js");
+      tools.push(createRunCommandTool({ allowedBinaries: allowBinaries }));
+      console.error(`[nota] run_command con allowlist: ${allowBinaries.length > 0 ? allowBinaries.join(", ") : "VACÍA (inerte)"}`);
+    } else if (name === "speak") {
+      const { createSupertonicSpeaker, createSpeakTool } = await import("../tools/speech/supertonic-tts/index.js");
+      tools.push(createSpeakTool({ speaker: createSupertonicSpeaker({ baseUrl: process.env.AGENTKIT_SUPERTONIC_URL ?? "http://127.0.0.1:8001" }) }));
+    } else if (name === "transcribe_audio") {
+      const { createWhisperLocalTranscriber, createTranscribeAudioTool } = await import("../tools/speech/whisper-local/index.js");
+      tools.push(createTranscribeAudioTool({
+        transcriber: createWhisperLocalTranscriber({
+          baseUrl: process.env.AGENTKIT_WHISPER_URL ?? "http://127.0.0.1:8080",
+          apiKey: process.env.AGENTKIT_WHISPER_API_KEY ?? null,
+        }),
+      }));
+      console.error("[nota] transcribe_audio requiere adjuntos vinculados por el host; el CLI aún no adjunta audio.");
+    } else {
+      throw new Error(`tool desconocida "${name}" (disponibles: calculator, create_file, web_search, run_command, speak, transcribe_audio)`);
+    }
+  }
+  return tools;
+}
+
+function createProvider({ provider, model, baseUrl, apiKey, script }) {
+  if (provider === "ollama") {
+    return createOllamaProvider({ baseUrl: baseUrl ?? "http://127.0.0.1:11434", model });
+  }
+  if (provider === "openai-compatible") {
+    return createOpenAICompatibleProvider({ baseUrl: baseUrl, model, apiKey });
+  }
+  if (provider === "scripted") {
+    const steps = script ? JSON.parse(fs.readFileSync(script, "utf8")) : [{ text: "[scripted: sin guion cargado]" }];
+    return createScriptedProvider({ script: steps, model });
+  }
+  throw new Error(`proveedor desconocido "${provider}" (ollama | openai-compatible | scripted)`);
+}
+
+function printEnvelope(envelope, artifactsDir, logger) {
+  console.log(`\n── status: ${envelope.status} · ${envelope.messageId} · ${(envelope.usage && `${envelope.usage.inputTokens}+${envelope.usage.outputTokens} tok`) || "sin usage"}`);
+  for (const block of envelope.content) {
+    if (block.type === "text") console.log(`\n${block.text}\n`);
+    else if (block.type === "json") console.log(`[json] ${JSON.stringify(block.value)}`);
+    else if (block.type === "question") {
+      console.log(`[pregunta ${block.questionId}] ${block.text}`);
+      if (block.options) console.log(`  opciones: ${block.options.join(" · ")} (texto libre permitido)`);
+    } else if (block.type === "artifact") {
+      // The CLI IS the consumer: it verifies and saves the bytes (delivery).
+      if (block.transfer.mode === "inline") {
+        const bytes = Buffer.from(block.content, "base64");
+        const target = path.join(artifactsDir, `${block.artifactId}-${block.filename}`);
+        fs.mkdirSync(artifactsDir, { recursive: true });
+        fs.writeFileSync(target, bytes);
+        console.log(`[artefacto] ${block.filename} (${block.sizeBytes} bytes, ${block.mimeType}) → ${target}`);
+      } else {
+        console.log(`[artefacto] ${block.filename} por protocolo de partes (${block.transfer.chunkSize} B/parte)`);
+      }
+    }
+  }
+  if (envelope.warnings.length > 0) {
+    console.log(`⚠ warnings: ${envelope.warnings.map((w) => w.code).join(", ")}`);
+  }
+  if (envelope.error) {
+    console.log(`✖ error: ${envelope.error.code} — ${envelope.error.message}`);
+  }
+}
+
+function printToolUsage(envelope) {
+  if (envelope.toolExecutions.length === 0) return;
+  console.log("── tools usadas en este turno:");
+  for (const execution of envelope.toolExecutions) {
+    const mark = execution.ok ? "🔧 ok" : `✖ ${execution.error?.code ?? "error"}`;
+    console.log(`   ${mark.padEnd(28)} ${execution.tool} · ${execution.durationMs} ms`);
+  }
+  const rejected = envelope.toolExecutions.filter((t) => !t.ok && ["TOOL_UNKNOWN", "TOOL_NOT_AUTHORIZED"].includes(t.error?.code));
+  if (rejected.length > 0) {
+    console.log(`   ⚠ el modelo intentó tools no disponibles: ${[...new Set(rejected.map((t) => t.tool))].join(", ")}`);
+  }
+}
+
+function defaultLogPath(provider, model) {
+  const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}`;
+  return path.resolve(ROOT, "results", "cli", slugify(provider), slugify(model), `${runId}.jsonl`);
+}
+
+async function runTurn(session, { text, turn, logger, artifactsDir, timeoutMs }) {
+  const controller = new AbortController();
+  const started = Date.now();
+  logger.event({ type: "turn.input", turn, messageId: `${turn}`, text });
+  const envelope = await session.send({ messageId: `cli-u${turn}`, text, signal: controller.signal });
+  const durationMs = Date.now() - started;
+  logger.event({ type: "turn.end", turn, durationMs, envelope });
+  printToolUsage(envelope);
+  printEnvelope(envelope, artifactsDir, logger);
+  return { envelope, durationMs };
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      provider: { type: "string", default: "ollama" },
+      model: { type: "string", default: "qwen3.5:4b" },
+      "base-url": { type: "string" },
+      "api-key": { type: "string" },
+      tools: { type: "string", default: "calculator,create_file" },
+      "allow-binaries": { type: "string", default: "" },
+      system: { type: "string", default: "Eres un asistente útil y honesto. Responde en el idioma del usuario." },
+      "session-id": { type: "string" },
+      log: { type: "string" },
+      ask: { type: "string" },
+      script: { type: "string" },
+      "timeout-ms": { type: "string", default: "300000" },
+      analyze: { type: "string" },
+    },
+  });
+
+  if (values.analyze) {
+    const report = analyzeCliLog(values.analyze);
+    console.log(`# Log: ${report.logPath}`);
+    console.log(`Config: ${report.config.provider}/${report.config.model} · tools: ${(report.config.tools ?? []).join(", ") || "ninguna"}`);
+    console.log(`Turnos: ${report.turns} · estados: ${JSON.stringify(report.statusCount)}`);
+    console.log(`Duración: p50 ${report.durationMs.p50} ms · p95 ${report.durationMs.p95} ms · total ${report.durationMs.total} ms`);
+    console.log("\nUso de tools:");
+    for (const [tool, usage] of Object.entries(report.toolUsage)) {
+      console.log(`  ${tool.padEnd(20)} ${usage.ok} ok / ${usage.failed} fallos · media ${usage.avgMs} ms`);
+    }
+    if (report.toolRejections.length > 0) console.log(`  rechazos: ${JSON.stringify(report.toolRejections)}`);
+    if (Object.keys(report.warnings).length > 0) console.log(`\nWarnings: ${JSON.stringify(report.warnings)}`);
+    console.log("\nOportunidades de mejora detectadas:");
+    for (const opportunity of report.opportunities.length > 0 ? report.opportunities : ["(ninguna mecánica evidente en este log)"]) {
+      console.log(`  - ${opportunity}`);
+    }
+    return;
+  }
+
+  const toolNames = values.tools.split(",").map((t) => t.trim()).filter(Boolean);
+  const allowBinaries = values["allow-binaries"].split(",").map((t) => t.trim()).filter(Boolean);
+  const tools = await buildTools(toolNames, { allowBinaries });
+  const provider = createProvider({ provider: values.provider, model: values.model, baseUrl: values["base-url"], apiKey: values["api-key"], script: values.script });
+  const timeoutMs = Number(values["timeout-ms"]);
+  const limits = { timeoutMs, providerTimeoutMs: timeoutMs };
+
+  const logPath = values.log ? path.resolve(values.log) : defaultLogPath(values.provider, values.model);
+  const artifactsDir = path.join(path.dirname(logPath), "artifacts");
+  const logger = createCliLogger({
+    filePath: logPath,
+    config: { provider: values.provider, model: values.model, tools: toolNames, limits, system: values.system, node: process.version },
+  });
+
+  const agent = createAgent({ provider, tools, limits, onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }) });
+  const session = agent.createSession({
+    id: values["session-id"] ?? `cli-${crypto.randomBytes(4).toString("hex")}`,
+    system: values.system,
+    onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }),
+  });
+
+  console.error(`[agentkit] ${values.provider}/${values.model} · tools: ${toolNames.join(", ") || "ninguna"} · log: ${logger.path}`);
+  console.error("[agentkit] comandos: /tools /history /exit — Ctrl+C para salir");
+
+  const turns = [];
+  let turn = 0;
+  const askAndPrint = async (text) => {
+    turn += 1;
+    const { envelope, durationMs } = await runTurn(session, { text, turn, logger, artifactsDir, timeoutMs });
+    turns.push({ envelope, durationMs });
+    if (envelope.status === "needs_input") {
+      const pending = session.pendingQuestion();
+      if (pending) console.log(`[agentkit] pregunta pendiente — responde normalmente para continuar (${pending.messageId.slice(0, 18)}…)`);
+    }
+    return envelope;
+  };
+
+  if (values.ask) {
+    await askAndPrint(values.ask);
+    return;
+  }
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: "\nyou> " });
+  rl.prompt();
+  for (;;) {
+    let line;
+    try {
+      line = await rl.question("");
+    } catch {
+      break; // Ctrl+C / EOF
+    }
+    const input = line.trim();
+    if (!input) { rl.prompt(); continue; }
+    if (input === "/exit" || input === "/quit") break;
+    if (input === "/tools") {
+      console.log(session.capabilities() ? `tools registradas: ${toolNames.join(", ") || "ninguna"}` : "");
+      console.log(`capacidades: ${JSON.stringify(session.capabilities())}`);
+      rl.prompt();
+      continue;
+    }
+    if (input === "/history") {
+      const state = session.exportState();
+      console.log(state.session.history.map((entry) => `${entry.role === "user" ? "you" : "assistant"}: ${entry.text.slice(0, 120)}`).join("\n"));
+      rl.prompt();
+      continue;
+    }
+    try {
+      await askAndPrint(input);
+    } catch (error) {
+      const code = error instanceof AgentKitError ? error.code : "ERROR";
+      console.error(`✖ ${code}: ${String(error?.message ?? error).slice(0, 300)}`);
+      logger.event({ type: "turn.error", turn, code, message: String(error?.message ?? error).slice(0, 300) });
+    }
+    rl.prompt();
+  }
+  rl.close();
+  console.error(`[agentkit] sesión en ${logger.path} (${turns.length} turnos)`);
+}
+
+main().catch((error) => {
+  console.error(`[error] ${error?.stack ?? error}`);
+  process.exitCode = 1;
+});
