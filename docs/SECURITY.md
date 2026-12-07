@@ -33,6 +33,27 @@ verifica y lo que el host controla.
 | `create_file` | Escritura | Filename saneado (sin traversal), MIME explícito, JSON validado, límites de tamaño | Crea artefactos en memoria; escribir a disco es del host |
 | `speech/*`, `media/frames` | Servicios externos locales | URL fija por configuración, timeouts propios, límites de tamaño, degradación con warnings | Las credenciales solo van al servicio configurado |
 
+## Hardening de red para producción (opt-in)
+
+El guard SSRF de `web_search`/`fetch_page` hace una comprobación literal del
+host en cada salto (loopback, privada, link-local, metadata, tricks
+decimal/hex/octal, IPv4-mapeado en IPv6) y revalida cada redirección. Esa
+comprobación **no previene por sí sola DNS rebinding ni TOCTOU**: entre la
+validación y el conectado la DNS puede resolverse a otra IP.
+
+Para garantías más fuertes en producción, el host debe inyectar un
+`fetchImpl` endurecido (tanto `guardedFetch` como `createFetchPageTool`
+aceptan `fetchImpl`; v2 §8 permite delegar la seguridad del transporte al
+host). Patrón recomendado para ese `fetchImpl`:
+
+1. Resolver el nombre con `node:dns` a su(s) IP(s).
+2. Rechazar cualquier IP que no sea pública (loopback/privada/link-local/CGNAT/metadata).
+3. Conectar a esa IP específica fijando `Host`/`SNI` al nombre original, para evitar que una posterior redirección o rebinding alcance un host distinto.
+4. Aplicar los mismos tope de bytes, timeout y tipos de contenido del guard.
+
+`fetch_page` ya expone `fetchImpl` y `allowPrivateNetwork` (off por defecto);
+el host puede pasarle un `fetchImpl` pinado y dejar `allowPrivateNetwork: false`.
+
 ## Responsabilidades intransferibles del host
 
 - Almacenamiento, retención y borrado (el estado exportado no borra copias en
