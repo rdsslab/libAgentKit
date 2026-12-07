@@ -22,6 +22,7 @@ import { createAgent, createOllamaProvider, createOpenAICompatibleProvider } fro
 import { AgentKitError } from "../src/contracts/errors.js";
 import { createScriptedProvider } from "../eval/fake-provider.mjs";
 import { createCliLogger, analyzeCliLog } from "./cli-log.mjs";
+import pkg from "../package.json" with { type: "json" };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -198,7 +199,7 @@ async function main() {
   const artifactsDir = path.join(path.dirname(logPath), "artifacts");
   const logger = createCliLogger({
     filePath: logPath,
-    config: { provider: values.provider, model: values.model, tools: toolNames, limits, system: values.system, node: process.version },
+    config: { provider: values.provider, model: values.model, version: pkg.version, tools: toolNames, limits, system: values.system, node: process.version },
   });
 
   const agent = createAgent({ provider, tools, limits, onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }) });

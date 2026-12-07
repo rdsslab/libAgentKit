@@ -145,6 +145,44 @@ alucinadas, respuestas vacías, timeouts). Herramientas disponibles por flag:
 - `AbortSignal` no garantiza detener handlers que lo ignoren: los efectos
   externos requieren controles propios del host.
 
+## Runbook de operación
+
+**SearXNG fijado a localhost (búsqueda web live):**
+```bash
+docker rm -f searxng 2>/dev/null || true
+docker run -d --name searxng --restart unless-stopped \
+  -p 127.0.0.1:8888:8080 searxng/searxng:latest
+# Habilitar JSON dentro del contenedor (si falta) y reiniciar:
+docker exec searxng sh -c "grep -q 'json' /etc/searxng/settings.yml || cat >> /etc/searxng/settings.yml <<'Y'
+search:
+  formats:
+    - html
+    - json
+Y"
+docker restart searxng && sleep 5
+curl -s "http://127.0.0.1:8888/search?q=test&format=json" | head -c 120
+```
+Para producción local, montar un volumen en `/etc/searxng` y pin la imagen por digest (`docker inspect --format='{{index .RepoDigests 0}}' searxng/searxng:latest`).
+
+**Límites de sesión (Paso 3):** `maxTurnsPerSession`, `maxToolCallsPerSession` y
+`maxWallClockMsPerSession` (todos opcionales, `null` = desactivado). Al exceder
+se devuelve un envelope `failed` con `error.code`:
+`SESSION_LIMIT_TURNS`, `SESSION_LIMIT_TOOL_CALLS` o
+`SESSION_LIMIT_WALLCLOCK`. Los contadores se exponen en
+`session.exportState().sessionUsage`.
+
+**Leer logs de una sesión CLI:**
+```bash
+node scripts/cli.mjs --analyze results/cli/<proveedor>/<modelo>/<run>.jsonl
+```
+El log JSONL incluye versión, proveedor/modelo, herramientas, límites, y los
+códigos de warning/error por turno. Nunca contiene secretos ni argumentos de
+tools.
+
+**Modelo de prueba recomendado:** `qwen3.5:0.8b` (el más pequeño, ~1,3 GB) es
+el más rápido y barato para iterar; `qwen3.5:4b` es el de referencia. No cargar
+dos modelos a la vez en Ollama en este host (i3, 7,5 GB RAM).
+
 ## Documentación
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — módulos, dependencias y loop.
