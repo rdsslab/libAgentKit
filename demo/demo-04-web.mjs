@@ -20,7 +20,7 @@ const agent = createAgent({
     createWebSearchTool({ search: (input) => searxngSearch({ baseUrl: "http://127.0.0.1:8888", ...input }) }),
     createFetchPageTool(),
   ],
-  limits: { maxToolRounds: 6, timeoutMs: 300_000 },
+  limits: { maxToolRounds: 6, timeoutMs: 600_000 },
 });
 
 const session = agent.createSession({

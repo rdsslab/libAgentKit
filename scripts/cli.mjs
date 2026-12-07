@@ -163,7 +163,7 @@ async function main() {
       log: { type: "string" },
       ask: { type: "string" },
       script: { type: "string" },
-      "timeout-ms": { type: "string", default: "300000" },
+      "timeout-ms": { type: "string", default: "600000" },
       searxng: { type: "string" },
       analyze: { type: "string" },
     },

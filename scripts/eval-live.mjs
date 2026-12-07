@@ -118,7 +118,7 @@ async function runCase(caseId, { provider, model, searxngUrl, artifactsDir, syst
   const agent = createAgent({ provider, tools });
   const session = agent.createSession({
     id: `live-${caseId}-${crypto.randomBytes(3).toString("hex")}`,
-    limits: { maxToolRounds: 6, timeoutMs: 300_000 },
+    limits: { maxToolRounds: 6, timeoutMs: 600_000 },
     system: systemPrompt,
   });
 
