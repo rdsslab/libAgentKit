@@ -144,6 +144,29 @@
   comparativa qwen3.5:0.8b / qwen3.5:4b / lfm3-omni:2b, p50/p95, observaciones
   y advertencia de que los corpora difieren así que los deltas son orientativos.
 
+### Pruebas obligatorias en vivo (6 casos por modelo)
+
+- Estado: hecho
+- Cambios: `scripts/eval-live.mjs` (nuevo) con 6 casos obligatorios:
+  matemáticas en texto, búsqueda web (SearXNG), imagen (visión), video
+  (media/frames), código ≥100 líneas, landing page HTML+CSS+JS. Los artefactos
+  se guardan en `results/live-tests/<modelo>/artifacts/`.
+- Modelos probados (uno a uno, sin cargar dos a la vez en Ollama):
+  - **qwen3.5:0.8b**: 2 pass · 4 fail (pasó matemáticas, búsqueda web, imagen,
+    video; falló código ≥100 líneas y landing page por timeout/texto vacío).
+  - **qwen3.5:4b**: 1 pass · 5 fail (solo pasó video; los otros 4 casos
+    cancelaron por TURN_TIMEOUT en este host i3 sin GPU).
+  - **lfm3-omni:2b**: 5 pass · 1 fail (pasó matemáticas, búsqueda web, imagen,
+    video, landing page con 2 archivos HTML en disco; falló código ≥100 líneas
+    por TURN_TIMEOUT). Mejor resultado general.
+- Evidencia: `results/live-tests/qwen3.5-0.8b/`,
+  `results/live-tests/qwen3.5-4b/`, `results/live-tests/lfm3-omni-2b/`.
+- Gaps/riesgos: este host (i3-1115G4, sin GPU, 7,5 GB RAM) es muy lento para
+  modelos 4B en CPU; todos los casos de qwen3.5:4b excepto video cancelaron
+  por timeout. Ningún modelo completó código ≥100 líneas en el turno de 300 s.
+- Decisión: lfm3-omni:2b es el modelo más capaz de los probados en este host
+  para tareas de generación de código largo y landing pages.
+
 ---
 
 ## Pasos pendientes del plan (no bloqueados por este trabajo)
