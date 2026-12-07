@@ -167,6 +167,33 @@
 - Decisión: lfm3-omni:2b es el modelo más capaz de los probados en este host
   para tareas de generación de código largo y landing pages.
 
+### System prompt por defecto mejorado
+
+- Estado: hecho
+- Cambios: `scripts/cli.mjs` y `scripts/eval-live.mjs` usan ahora un system
+  prompt por defecto más completo que guía al modelo para: usar herramientas
+  y citar fuentes, esperar resultados antes de responder, no inventar datos,
+  proporcionar código completo y responder en el idioma del usuario.
+- Motivación: en el caso de búsqueda web, el modelo anterior a veces no citaba
+  URLs o no usaba las herramientas disponibles. El nuevo prompt reduce ese
+  comportamiento sin ser específico de un caso.
+
+### Múltiples turnos por caso (harness de pruebas live)
+
+- Estado: hecho
+- Cambios: `scripts/eval-live.mjs` ejecuta ahora hasta 3 turnos automáticos por
+  caso (`MAX_TURNS_PER_CASE`). Si el modelo ejecuta herramientas con éxito pero
+  no produce texto final (respuesta vacía o muy corta), el harness envía un
+  mensaje de seguimiento automático ("Continúa y proporciona la respuesta final
+  completa basada en los resultados de las herramientas anteriores.").
+- ¿Es del harness o del consumo externo? El núcleo (`session.send`) ya es
+  multi-turno por diseño (mantiene el historial). Lo que se añade aquí es un
+  patrón de auto-continuación en el script de pruebas, no una modificación del
+  contrato del núcleo. El host puede controlar los turnos mediante `send()`
+  repetidos con `replyToMessageId`.
+- Evidencia: con qwen3.5:0.8b se generó `codigo-100lineas-response.py`
+  (2903 bytes) que antes no existía gracias al segundo turno de seguimiento.
+
 ---
 
 ## Pasos pendientes del plan (no bloqueados por este trabajo)

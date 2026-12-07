@@ -158,7 +158,7 @@ async function main() {
       "api-key": { type: "string" },
       tools: { type: "string", default: "calculator,create_file" },
       "allow-binaries": { type: "string", default: "" },
-      system: { type: "string", default: "Eres un asistente útil y honesto. Responde en el idioma del usuario." },
+      system: { type: "string", default: "Eres un asistente útil, honesto y preciso. Si necesitas información actual o externa, usa las herramientas disponibles y cita siempre la URL de la fuente. Cuando uses una herramienta, espera su resultado y luego responde con la información obtenida. No inventes datos; si no sabes algo, di que no lo sabes. Responde en el idioma del usuario." },
       "session-id": { type: "string" },
       log: { type: "string" },
       ask: { type: "string" },

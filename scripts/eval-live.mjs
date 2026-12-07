@@ -38,6 +38,19 @@ import { createVideoFrameExtractor, prepareVideoAttachments } from "../tools/med
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+/** System prompt por defecto: guía genérica que mejora las respuestas del modelo. */
+const DEFAULT_SYSTEM_PROMPT =
+  "Eres un asistente útil, honesto y preciso. Sigue estas reglas:\n" +
+  "1. Si necesitas información actual o externa que no esté en tu conocimiento, " +
+  "usa las herramientas disponibles (como web_search y fetch_page) y cita siempre " +
+  "la URL de la fuente.\n" +
+  "2. Cuando uses una herramienta, espera su resultado y luego responde con la " +
+  "información obtenida de forma clara y completa.\n" +
+  "3. No inventes datos ni cites fuentes que no hayas consultado. " +
+  "Si no sabes algo, di que no lo sabes.\n" +
+  "4. Cuando generes código o archivos, proporciona el código completo y listo para usar.\n" +
+  "5. Responde en el mismo idioma que el usuario.";
+
 function slugify(value) {
   return String(value ?? "unknown")
     .toLowerCase()
@@ -91,13 +104,22 @@ async function buildToolsForCase(caseId, { searxngUrl }) {
   return tools;
 }
 
-/** Ejecuta un caso contra una sesión nueva y devuelve el resultado. */
-async function runCase(caseId, { provider, model, searxngUrl, artifactsDir }) {
+/** Número máximo de turnos de seguimiento automático por caso. */
+const MAX_TURNS_PER_CASE = 3;
+
+/** Mensaje de seguimiento automático cuando el modelo necesita continuar. */
+const FOLLOW_UP_PROMPT =
+  "Continúa y proporciona la respuesta final completa basada en los resultados " +
+  "de las herramientas anteriores. No dejes la respuesta a medias.";
+
+/** Ejecuta un caso contra una sesión nueva con soporte de múltiples turnos. */
+async function runCase(caseId, { provider, model, searxngUrl, artifactsDir, systemPrompt = DEFAULT_SYSTEM_PROMPT }) {
   const tools = await buildToolsForCase(caseId, { searxngUrl });
   const agent = createAgent({ provider, tools });
   const session = agent.createSession({
     id: `live-${caseId}-${crypto.randomBytes(3).toString("hex")}`,
     limits: { maxToolRounds: 6, timeoutMs: 300_000 },
+    system: systemPrompt,
   });
 
   const started = Date.now();
@@ -153,27 +175,62 @@ async function runCase(caseId, { provider, model, searxngUrl, artifactsDir }) {
       throw new Error(`caso desconocido: ${caseId}`);
   }
 
-  const input = { messageId: `live-u-${caseId}`, text: textPrompt, attachments };
-  const envelope = await session.send(input);
+  // Bucle de múltiples turnos: el modelo puede necesitar varios turnos para
+  // completar tareas largas (código, landing page, búsqueda con fetch_page).
+  let envelope = null;
+  let turnCount = 0;
+  let needsFollowUp = true;
+
+  while (needsFollowUp && turnCount < MAX_TURNS_PER_CASE) {
+    turnCount += 1;
+    const turnStarted = Date.now();
+
+    if (turnCount === 1) {
+      // Primer turno: el prompt del caso.
+      envelope = await session.send({
+        messageId: `live-u-${caseId}-t${turnCount}`,
+        text: textPrompt,
+        attachments,
+      });
+    } else {
+      // Turnos de seguimiento: pedir al modelo que continúe y termine.
+      envelope = await session.send({
+        messageId: `live-u-${caseId}-t${turnCount}`,
+        text: FOLLOW_UP_PROMPT,
+        replyToMessageId: envelope.messageId,
+      });
+    }
+
+    // Decidir si hacer otro turno de seguimiento.
+    const hasToolOk = envelope.toolExecutions.some((t) => t.ok);
+    const hasText = envelope.content.some((b) => b.type === "text" && b.text.trim().length > 20);
+    const isError = envelope.status === "failed" || envelope.status === "cancelled";
+    const needsInput = envelope.status === "needs_input";
+
+    needsFollowUp = !isError && !needsInput && hasToolOk && !hasText;
+  }
+
   const durationMs = Date.now() - started;
 
   // Guardar artefactos de respuesta en disco (código, HTML, etc.).
   const savedFiles = [];
-  for (const block of envelope.content) {
-    if (block.type === "artifact" && block.transfer.mode === "inline") {
-      const ext = path.extname(block.filename) || ".txt";
-      const safeName = `${caseId}-${block.artifactId}${ext}`;
-      const target = path.join(artifactsDir, safeName);
-      const bytes = Buffer.from(block.content, "base64");
-      fs.writeFileSync(target, bytes);
-      savedFiles.push({ filename: block.filename, savedAs: safeName, sizeBytes: block.sizeBytes, path: target });
-    } else if (block.type === "text" && (caseId === "codigo-100lineas" || caseId === "landing-page")) {
-      // También guardar respuestas de texto plano como archivo de referencia.
-      const ext = caseId === "landing-page" ? ".html" : ".py";
-      const safeName = `${caseId}-response${ext}`;
-      const target = path.join(artifactsDir, safeName);
-      fs.writeFileSync(target, block.text, "utf8");
-      savedFiles.push({ filename: `text-${safeName}`, savedAs: safeName, sizeBytes: Buffer.byteLength(block.text, "utf8"), path: target });
+  if (envelope) {
+    for (const block of envelope.content) {
+      if (block.type === "artifact" && block.transfer.mode === "inline") {
+        const ext = path.extname(block.filename) || ".txt";
+        const safeName = `${caseId}-${block.artifactId}${ext}`;
+        const target = path.join(artifactsDir, safeName);
+        const bytes = Buffer.from(block.content, "base64");
+        fs.writeFileSync(target, bytes);
+        savedFiles.push({ filename: block.filename, savedAs: safeName, sizeBytes: block.sizeBytes, path: target });
+      } else if (block.type === "text" && (caseId === "codigo-100lineas" || caseId === "landing-page")) {
+        // También guardar respuestas de texto plano como archivo de referencia.
+        const ext = caseId === "landing-page" ? ".html" : ".py";
+        const safeName = `${caseId}-response${ext}`;
+        const target = path.join(artifactsDir, safeName);
+        fs.writeFileSync(target, block.text, "utf8");
+        savedFiles.push({ filename: `text-${safeName}`, savedAs: safeName, sizeBytes: Buffer.byteLength(block.text, "utf8"), path: target });
+      }
     }
   }
 
@@ -187,14 +244,15 @@ async function runCase(caseId, { provider, model, searxngUrl, artifactsDir }) {
 
   return {
     caseId,
-    status: envelope.status,
+    status: envelope ? envelope.status : "error",
     durationMs,
-    warnings: envelope.warnings.map((w) => w.code),
-    toolExecutions: envelope.toolExecutions.map((t) => ({ tool: t.tool, ok: t.ok, code: t.error?.code, durationMs: t.durationMs })),
+    turns: turnCount,
+    warnings: envelope ? envelope.warnings.map((w) => w.code) : [],
+    toolExecutions: envelope ? envelope.toolExecutions.map((t) => ({ tool: t.tool, ok: t.ok, code: t.error?.code, durationMs: t.durationMs })) : [],
     savedFiles,
     codeLines,
-    hasText: envelope.content.some((b) => b.type === "text"),
-    error: envelope.error,
+    hasText: envelope ? envelope.content.some((b) => b.type === "text") : false,
+    error: envelope ? envelope.error : null,
   };
 }
 
@@ -206,8 +264,11 @@ async function main() {
       "ollama-url": { type: "string", default: "http://127.0.0.1:11434" },
       searxng: { type: "string", default: "http://127.0.0.1:8888" },
       output: { type: "string", default: "results" },
+      "system-prompt": { type: "string" },
     },
   });
+
+  const systemPrompt = values["system-prompt"] ?? DEFAULT_SYSTEM_PROMPT;
 
   const modelSlug = slugify(values.model);
   const runDir = path.resolve(values.output, "live-tests", modelSlug);
@@ -227,9 +288,10 @@ async function main() {
         model: values.model,
         searxngUrl: values.searxng,
         artifactsDir,
+        systemPrompt,
       });
       results.push(r);
-      console.log(`${r.status} · ${r.durationMs} ms · tools: ${r.toolExecutions.length} · files: ${r.savedFiles.length}`);
+      console.log(`${r.status} · ${r.durationMs} ms · turns: ${r.turns} · tools: ${r.toolExecutions.length} · files: ${r.savedFiles.length}`);
     } catch (error) {
       console.log(`ERROR · ${String(error?.message ?? error).slice(0, 200)}`);
       results.push({ caseId, status: "error", durationMs: 0, error: String(error?.message ?? error), savedFiles: [], codeLines: 0, toolExecutions: [], warnings: [] });
@@ -267,12 +329,12 @@ async function main() {
     `- Casos: ${passed.length} pass · ${failed.length} fail · ${results.length} total`,
     `- p50: ${summary.totals.p50Ms ?? "-"} ms · p95: ${summary.totals.p95Ms ?? "-"} ms`,
     "",
-    "| Caso | Estado | Duración | Tools | Archivos guardados | Líneas de código | Warnings |",
-    "|---|---|---|---|---|---|---|",
+    "| Caso | Estado | Duración | Turnos | Tools | Archivos guardados | Líneas de código | Warnings |",
+    "|---|---|---|---|---|---|---|---|",
     ...results.map((r) => {
       const toolsStr = r.toolExecutions.map((t) => `${t.tool}(${t.ok ? "ok" : t.code})`).join(", ") || "—";
       const filesStr = r.savedFiles.map((f) => f.savedAs).join(", ") || "—";
-      return `| ${r.caseId} | ${r.status} | ${r.durationMs} ms | ${toolsStr} | ${filesStr} | ${r.codeLines} | ${r.warnings.join(", ") || "—"} |`;
+      return `| ${r.caseId} | ${r.status} | ${r.durationMs} ms | ${r.turns} | ${toolsStr} | ${filesStr} | ${r.codeLines} | ${r.warnings.join(", ") || "—"} |`;
     }),
     "",
   ];
