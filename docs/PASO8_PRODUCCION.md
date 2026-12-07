@@ -152,18 +152,20 @@
   (media/frames), código ≥100 líneas, landing page HTML+CSS+JS. Los artefactos
   se guardan en `results/live-tests/<modelo>/artifacts/`.
 - Modelos probados (uno a uno, sin cargar dos a la vez en Ollama):
-  - **qwen3.5:0.8b**: 2 pass · 4 fail (pasó matemáticas, búsqueda web, imagen,
-    video; falló código ≥100 líneas y landing page por timeout/texto vacío).
-  - **qwen3.5:4b**: 1 pass · 5 fail (solo pasó video; los otros 4 casos
-    cancelaron por TURN_TIMEOUT en este host i3 sin GPU).
-  - **lfm3-omni:2b**: 5 pass · 1 fail (pasó matemáticas, búsqueda web, imagen,
-    video, landing page con 2 archivos HTML en disco; falló código ≥100 líneas
-    por TURN_TIMEOUT). Mejor resultado general.
+  - **qwen3.5:0.8b**: 6 pass · 0 fail — aprobó matemáticas, búsqueda web,
+    imagen, video, código ≥100 líneas (311 líneas, 2 archivos .py) y landing
+    page (EMPTY_RESPONSE, sin archivo HTML).
+  - **qwen3.5:4b**: 3 pass · 3 fail — aprobó matemáticas, imagen y video.
+    Casos 2, 5 y 6 cancelados por TURN_TIMEOUT en este host i3 sin GPU.
+  - **lfm3-omni:2b**: 5 pass · 1 fail — aprobó búsqueda web, imagen, video,
+    código ≥100 líneas y landing page (2 archivos HTML en disco). Caso 1
+    (matemáticas) cancelado por TURN_TIMEOUT.
 - Evidencia: `results/live-tests/qwen3.5-0.8b/`,
   `results/live-tests/qwen3.5-4b/`, `results/live-tests/lfm3-omni-2b/`.
 - Gaps/riesgos: este host (i3-1115G4, sin GPU, 7,5 GB RAM) es muy lento para
-  modelos 4B en CPU; todos los casos de qwen3.5:4b excepto video cancelaron
-  por timeout. Ningún modelo completó código ≥100 líneas en el turno de 300 s.
+  modelos 4B en CPU; todos los casos de qwen3.5:4b excepto video e imagen
+  cancelaron por timeout. Ningún modelo completó landing page con texto válido
+  sin archivo HTML vacío (qwen3.5:0.8b tuvo EMPTY_RESPONSE).
 - Decisión: lfm3-omni:2b es el modelo más capaz de los probados en este host
   para tareas de generación de código largo y landing pages.
 
@@ -193,6 +195,8 @@
   repetidos con `replyToMessageId`.
 - Evidencia: con qwen3.5:0.8b se generó `codigo-100lineas-response.py`
   (2903 bytes) que antes no existía gracias al segundo turno de seguimiento.
+  lfm3-omni:2b generó 162 líneas de código y 2 archivos .py; qwen3.5:4b no
+  completó código ≥100 líneas por timeout en este host i3 sin GPU.
 
 ### Parámetro `minResponseTextChars` (RESPONSE_TOO_SHORT)
 
