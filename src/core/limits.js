@@ -28,6 +28,11 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxTurnsPerSession: null,
   maxToolCallsPerSession: null,
   maxWallClockMsPerSession: null,
+  // Minimum characters for the model's final text to be considered a complete
+  // response. If the text is shorter than this and there are no artifact/json
+  // blocks, a RESPONSE_TOO_SHORT warning is added to the envelope. Default 1
+  // (almost any text passes). Set to 0 to disable the check.
+  minResponseTextChars: 1,
 });
 
 const POSITIVE_INT_KEYS = [
@@ -46,12 +51,15 @@ const POSITIVE_INT_KEYS = [
   "maxTurnsPerSession",
   "maxToolCallsPerSession",
   "maxWallClockMsPerSession",
+  "minResponseTextChars",
 ];
 
 function assertPositiveIntOrNull(key, value) {
   if (value === null || value === undefined) return null;
   // providerRetries legitimately accepts 0 (disable retries, D-09).
-  const minimum = key === "providerRetries" ? 0 : 1;
+  // minResponseTextChars accepts 0 to disable the RESPONSE_TOO_SHORT check.
+  const minimum =
+    key === "providerRetries" || key === "minResponseTextChars" ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
     throw new TypeError(`limits.${key} must be a non-negative integer or null`);
   }

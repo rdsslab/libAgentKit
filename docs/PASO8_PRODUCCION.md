@@ -194,6 +194,34 @@
 - Evidencia: con qwen3.5:0.8b se generó `codigo-100lineas-response.py`
   (2903 bytes) que antes no existía gracias al segundo turno de seguimiento.
 
+### Parámetro `minResponseTextChars` (RESPONSE_TOO_SHORT)
+
+- Estado: hecho
+- Cambios: `src/core/limits.js`, `src/core/session.js`, `tests/core.session.test.js`
+- Descripción: `minResponseTextChars` es un límite opcional de sesión
+  (configurable vía `resolveLimits` / `limits` al crear la sesión) que controla
+  cuándo se añade el warning `RESPONSE_TOO_SHORT` al envelope del resultado.
+- Valor por defecto: `1` (casi cualquier texto pasa; solo se dispara si el
+  modelo devuelve texto vacío, lo cual ya cubre `EMPTY_RESPONSE`).
+- Valores aceptados: entero ≥ 0. `0` deshabilita la comprobación por completo.
+- Comportamiento: si el texto final del modelo tiene menos de
+  `minResponseTextChars` caracteres y no hay otros bloques de contenido
+  (artefacto o json) que puedan ser la respuesta real, se añade un warning
+  `RESPONSE_TOO_SHORT` al envelope con `details.chars` indicando la longitud.
+- Qué NO hace: no lanza turnos automáticamente ni modifica el contrato del
+  núcleo (respeta D-02 commit atómico y D-01 rechazo de concurrencia). Es una
+  señal para que el consumidor/host decida si enviar un turno de seguimiento
+  con `replyToMessageId`.
+- Ejemplo de uso:
+  ```js
+  const session = agent.createSession({
+    limits: { minResponseTextChars: 20 }, // advierte si el texto final < 20 chars
+  });
+  ```
+- Advertencia: con el valor por defecto `1`, una respuesta como "13" (2 chars)
+  NO activará el warning. Solo se activará si el texto tiene 0 caracteres
+  (lo cual ya cae en `EMPTY_RESPONSE`) o si el host sube el umbral.
+
 ---
 
 ## Pasos pendientes del plan (no bloqueados por este trabajo)
