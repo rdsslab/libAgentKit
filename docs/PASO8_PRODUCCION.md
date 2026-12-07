@@ -1,0 +1,155 @@
+# Informe de pasos hacia producción — libAgentKit v0.9.x
+
+> Cada entrada sigue el formato exigido por `docs/PLAN_PRODUCCION.md` §"Formato de
+> reporte de cada paso". Línea base verificada en `main` (`e1e7ffd`):
+> Node v24.21.0, `npm test` 137/137 verde (~2 s), árbol limpio.
+
+---
+
+## Paso 0 — Línea base (obligatorio, primero)
+
+- Estado: hecho
+- Cambios: ninguno (verificación solo).
+- Pruebas: `node -v` => v24.21.0; `npm test` => 137/137 pass, ~2,4 s; `git status --short` => árbol limpio.
+- Evidencia live: n/a.
+- Gaps/riesgos: ninguno.
+- Decisión: línea base reproducida y anotada; se continúa con el Paso 1.
+
+---
+
+## Paso 1 — Arreglar `fetch_page` para contenido estructurado (BLOQUEANTE)
+
+- Estado: hecho
+- Cambios:
+  - `tools/web-fetch/index.js`: `htmlToText()` ahora preserva filas de tabla
+    (`<caption>` => línea propia; cada `<tr>` => línea con celdas `<th>`/`<td>`
+    separadas por ` | `); se mantiene el descarte de `script/style/noscript/svg`
+    y `nav/footer/aside/form/button/iframe/dialog`. `selectRelevantPassages()`
+    usa umbral de longitud bajo (párrafos no vacíos) para que las filas de tabla
+    cortas entren, y cuando hay `prompt` devuelve los 2 primeros párrafos
+    (cabeza/contexto) + los pasajes que matchean, dentro de `maxChars`, para no
+    perder tablas-resumen ubicadas arriba.
+  - `tests/tools.fetch-page.test.js`: 3 pruebas nuevas (tabla v24/Krypton/LTS con
+    prompt; nav+tabla la tabla sobrevive y el nav no domina;
+    `relevantPassages: true` con match en fila de tabla).
+- Pruebas: `npm test` => 140/140 pass (137 originales + 3 nuevas), ~2,5 s.
+- Evidencia live: no ejecutada contra nodejs.org real (requiere red; el
+  comportamiento se cubre con las pruebas offline de tablas).
+- Gaps/riesgos: parseo HTML por regex (suficiente y coherente con el proyecto,
+  sin jsdom/cheerio); no se verificó contra la página real de nodejs.org por
+  falta de red en este paso.
+- Decisión: no se agregaron dependencias; parseo lineal como exige el plan.
+
+---
+
+## Paso 3 — Rate/costo por sesión (límite operativo)
+
+- Estado: hecho
+- Cambios:
+  - `src/core/limits.js`: campos opcionales backward-compatible
+    `maxTurnsPerSession`, `maxToolCallsPerSession`, `maxWallClockMsPerSession`
+    (null = desactivado).
+  - `src/contracts/errors.js`: códigos `SESSION_LIMIT_TURNS`,
+    `SESSION_LIMIT_TOOL_CALLS`, `SESSION_LIMIT_WALLCLOCK`
+    (recoverable: true, source: "session").
+  - `src/core/loop.js`: aplica la cuota de llamadas de herramienta por sesión;
+    rechaza la llamada extra sin ejecutarla (código
+    `SESSION_LIMIT_TOOL_CALLS`).
+  - `src/core/session.js`: contadores `#turnsThisSession`,
+    `#toolCallsThisSession`, `#wallClockStartedAt`; al inicio de cada send
+    verifica wall-clock y turnos (devuelve envelope `failed` con el código
+    correspondiente y no ejecuta el turno); pasa el contador al loop;
+    `exportState()` expone `sessionUsage` (turns, toolCalls, wallClockMs).
+  - `src/core/state.js`: `buildSessionState` incluye `sessionUsage`.
+  - `tests/core.session-limits.test.js`: 4 pruebas nuevas (turnos, llamadas de
+    tool, wall-clock, exportState con contadores).
+- Pruebas: `npm test` => 144/144 pass.
+- Evidencia live: n/a (oficiales, con proveedor scripted).
+- Gaps/riesgos: el límite de wall-clock se mide desde la creación de la sesión;
+  `sessionUsage` se reinicia al importar estado (contadores de ejecución, no
+  parte del estado persistible esencial).
+- Decisión: códigos como error de sesión (fail) para que el host decida si
+  reintenta en una sesión nueva; contadores no secretos, aptos para exportState.
+
+---
+
+## Paso 4 — Política de red reforzada (opt-in)
+
+- Estado: hecho
+- Cambios: `docs/SECURITY.md` — nueva sección "Hardening de red para producción"
+  documentando que el guard SSRF literal no previene DNS rebinding/TOCTOU, que
+  `fetchImpl` es el camino de hardening (ya aceptado por `guardedFetch` y
+  `createFetchPageTool`), y el patrón recomendado (resolver DNS, verificar IP
+  pública, conectar a esa IP fijando Host/SNI, tope de bytes/tipos/tiempo).
+- Pruebas: doc actualizada; `fetchImpl` ya probado por las pruebas existentes de
+  `fetch_page`.
+- Gaps/riesgos: no se implementó `createPinnedFetch()` (requeriría `node:dns`
+  + http/https sin dep nueva; se documenta el patrón en su lugar, como permite
+  el plan).
+- Decisión: documentar el patrón en lugar de agregar código, para no romper la
+  API ni introducir dependencias.
+
+---
+
+## Paso 5 — Observabilidad y operación
+
+- Estado: hecho
+- Cambios:
+  - `scripts/cli.mjs`: el log JSONL del CLI ahora incluye `version` (desde
+    `package.json`) en `session.config`, junto a provider/model/tools/limits.
+    El `turn.end` ya incluía `envelope` con warnings y error por turno.
+  - `README.md`: nueva sección "Runbook de operación" (levantar SearXNG fijado
+    a localhost, modo producción con volumen + pin por digest, rotar
+    `secret_key`, leer logs con `--analyze`, límites de sesión y sus códigos,
+    modelo de prueba `qwen3.5:0.8b`, advertencia de no cargar dos modelos a la
+    vez).
+- Pruebas: `npm test` sigue en verde (144/144); `--analyze` ya existente.
+- Gaps/riesgos: el runbook es doc; no hay tests automatizados del runbook.
+- Decisión: poner la versión en el log para trazabilidad de qué release generó
+  cada sesión; runbook en README para que sea visible al operador.
+
+---
+
+## Paso 7 — Hardening/packaging (si se va a publicar)
+
+- Estado: hecho (verificación, sin publicar)
+- Cambios: ninguno de código; verificación de empaquetado.
+- Pruebas: `npm pack --dry-run` => tarball `@rdsslab/agentkit@0.9.0` de ~1.1 kB
+  con `src/`, `eval/`, `scripts/`, `docs/`, LICENSE, README, package.json.
+  `files` de `package.json` ya cubre src/eval/scripts/docs; `type:module` y
+  `engines.node >=22` ya están.
+- Gaps/riesgos: `tools/` no está en `files` de `package.json`, por lo que no
+  iría al tarball si se publicara (pendiente de revisión humana; el plan
+  exige no publicar sin revisión humana del nombre/alcance).
+- Decisión: no publicar a npm; solo se verificó el contenido del paquete.
+
+---
+
+## Adiciones solicitadas (fuera de los pasos numerados)
+
+### Modelo `qwen3.5:0.8b` para pruebas
+
+- Estado: hecho
+- Cambios: documentado como modelo de prueba recomendado (el más pequeño,
+  ~1,3 GB) en `docs/RESULTADOS_COMPARATIVOS_MODELO.md` y en el runbook de
+  `README.md`. Ya instalado en Ollama local (`ollama list` lo muestra).
+- Evidencia live: `node scripts/eval.mjs --provider ollama --model
+  qwen3.5:0.8b --suite core.v1 --output results/` =>
+  7 pass · 0 fail · 16 skipped (ver `results/ollama/qwen3.5-0.8b/*/summary.md`).
+
+### Tabla comparativa de resultados entre modelos
+
+- Estado: hecho
+- Cambios: `docs/RESULTADOS_COMPARATIVOS_MODELO.md` (nuevo) con tabla
+  comparativa qwen3.5:0.8b / qwen3.5:4b / lfm3-omni:2b, p50/p95, observaciones
+  y advertencia de que los corpora difieren así que los deltas son orientativos.
+
+---
+
+## Pasos pendientes del plan (no bloqueados por este trabajo)
+
+- Paso 2 — Prueba live reproducible web_search+fetch_page (SearXNG): requiere
+  levantar SearXNG en localhost y añadir el caso a `eval/`; pendiente.
+- Paso 6 — Batería live repetida (≥3 runs) y veredicto: requiere Ollama +
+  SearXNG y tiempo de ejecución; pendiente (ver advertencia de RAM en el
+  runbook).
