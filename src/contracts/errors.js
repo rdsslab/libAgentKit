@@ -32,6 +32,10 @@ export const ERROR_CODES = Object.freeze({
   ARTIFACT_TOO_LARGE: { recoverable: false, source: "tool" },
   ARTIFACT_INVALID: { recoverable: false, source: "tool" },
   ARTIFACT_INCOMPLETE: { recoverable: true, source: "session" },
+  // session-level operational quotas (Paso 3)
+  SESSION_LIMIT_TURNS: { recoverable: true, source: "session" },
+  SESSION_LIMIT_TOOL_CALLS: { recoverable: true, source: "session" },
+  SESSION_LIMIT_WALLCLOCK: { recoverable: true, source: "session" },
 });
 
 /** Codes that are warnings on the envelope instead of hard failures. */

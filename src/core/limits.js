@@ -23,6 +23,11 @@ export const DEFAULT_LIMITS = Object.freeze({
   // Auto-compaction triggers (null = disabled; compaction can always be manual)
   compactAtMessages: null,
   compactAtTokens: null,
+  // Session-level operational quotas (null = disabled). Count turns, tool calls
+  // and wall-clock time across the whole session, not per turn.
+  maxTurnsPerSession: null,
+  maxToolCallsPerSession: null,
+  maxWallClockMsPerSession: null,
 });
 
 const POSITIVE_INT_KEYS = [
@@ -38,6 +43,9 @@ const POSITIVE_INT_KEYS = [
   "maxThreadDepth",
   "compactAtMessages",
   "compactAtTokens",
+  "maxTurnsPerSession",
+  "maxToolCallsPerSession",
+  "maxWallClockMsPerSession",
 ];
 
 function assertPositiveIntOrNull(key, value) {

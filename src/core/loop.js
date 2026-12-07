@@ -29,13 +29,15 @@ const RETRYABLE = new Set(["PROVIDER_UNAVAILABLE", "PROVIDER_TIMEOUT"]);
  *   error: AgentKitError|null, askUser: object|null, messages: Array
  * }>}
  */
-export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null }) {
+export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null, session = null }) {
   const toolExecutions = [];
   let rounds = 0;
   let calls = 0;
   let lastUsage = null;
   let askUser = null;
   let error = null;
+  // Mutable session-level tool-call counter shared with AgentSession (ref { value }).
+  const sessionToolCalls = session && session.toolCalls ? session.toolCalls : { value: 0 };
 
   while (true) {
     if (signal?.aborted) {
@@ -83,9 +85,15 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     // ---- Phase A: resolve every call (cheap, sequential, deterministic) ----
     const entries = [];
     for (const call of toolCalls) {
-      calls += 1;
       const callId = typeof call.id === "string" && call.id.length > 0 ? call.id : generateId("call");
       emit(EVENT_TYPES.TOOL_REQUESTED, { callId, tool: call.name, round: rounds });
+      // Session-level tool-call quota: refuse the extra call without executing it.
+      if (limits.maxToolCallsPerSession != null && sessionToolCalls.value + 1 > limits.maxToolCallsPerSession) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "SESSION_LIMIT_TOOL_CALLS", message: `session tool-call quota (${limits.maxToolCallsPerSession}) exhausted` });
+        continue;
+      }
+      calls += 1;
+      sessionToolCalls.value += 1;
       if (calls > limits.maxToolCallsPerTurn) {
         entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_LIMIT_ROUNDS", message: `tool call limit (${limits.maxToolCallsPerTurn}) exceeded` });
         continue;

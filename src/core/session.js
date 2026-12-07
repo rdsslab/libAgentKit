@@ -75,6 +75,12 @@ export class AgentSession {
     this.#threadIndex = this.#threadOptions.index ?? createThreadIndex();
     this.#emit = createEmitter(onEvent ?? agent.onEvent ?? null);
 
+    // Session-level operational quotas (Paso 3): counters shared with the turn
+    // loop so a tool call is never executed beyond the session budget.
+    this.#turnsThisSession = 0;
+    this.#toolCallsThisSession = { value: 0 };
+    this.#wallClockStartedAt = Date.now();
+
     if (state) {
       const parsed = parseSessionState(state);
       this.#history = parsed.history;
@@ -115,6 +121,9 @@ export class AgentSession {
   #provider;
   #inFlight = false;
   #capabilitiesRefreshed = false;
+  #turnsThisSession = 0;
+  #toolCallsThisSession = { value: 0 };
+  #wallClockStartedAt = Date.now();
 
   get id() { return this.#id; }
   get conversationId() { return this.#conversationId; }
@@ -161,6 +170,22 @@ export class AgentSession {
       throw new AgentKitError("INPUT_INVALID", "send requires text or attachments");
     }
     const earlyWarnings = [];
+
+    // --- Session-level operational quotas (Paso 3) ---
+    const now = Date.now();
+    if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
+      const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], replyToMessageId }));
+      this.#finishTurn({ envelope, startedAt });
+      return envelope;
+    }
+    this.#turnsThisSession += 1;
+    if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
+      const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], replyToMessageId }));
+      this.#finishTurn({ envelope, startedAt });
+      return envelope;
+    }
 
     // First-turn capability detection (Ollama) — lazily, once.
     if (!this.#capabilitiesRefreshed) {
@@ -244,6 +269,8 @@ export class AgentSession {
       emit: this.#emit,
       artifactsOut: artifacts,
       jsonOut: jsonBlocks,
+      // Session-level tool-call quota is enforced inside the loop (Paso 3).
+      session: { toolCalls: this.#toolCallsThisSession },
     });
 
     // Assemble the envelope — built once, returned and committed (D-02).
@@ -373,7 +400,24 @@ export class AgentSession {
       pendingQuestion: this.#pendingQuestion,
       toolNames: this.#registry.names(),
       limits: this.#limits,
+      sessionUsage: {
+        turns: this.#turnsThisSession,
+        toolCalls: this.#toolCallsThisSession.value,
+        wallClockMs: Date.now() - this.#wallClockStartedAt,
+      },
     });
+  }
+
+  /** Envelope FAILED for a session-level quota breach (Paso 3). */
+  #buildSessionLimitEnvelope(userMessageId, code, message) {
+    const envelope = createEnvelope({
+      status: STATUS.FAILED,
+      conversationId: this.#conversationId,
+      messageId: generateId("assistant"),
+      inReplyToMessageId: userMessageId,
+    });
+    setError(envelope, new AgentKitError(code, message));
+    return envelope;
   }
 
   // ---- internals ----

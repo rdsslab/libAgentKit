@@ -14,7 +14,7 @@ export const STATE_VERSION = 1;
 const VALID_ROLES = new Set(["user", "assistant"]);
 
 /** Build the exportable state of a session. */
-export function buildSessionState({ id, conversationId, system, history, summary, pendingQuestion, toolNames, limits }) {
+export function buildSessionState({ id, conversationId, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage }) {
   return {
     version: STATE_VERSION,
     kind: STATE_KIND,
@@ -28,6 +28,7 @@ export function buildSessionState({ id, conversationId, system, history, summary
       ...(pendingQuestion ? { pendingQuestion } : {}),
       toolNames: [...toolNames],
       limits: { ...limits },
+      ...(sessionUsage ? { sessionUsage } : {}),
     },
   };
 }
