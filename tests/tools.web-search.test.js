@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import {
   createWebSearchTool,
   duckDuckGoSearch,
+  searxngSearch,
   httpJsonSearch,
   guardedFetch,
   isPrivateHost,
@@ -135,6 +136,44 @@ test("http-json provider: maps rows to the evidence shape", async () => {
     assert.equal(outcome.results[0].date, "2026-01-01");
   } finally {
     server.close();
+  }
+});
+
+test("searxng provider: maps {url,title,content} and requires the JSON format", async () => {
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, "http://x");
+    if (url.searchParams.get("format") !== "json") {
+      response.writeHead(403); response.end("format not allowed");
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ results: [
+      { title: "Node.js", url: "https://nodejs.org/es", content: "Sitio oficial de Node.js", publishedDate: "2026-01-02" },
+    ] }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const outcome = await searxngSearch({
+      baseUrl: `http://127.0.0.1:${server.address().port}`,
+      query: "node.js", maxResults: 3,
+    });
+    assert.equal(outcome.engine, "searxng");
+    assert.equal(outcome.results[0].url, "https://nodejs.org/es");
+    assert.equal(outcome.results[0].snippet, "Sitio oficial de Node.js"); // SearXNG usa `content`
+    assert.equal(outcome.results[0].date, "2026-01-02");
+  } finally {
+    server.close();
+  }
+  // Sin format=json habilitado, el error es accionable para el host.
+  const bad = createServer((request, response) => { response.writeHead(403); response.end(); });
+  await new Promise((resolve) => bad.listen(0, "127.0.0.1", resolve));
+  try {
+    await assert.rejects(
+      () => searxngSearch({ baseUrl: `http://127.0.0.1:${bad.address().port}`, query: "x" }),
+      /format=json habilitado/,
+    );
+  } finally {
+    bad.close();
   }
 });
 

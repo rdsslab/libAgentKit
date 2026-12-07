@@ -102,8 +102,39 @@ export async function duckDuckGoSearch({ query, maxResults = 5, region = "es-es"
   return { engine: "duckduckgo", results };
 }
 
+/**
+ * Recommended self-hosted provider: a local SearXNG instance with the JSON
+ * format enabled (settings.yml → search.formats: [html, json]). Free, no
+ * API key, no scraping — the engine does the anti-bot work for us.
+ * Response shape: { results: [{ url, title, content, publishedDate? }] }.
+ */
+export async function searxngSearch({ baseUrl, query, maxResults = 5, language = "es", signal, fetchImpl = fetch } = {}) {
+  if (!baseUrl) throw new Error("searxngSearch requires baseUrl (e.g. http://127.0.0.1:8888)");
+  const target = new URL(`${String(baseUrl).replace(/\/+$/, "")}/search`);
+  target.searchParams.set("q", query);
+  target.searchParams.set("format", "json");
+  if (language) target.searchParams.set("language", language);
+  const response = await fetchImpl(target, { headers: { accept: "application/json" }, signal });
+  if (!response.ok) {
+    throw new Error(`SearXNG HTTP ${response.status} (¿format=json habilitado en settings.yml?)`);
+  }
+  const payload = await response.json();
+  return {
+    engine: "searxng",
+    results: (payload?.results ?? [])
+      .slice(0, maxResults)
+      .map((row) => ({
+        title: String(row.title ?? "").trim(),
+        url: String(row.url ?? "").trim(),
+        snippet: String(row.content ?? row.snippet ?? "").trim(),
+        date: row.publishedDate ?? null,
+      }))
+      .filter((row) => row.url),
+  };
+}
+
 /** Recommended provider shape: an HTTP-JSON search API the host configures. */
-export async function httpJsonSearch({ url, method = "GET", queryParam = "q", limitParam = "limit", queryField = "query", limitField = "max_results", apiKey = null, headers = {}, query, maxResults = 5, signal, fetchImpl = fetch } = {}) {
+export async function httpJsonSearch({ url, method = "GET", queryParam = "q", limitParam = "limit", queryField = "query", limitField = "max_results", apiKey = null, headers = {}, name = "http-json", query, maxResults = 5, signal, fetchImpl = fetch } = {}) {
   if (!url) throw new Error("http-json search provider requires a url");
   let target = String(url);
   let body;
@@ -123,12 +154,12 @@ export async function httpJsonSearch({ url, method = "GET", queryParam = "q", li
   const payload = await response.json();
   const rows = Array.isArray(payload) ? payload : (payload?.results ?? payload?.data ?? []);
   return {
-    engine: "http-json",
+    engine: name,
     results: rows.slice(0, maxResults).map((row) => ({
       title: String(row.title ?? row.name ?? "").trim(),
       url: String(row.url ?? row.link ?? "").trim(),
-      snippet: String(row.snippet ?? row.description ?? row.text ?? "").trim(),
-      date: row.date ?? row.published ?? null,
+      snippet: String(row.snippet ?? row.content ?? row.description ?? row.text ?? "").trim(),
+      date: row.date ?? row.published ?? row.publishedDate ?? null,
     })).filter((row) => row.title || row.url),
   };
 }

@@ -29,7 +29,7 @@ function slugify(value) {
   return String(value ?? "unknown").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "unknown";
 }
 
-async function buildTools(names, { allowBinaries = [] } = {}) {
+async function buildTools(names, { allowBinaries = [], searxngUrl = null } = {}) {
   const tools = [];
   for (const name of names) {
     if (name === "calculator") {
@@ -39,9 +39,14 @@ async function buildTools(names, { allowBinaries = [] } = {}) {
       const { createCreateFileTool } = await import("../tools/create-file/index.js");
       tools.push(createCreateFileTool());
     } else if (name === "web_search") {
-      const { createWebSearchTool, duckDuckGoSearch } = await import("../tools/web-search/index.js");
-      tools.push(createWebSearchTool({ search: duckDuckGoSearch }));
-      console.error("[nota] web_search usa scraping de DuckDuckGo por defecto; los resultados son datos no confiables.");
+      const { createWebSearchTool, duckDuckGoSearch, searxngSearch } = await import("../tools/web-search/index.js");
+      if (searxngUrl) {
+        tools.push(createWebSearchTool({ search: (input) => searxngSearch({ baseUrl: searxngUrl, ...input }) }));
+        console.error(`[nota] web_search vía SearXNG local: ${searxngUrl}`);
+      } else {
+        tools.push(createWebSearchTool({ search: duckDuckGoSearch }));
+        console.error("[nota] web_search usa scraping de DuckDuckGo por defecto (suele estar bloqueado); configura --searxng <url> para búsquedas reales.");
+      }
     } else if (name === "run_command") {
       const { createRunCommandTool } = await import("../tools/run-command/index.js");
       tools.push(createRunCommandTool({ allowedBinaries: allowBinaries }));
@@ -154,6 +159,7 @@ async function main() {
       ask: { type: "string" },
       script: { type: "string" },
       "timeout-ms": { type: "string", default: "300000" },
+      searxng: { type: "string" },
       analyze: { type: "string" },
     },
   });
@@ -179,7 +185,7 @@ async function main() {
 
   const toolNames = values.tools.split(",").map((t) => t.trim()).filter(Boolean);
   const allowBinaries = values["allow-binaries"].split(",").map((t) => t.trim()).filter(Boolean);
-  const tools = await buildTools(toolNames, { allowBinaries });
+  const tools = await buildTools(toolNames, { allowBinaries, searxngUrl: values.searxng ?? process.env.AGENTKIT_SEARXNG_URL ?? null });
   const provider = createProvider({ provider: values.provider, model: values.model, baseUrl: values["base-url"], apiKey: values["api-key"], script: values.script });
   const timeoutMs = Number(values["timeout-ms"]);
   const limits = { timeoutMs, providerTimeoutMs: timeoutMs };
