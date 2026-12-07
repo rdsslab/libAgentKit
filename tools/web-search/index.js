@@ -13,7 +13,7 @@
  */
 
 import { defineTool } from "../../src/core/tools.js";
-import { guardedFetch } from "./ssrf-guard.js";
+import { guardedFetch } from "../shared/ssrf-guard.js";
 
 export const WEB_SEARCH_TOOL_NAME = "web_search";
 
@@ -216,4 +216,4 @@ export function createWebSearchTool({ search = duckDuckGoSearch, maxResults = 5,
   });
 }
 
-export { guardedFetch, isPrivateHost, isPublicHttpUrl, SsrfBlockedError } from "./ssrf-guard.js";
+export { guardedFetch, isPrivateHost, isPublicHttpUrl, SsrfBlockedError } from "../shared/ssrf-guard.js";

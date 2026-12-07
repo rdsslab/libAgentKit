@@ -52,13 +52,23 @@ test("architecture: tools only import the core (and node builtins), never each o
   const violations = [];
   for (const file of toolFiles) {
     const relative = path.relative(ROOT, file);
+    const ownDir = path.dirname(relative); // e.g. tools/calculator
     for (const target of importsOf(file)) {
-      // tools/calculator/index.js may import tools/calculator/engine.js (same tool folder)
-      const sameFolder = target.startsWith("./") || target.startsWith("../") ;
-      const goesToCore = target.includes("src/core/tools.js") || target.startsWith("../../src/") || target.startsWith("../../../src/");
-      if (!sameFolder && !goesToCore && !target.startsWith("node:")) {
-        violations.push(`${relative} → ${target}`);
+      if (target.startsWith("node:")) continue;
+      const goesToCore = target.includes("src/core/") || target.includes("src/contracts/");
+      if (goesToCore) continue;
+      if (target.startsWith(".")) {
+        // Resolve relative to the file: must stay inside the same tool folder,
+        // or inside tools/shared (shared utilities, not a tool).
+        const resolved = path.normalize(path.join(path.dirname(relative), target));
+        if (resolved === ownDir || resolved.startsWith(ownDir + path.sep)) continue;
+        const sharedDir = path.join("tools", "shared");
+        if (resolved === sharedDir || resolved.startsWith(sharedDir + path.sep)) continue;
+        violations.push(`${relative} → ${target} (cross-tool)`);
+        continue;
       }
+      // Non-relative, non-node, non-core import (e.g. an npm pkg) — forbidden in tools.
+      violations.push(`${relative} → ${target}`);
     }
   }
   assert.deepEqual(violations, []);

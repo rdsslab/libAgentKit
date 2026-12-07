@@ -47,6 +47,10 @@ async function buildTools(names, { allowBinaries = [], searxngUrl = null } = {})
         tools.push(createWebSearchTool({ search: duckDuckGoSearch }));
         console.error("[nota] web_search usa scraping de DuckDuckGo por defecto (suele estar bloqueado); configura --searxng <url> para búsquedas reales.");
       }
+    } else if (name === "fetch_page") {
+      const { createFetchPageTool } = await import("../tools/web-fetch/index.js");
+      tools.push(createFetchPageTool());
+      console.error("[nota] fetch_page lee páginas públicas vía SSRF guard (contenido NO confiable); cache TTL 15 min.");
     } else if (name === "run_command") {
       const { createRunCommandTool } = await import("../tools/run-command/index.js");
       tools.push(createRunCommandTool({ allowedBinaries: allowBinaries }));
@@ -64,7 +68,7 @@ async function buildTools(names, { allowBinaries = [], searxngUrl = null } = {})
       }));
       console.error("[nota] transcribe_audio requiere adjuntos vinculados por el host; el CLI aún no adjunta audio.");
     } else {
-      throw new Error(`tool desconocida "${name}" (disponibles: calculator, create_file, web_search, run_command, speak, transcribe_audio)`);
+      throw new Error(`tool desconocida "${name}" (disponibles: calculator, create_file, web_search, fetch_page, run_command, speak, transcribe_audio)`);
     }
   }
   return tools;
