@@ -160,7 +160,7 @@ export async function guardedFetch(url, {
       throw new Error(`refused non-textual content type: ${contentType.slice(0, 60)}`);
     }
     const reader = response.body?.getReader();
-    if (!reader) return { text: "", contentType, finalUrl: target };
+    if (!reader) return { status: response.status, text: "", contentType, finalUrl: target };
     const chunks = [];
     let received = 0;
     for (;;) {
@@ -174,6 +174,7 @@ export async function guardedFetch(url, {
       chunks.push(value);
     }
     return {
+      status: response.status,
       text: Buffer.concat(chunks).toString("utf8"),
       contentType,
       finalUrl: target,

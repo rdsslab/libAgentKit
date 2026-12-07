@@ -138,6 +138,29 @@ test("http-json provider: maps rows to the evidence shape", async () => {
   }
 });
 
+test("web_search tool: an anti-bot challenge is reported as a block, not as '0 results'", async () => {
+  // DDG returns HTTP 202 + an anomaly page when it blocks scraping.
+  let sent = false;
+  const fetchImpl = async () => ({
+    ok: true,
+    status: 202,
+    headers: new Headers({ "content-type": "text/html" }),
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (sent) return { done: true };
+          sent = true;
+          return { done: false, value: Buffer.from("<html>anomaly detected — challenge required</html>") };
+        },
+      }),
+    },
+  });
+  const tool = createWebSearchTool({ search: (input) => duckDuckGoSearch({ ...input, fetchImpl }) });
+  const result = await executeTool(tool, { query: "test" }, {}, limits);
+  assert.equal(result.ok, false); // surfaces to the model as TOOL_EXECUTION_ERROR
+  assert.match(result.error.message, /anti-bot challenge/);
+});
+
 test("web_search tool: results are labeled untrusted; empty results say so", async () => {
   const search = async ({ query }) => ({
     engine: "fake",

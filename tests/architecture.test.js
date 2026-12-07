@@ -23,7 +23,9 @@ function listFiles(dir) {
 }
 
 function importsOf(file) {
-  const source = fs.readFileSync(file, "utf8");
+  const source = fs.readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "") // block comments may contain the word `from "…"`
+    .replace(/^\s*\/\/.*$/gm, "");    // line comments too
   const imports = [];
   let match;
   while ((match = IMPORT_RE.exec(source)) !== null) imports.push(match[1]);

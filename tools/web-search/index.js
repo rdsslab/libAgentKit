@@ -82,11 +82,17 @@ export function extractDuckDuckGoLiteResults(html, maxResults = 5) {
 
 /**
  * Default convenience provider: DuckDuckGo HTML. NOT the recommended
- * integration — prefer an injectable HTTP-JSON search API.
+ * integration — prefer an injectable HTTP-JSON search API. Anti-bot
+ * challenges (HTTP 202 + anomaly page) are reported as such so the model
+ * distinguishes "the engine blocked us" from "no results exist" (§8).
  */
 export async function duckDuckGoSearch({ query, maxResults = 5, region = "es-es", signal, fetchImpl = fetch } = {}) {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=${encodeURIComponent(region)}`;
-  const { text } = await guardedFetch(url, { fetchImpl, signal, timeoutMs: 10_000, maxBytes: 1024 * 1024 });
+  const { status, text } = await guardedFetch(url, { fetchImpl, signal, timeoutMs: 10_000, maxBytes: 1024 * 1024 });
+  const challenge = status === 202 || /anomaly|captcha|challenge|verify you are/i.test(text.slice(0, 2000));
+  if (challenge) {
+    throw new Error("the search engine returned an anti-bot challenge page (scraping blocked); the host should configure an HTTP-JSON search provider");
+  }
   const results = extractDuckDuckGoResults(text, maxResults);
   if (results.length === 0) {
     const lite = extractDuckDuckGoLiteResults(text, maxResults);
