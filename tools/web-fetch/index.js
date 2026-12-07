@@ -25,10 +25,15 @@ const DEFAULT_TTL_MS = 15 * 60 * 1000; // 15 min, like Claude Code WebFetch cach
 const DEFAULT_MAX_CHARS = 12_000;
 const HARD_MAX_CHARS = 40_000;
 
+/** Quita tags HTML residuales (sin decodificar entidades). */
+function stripTags(html) {
+  return String(html ?? "").replace(/<[^>]+>/g, " ");
+}
+
 /** Minimal HTML → readable text (no external deps). */
 export function htmlToText(html) {
   let s = String(html ?? "");
-  // Drop non-content blocks entirely.
+  // Drop non-content blocks entirely (with their inner content).
   s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, " ");
   s = s.replace(/<style\b[^>]*>[\s\S]*?<\/style[^>]*>/gi, " ");
   s = s.replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript[^>]*>/gi, " ");
@@ -36,8 +41,28 @@ export function htmlToText(html) {
   // Chrome blocks that rarely carry the answer (keeps <header> for titles).
   s = s.replace(/<(nav|footer|aside|form|button|iframe|dialog)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi, " ");
   s = s.replace(/<!--[\s\S]*?-->/g, " ");
+
+  // Tablas: preservar filas legibles. <caption> => línea propia; cada <tr> =>
+  // una línea con celdas <th>/<td> separadas por " | ".
+  s = s.replace(/<table\b[^>]*>([\s\S]*?)<\/table[^>]*>/gi, (_match, inner) => {
+    const captionMatch = inner.match(/<caption[^>]*>([\s\S]*?)<\/caption[^>]*>/i);
+    const capText = stripTags(captionMatch ? captionMatch[1] : "").trim();
+    const rows = [];
+    for (const tr of inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr[^>]*>/gi)) {
+      const cells = [];
+      for (const cell of tr[1].matchAll(/<(th|td)\b[^>]*>([\s\S]*?)<\/\1[^>]*>/gi)) {
+        cells.push(stripTags(cell[2]).trim());
+      }
+      if (cells.length) rows.push(cells.join(" | "));
+    }
+    const lines = [];
+    if (capText) lines.push(capText);
+    lines.push(...rows);
+    return lines.join("\n");
+  });
+
   // Block boundaries → newlines so paragraphs/headings survive.
-  s = s.replace(/<\s*\/?(p|div|section|article|header|footer|main|nav|aside|li|ul|ol|table|tr|td|th|h[1-6]|br|hr|pre|blockquote)\b[^>]*>/gi, "\n");
+  s = s.replace(/<\s*\/?(p|div|section|article|header|main|h[1-6]|br|hr|pre|blockquote|li|ul|ol)\b[^>]*>/gi, "\n");
   // Drop remaining tags.
   s = s.replace(/<[^>]+>/g, " ");
   // Decode common entities (enough for readable text; not a full HTML parser).
@@ -113,7 +138,8 @@ export function selectRelevantPassages(text, prompt, maxChars) {
     return { text: source.slice(0, maxChars), truncated: source.length > maxChars, relevant: false };
   }
   const keys = keywordsOf(prompt);
-  const paragraphs = source.split(/\n+/).map((p) => p.trim()).filter((p) => p.length > 40);
+  // Umbral bajo: las filas de tabla pueden ser cortas y aun así ser la respuesta.
+  const paragraphs = source.split(/\n+/).map((p) => p.trim()).filter((p) => p.length > 0);
   if (keys.length === 0 || paragraphs.length === 0) {
     return { text: source.slice(0, maxChars), truncated: source.length > maxChars, relevant: false };
   }
@@ -126,13 +152,28 @@ export function selectRelevantPassages(text, prompt, maxChars) {
   if (matches.length === 0) {
     return { text: source.slice(0, maxChars), truncated: source.length > maxChars, relevant: false };
   }
-  const chosen = [];
-  let used = 0;
+  // Head: primeros párrafos/cabeceras como contexto, para no perder tablas-
+  // resumen o encabezados que quedan arriba de la página.
+  const headCount = 2;
+  const headBudget = Math.floor(maxChars * 0.3);
+  const head = [];
+  let headUsed = 0;
+  const matchIndices = new Set(matches.map((row) => row.index));
+  for (let i = 0; i < paragraphs.length && head.length < headCount; i++) {
+    if (matchIndices.has(i)) continue;
+    const p = paragraphs[i];
+    if (headUsed + p.length + 2 > headBudget) break;
+    head.push({ paragraph: p, index: i });
+    headUsed += p.length + 2;
+  }
+  // Pasajes relevantes con el presupuesto restante.
+  const chosen = [...head];
+  let used = headUsed;
   for (const row of matches) {
     if (used + row.paragraph.length + 2 > maxChars) continue;
     chosen.push(row);
     used += row.paragraph.length + 2;
-    if (used >= maxChars * 0.9) break;
+    if (used >= maxChars * 0.95) break;
   }
   chosen.sort((a, b) => a.index - b.index);
   return {

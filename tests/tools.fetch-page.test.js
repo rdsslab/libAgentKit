@@ -125,3 +125,63 @@ test("fetch_page: non-html text is returned as-is (json endpoint)", async () => 
   assert.equal(result.ok, true);
   assert.match(result.value.text, /v22\.1\.0/);
 });
+
+test("fetch_page: tabla HTML sobrevive — filas v24/Krypton/LTS con prompt", async () => {
+  const html = `<!doctype html><html><body>
+  <table>
+    <caption>Previous releases</caption>
+    <tr><th>Version</th><th>Codename</th><th>Status</th><th>End of life</th></tr>
+    <tr><td>v24</td><td>Krypton</td><td>LTS</td><td>2026-04-30</td></tr>
+    <tr><td>v23</td><td>—</td><td>Current</td><td>2026-10-01</td></tr>
+  </table>
+  </body></html>`;
+  const tool = createFetchPageTool({
+    fetchImpl: fakeFetch({ body: html }),
+    cache: createPageCache(),
+  });
+  const result = await execute(tool, {
+    url: "https://nodejs.org/en/about/previous-releases",
+    prompt: "LTS version Krypton",
+    maxChars: 2000,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.relevantPassages, true);
+  assert.match(result.value.text, /v24/);
+  assert.match(result.value.text, /Krypton/);
+  assert.match(result.value.text, /LTS/);
+});
+
+test("fetch_page: página con nav+tabla — la tabla sobrevive y el nav no domina", async () => {
+  const nav = "<nav>" + "menu item ".repeat(200) + "</nav>";
+  const html = `<!doctype html><html><body>${nav}
+  <table>
+    <tr><td>v24</td><td>Krypton</td><td>LTS</td><td>2026-04-30</td></tr>
+  </table>
+  </body></html>`;
+  const tool = createFetchPageTool({
+    fetchImpl: fakeFetch({ body: html }),
+    cache: createPageCache(),
+  });
+  const result = await execute(tool, { url: "https://example.com/t", prompt: "Krypton LTS", maxChars: 2000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.relevantPassages, true);
+  assert.match(result.value.text, /v24 \| Krypton \| LTS/);
+  // El nav (menú repetido) no debe ser el cuerpo principal.
+  assert.doesNotMatch(result.value.text, /menu item menu item/);
+});
+
+test("fetch_page: relevantPassages true cuando hay match en una fila de tabla", async () => {
+  const html = `<!doctype html><html><body>
+  <table>
+    <tr><td>v24</td><td>Krypton</td><td>LTS</td><td>2026-04-30</td></tr>
+  </table>
+  </body></html>`;
+  const tool = createFetchPageTool({
+    fetchImpl: fakeFetch({ body: html }),
+    cache: createPageCache(),
+  });
+  const result = await execute(tool, { url: "https://example.com/t", prompt: "Krypton", maxChars: 2000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.value.relevantPassages, true);
+  assert.match(result.value.text, /v24 \| Krypton/);
+});
