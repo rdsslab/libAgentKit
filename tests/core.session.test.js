@@ -192,3 +192,37 @@ test("session: imported history is validated — tool role entries are rejected 
     (error) => error.code === "HISTORY_INVALID",
   );
 });
+
+test("session: very short final text warns RESPONSE_TOO_SHORT", async () => {
+  const { agent } = buildAgent([{ text: "ok", toolCalls: [] }]);
+  const session = agent.createSession();
+  const result = await session.send({ messageId: "u-1", text: "dime algo largo" });
+  assert.equal(result.status, "completed");
+  assert.ok(result.warnings.some((w) => w.code === "RESPONSE_TOO_SHORT"), `expected RESPONSE_TOO_SHORT warning, got: ${JSON.stringify(result.warnings)}`);
+  const warning = result.warnings.find((w) => w.code === "RESPONSE_TOO_SHORT");
+  assert.match(warning.message, /too short/);
+  assert.equal(warning.details?.chars, 2);
+});
+
+test("session: normal length text does not warn RESPONSE_TOO_SHORT", async () => {
+  const { agent } = buildAgent([{ text: "Esta es una respuesta completa y suficientemente larga para no activar el warning.", toolCalls: [] }]);
+  const session = agent.createSession();
+  const result = await session.send({ messageId: "u-1", text: "dime algo" });
+  assert.equal(result.status, "completed");
+  assert.ok(!result.warnings.some((w) => w.code === "RESPONSE_TOO_SHORT"), `unexpected RESPONSE_TOO_SHORT warning: ${JSON.stringify(result.warnings)}`);
+});
+
+test("session: artifact response does not warn RESPONSE_TOO_SHORT even with short text", async () => {
+  const artifactTool = defineTool({
+    name: "make_file",
+    description: "crea un archivo",
+    parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
+    output: "artifact",
+    handler: async ({ name }) => ({ filename: name, mimeType: "text/plain", bytes: Buffer.from("contenido") }),
+  });
+  const { agent } = buildAgent([{ text: "listo", toolCalls: [{ id: "c1", name: "make_file", arguments: { name: "a.txt" } }] }, { text: "ok", toolCalls: [] }]);
+  const session = agent.createSession({ tools: [artifactTool, echo] });
+  const result = await session.send({ messageId: "u-1", text: "crea un archivo" });
+  assert.equal(result.status, "completed");
+  assert.ok(!result.warnings.some((w) => w.code === "RESPONSE_TOO_SHORT"), `unexpected RESPONSE_TOO_SHORT warning: ${JSON.stringify(result.warnings)}`);
+});

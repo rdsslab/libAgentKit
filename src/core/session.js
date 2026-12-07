@@ -30,6 +30,11 @@ import { buildSessionState, parseSessionState, validateHistoryEntries } from "./
 import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 
+// Umbral mínimo de caracteres para considerar que el texto final del modelo
+// es una respuesta útil. Si está por debajo y no hay otros bloques de
+// contenido (artifact/json), se añade el warning RESPONSE_TOO_SHORT.
+const MIN_RESPONSE_TEXT_CHARS = 10;
+
 export function createAgent({ provider, tools = [], limits = {}, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, thread = {} } = {}) {
   assertProvider(provider);
   return {
@@ -323,6 +328,23 @@ export class AgentSession {
     }
     for (const block of jsonBlocks) addJsonBlock(envelope, block.value, block.tool);
     for (const { descriptor, bytes } of artifacts) this.#attachArtifact(envelope, descriptor, bytes);
+
+    // RESPONSE_TOO_SHORT: el modelo devolvió texto pero es tan breve que
+    // probablemente la respuesta esté incompleta. Solo aplica cuando no hay
+    // otros bloques (artefacto/json) que puedan ser la respuesta real.
+    if (
+      turn.outcome !== "ask_user" &&
+      turn.text.length > 0 &&
+      turn.text.length < MIN_RESPONSE_TEXT_CHARS &&
+      !envelope.content.some((b) => b.type === "artifact" || b.type === "json")
+    ) {
+      addWarning(
+        envelope,
+        "RESPONSE_TOO_SHORT",
+        `the model response is too short (${turn.text.length} chars); it may be incomplete`,
+        { chars: turn.text.length },
+      );
+    }
 
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
     const userEntry = this.#userEntry({ userMessageId, text, accepted, replyToMessageId });

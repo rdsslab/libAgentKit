@@ -51,6 +51,7 @@ export const WARNING_CODES = Object.freeze([
   "CAPABILITY_UNSUPPORTED",
   "TOOL_RESULT_TOO_LARGE",
   "ARTIFACT_INCOMPLETE",
+  "RESPONSE_TOO_SHORT",
 ]);
 
 export class AgentKitError extends Error {
