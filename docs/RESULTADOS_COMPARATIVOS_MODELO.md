@@ -20,9 +20,9 @@ a la vez). Los artefactos generados (código, HTML) se guardan en
 
 | Modelo | 1. Matemáticas (texto) | 2. Búsqueda web (internet) | 3. Imagen (visión) | 4. Video (frames+audio) | 5. Código ≥100 líneas | 6. Landing page HTML+CSS+JS | p50 turno | p95 turno |
 |---|---|---|---|---|---|---|---|---|
-| **qwen3.5:0.8b** | completed (2.3 min, 2 turnos, 4x calculator ok, texto vacío) | completed (65 s, 1 turno, web_search ok, fetch_page error) | completed (26 s, 1 turno) | completed (43 s, 1 turno) | completed (4.45 min, 1 turno, create_file ok, 2 archivos, 311 líneas) | completed (3.5 min, 1 turno, EMPTY_RESPONSE, sin archivo) | ~65 s | ~267 s |
-| **qwen3.5:4b** | completed (2.77 min, 1 turno, calculator ok) | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | completed (67.6 s, 1 turno) | completed (3.06 min, 1 turno) | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | ~3.06 min | ~300 s |
-| **lfm3-omni:2b** | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | completed (70 s, 1 turno, web_search+fetch_page ok) | completed (17 s, 1 turno) | completed (29 s, 1 turno) | completed (3 min, 1 turno, create_file ok, 2 archivos, 162 líneas) | completed (5 min, 1 turno, create_file ok, 2 HTML) | ~70 s | ~300 s |
+| **qwen3.5:0.8b** | completed (3.5 min, 2 turnos, 4x calculator ok, texto vacío) | completed (2.6 min, 1 turno, 5 tools) | completed (17 s, 1 turno) | completed (2.5 min, 1 turno) | completed (3.8 min, 1 turno, 2 archivos .py, 311 líneas) | completed (3.3 min, 1 turno, 1 archivo HTML) | ~2.6 min | ~5.5 min |
+| **qwen3.5:4b** | completed (3.8 min, 1 turno, calculator ok) | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | completed (87 s, 1 turno) | completed (3.1 min, 1 turno) | needs_input (TURN_TIMEOUT @ 300s, 1 turno) | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | ~3.8 min | ~5 min |
+| **lfm3-omni:2b** | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | completed (70 s, 1 turno, web_search+fetch_page ok) | completed (17 s, 1 turno) | completed (29 s, 1 turno) | completed (3 min, 1 turno, create_file ok, 2 archivos .py, 162 líneas) | completed (5 min, 1 turno, create_file ok, 2 HTML) | ~70 s | ~5 min |
 
 **Notas de qwen3.5:0.8b (probado con system prompt + multiples turnos, completo los 6 casos):**
 - **6 pass · 0 fail** — paso todos los 6 casos obligatorios.
@@ -34,8 +34,8 @@ a la vez). Los artefactos generados (código, HTML) se guardan en
 
 **Notas de qwen3.5:4b (probado con system prompt + multiples turnos):**
 - **3 pass · 3 fail** — aprobo matematicas, imagen y video.
-- Casos 2, 5 y 6: cancelados por TURN_TIMEOUT al superar los 300 s por turno — este host (i3, sin GPU) es muy lento para un modelo 4B en CPU.
-- Caso 3 (imagen): completed en 67.6 s usando media/frames (no fue needs_input como en la prueba anterior).
+- Casos 2, 5 y 6: cancelados por TURN_TIMEOUT @ 300s — este host (i3, sin GPU) es muy lento para un modelo 4B en CPU.
+- Caso 3 (imagen): completed en 87 s usando media/frames (mejora respecto a prueba anterior).
 - No se guardo ningun archivo en disco.
 - El system prompt y los multiples turnos mejoraron el caso de imagen respecto a la prueba anterior, pero el host sigue siendo un cuello de botella para el modelo 4B.
 

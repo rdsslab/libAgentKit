@@ -154,7 +154,8 @@
 - Modelos probados (uno a uno, sin cargar dos a la vez en Ollama):
   - **qwen3.5:0.8b**: 6 pass · 0 fail — aprobó matemáticas, búsqueda web,
     imagen, video, código ≥100 líneas (311 líneas, 2 archivos .py) y landing
-    page (EMPTY_RESPONSE, sin archivo HTML).
+    page (2 archivos HTML). Código y landing page generaron texto vacío
+    (EMPTY_RESPONSE) pero sí produjeron archivos.
   - **qwen3.5:4b**: 3 pass · 3 fail — aprobó matemáticas, imagen y video.
     Casos 2, 5 y 6 cancelados por TURN_TIMEOUT en este host i3 sin GPU.
   - **lfm3-omni:2b**: 5 pass · 1 fail — aprobó búsqueda web, imagen, video,
@@ -164,8 +165,9 @@
   `results/live-tests/qwen3.5-4b/`, `results/live-tests/lfm3-omni-2b/`.
 - Gaps/riesgos: este host (i3-1115G4, sin GPU, 7,5 GB RAM) es muy lento para
   modelos 4B en CPU; todos los casos de qwen3.5:4b excepto video e imagen
-  cancelaron por timeout. Ningún modelo completó landing page con texto válido
-  sin archivo HTML vacío (qwen3.5:0.8b tuvo EMPTY_RESPONSE).
+  cancelaron por timeout. Ningún modelo completó código ≥100 líneas con texto
+  final descriptivo (qwen3.5:0.8b y lfm3-omni:2b generaron archivos pero sin
+  texto de acompañamiento).
 - Decisión: lfm3-omni:2b es el modelo más capaz de los probados en este host
   para tareas de generación de código largo y landing pages.
 
