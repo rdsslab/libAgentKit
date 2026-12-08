@@ -77,7 +77,19 @@ async function buildTools(names, { allowBinaries = [], searxngUrl = null } = {})
 
 function createProvider({ provider, model, baseUrl, apiKey, script }) {
   if (provider === "ollama") {
-    return createOllamaProvider({ baseUrl: baseUrl ?? "http://127.0.0.1:11434", model });
+    return createOllamaProvider({
+      baseUrl: baseUrl ?? "http://127.0.0.1:11434",
+      model,
+      options: {
+        temperature: 0.5,
+        num_predict: 4096,
+        num_ctx: 8192,
+        num_thread: 4,
+        repeat_penalty: 1.1,
+        seed: 42,
+        num_gpu: 0,
+      },
+    });
   }
   if (provider === "openai-compatible") {
     return createOpenAICompatibleProvider({ baseUrl: baseUrl, model, apiKey });
@@ -158,7 +170,7 @@ async function main() {
       "api-key": { type: "string" },
       tools: { type: "string", default: "calculator,create_file" },
       "allow-binaries": { type: "string", default: "" },
-      system: { type: "string", default: "Eres un asistente útil, honesto y preciso. Si necesitas información actual o externa, usa las herramientas disponibles y cita siempre la URL de la fuente. Cuando uses una herramienta, espera su resultado y luego responde con la información obtenida. No inventes datos; si no sabes algo, di que no lo sabes. Responde en el idioma del usuario." },
+      system: { type: "string", default: "You are a helpful, honest, and precise assistant. Follow these rules:\n1. If you need current or external information not in your knowledge, use available tools (such as web_search and fetch_page) and always cite the source URL.\n2. When you use a tool, wait for its result, then respond with the information obtained clearly and completely.\n3. Do not invent data or cite sources you have not consulted. If you don't know something, say you don't know.\n4. When generating code or files, provide complete code ready to use.\n5. Respond in the same language as the user.\n" },
       "session-id": { type: "string" },
       log: { type: "string" },
       ask: { type: "string" },

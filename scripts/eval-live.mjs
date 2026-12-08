@@ -38,18 +38,14 @@ import { createVideoFrameExtractor, prepareVideoAttachments } from "../tools/med
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** System prompt por defecto: guía genérica que mejora las respuestas del modelo. */
+/** Default system prompt: generic guidance that improves model responses. */
 const DEFAULT_SYSTEM_PROMPT =
-  "Eres un asistente útil, honesto y preciso. Sigue estas reglas:\n" +
-  "1. Si necesitas información actual o externa que no esté en tu conocimiento, " +
-  "usa las herramientas disponibles (como web_search y fetch_page) y cita siempre " +
-  "la URL de la fuente.\n" +
-  "2. Cuando uses una herramienta, espera su resultado y luego responde con la " +
-  "información obtenida de forma clara y completa.\n" +
-  "3. No inventes datos ni cites fuentes que no hayas consultado. " +
-  "Si no sabes algo, di que no lo sabes.\n" +
-  "4. Cuando generes código o archivos, proporciona el código completo y listo para usar.\n" +
-  "5. Responde en el mismo idioma que el usuario.";
+  "You are a helpful, honest, and precise assistant. Follow these rules:\n" +
+  "1. If you need current or external information not in your knowledge, use available tools (such as web_search and fetch_page) and always cite the source URL.\n" +
+  "2. When you use a tool, wait for its result, then respond with the information obtained clearly and completely.\n" +
+  "3. Do not invent data or cite sources you have not consulted. If you don't know something, say you don't know.\n" +
+  "4. When generating code or files, provide complete code ready to use.\n" +
+  "5. Respond in the same language as the user.\n";
 
 function slugify(value) {
   return String(value ?? "unknown")
@@ -275,7 +271,19 @@ async function main() {
   const artifactsDir = path.join(runDir, "artifacts");
   fs.mkdirSync(artifactsDir, { recursive: true });
 
-  const provider = createOllamaProvider({ baseUrl: values["ollama-url"], model: values.model });
+  const provider = createOllamaProvider({
+    baseUrl: values["ollama-url"],
+    model: values.model,
+    options: {
+      temperature: 0.5,
+      num_predict: 4096,
+      num_ctx: 8192,
+      num_thread: 4,
+      repeat_penalty: 1.1,
+      seed: 42,
+      num_gpu: 0,
+    },
+  });
 
   const cases = ["matematicas", "busqueda-web", "imagen", "video", "codigo-100lineas", "landing-page"];
   const results = [];

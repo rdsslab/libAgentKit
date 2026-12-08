@@ -16,6 +16,7 @@ export function createOllamaProvider({
   timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS,
   capabilities: hostOverride = null,
   fetchImpl = fetch,
+  options = {},
 } = {}) {
   if (typeof model !== "string" || model.length === 0) {
     throw new TypeError("createOllamaProvider requires a model");
@@ -51,6 +52,7 @@ export function createOllamaProvider({
         model,
         messages: messages.map(toWireMessage),
         stream: false,
+        ...options,
       };
       if (tools && tools.length > 0) body.tools = tools.map(toWireTool);
       const data = await postJson({
