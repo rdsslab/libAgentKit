@@ -237,3 +237,20 @@
 - Paso 6 — Batería live repetida (≥3 runs) y veredicto: requiere Ollama +
   SearXNG y tiempo de ejecución; pendiente (ver advertencia de RAM en el
   runbook).
+
+---
+
+## Reejecución live tras cambio a prompt EN + opciones Ollama (2026-12-08)
+
+- Estado: hecho (medición); hallazgo mixto.
+- Cambios evaluados (ya commiteados antes de esta corrida): system prompt en inglés + `options` Ollama por defecto (`temperature: 0.5`, `num_predict: 4096`, `num_ctx: 8192`, `num_thread: 4`, `repeat_penalty: 1.1`, `seed: 42`, `num_gpu: 0`) en `src/providers/ollama.js`, `scripts/cli.mjs`, `scripts/eval-live.mjs`.
+- Pruebas: `npm test` => 149/149 pass (sin cambios de código en esta corrida). Live: 6 casos obligatorios por modelo, uno por uno, con `ollama stop <modelo>` entre corridas; timeout 600000 ms.
+- Evidencia live (esta corrida, artefactos en `results/live-tests/<modelo>/`):
+  - `qwen3.5:0.8b`: **2 pass / 4 fail** (antes 6/0). Pasan imagen (183s) y video (109s). Fallan matemáticas (TURN_TIMEOUT 1183s, 2 turnos, 4x calculator ok pero sin texto final), búsqueda web (TURN_TIMEOUT 600s), código ≥100 líneas (needs_input 600s, sin output), landing (needs_input 26s, sin output).
+  - `qwen3.5:4b`: **3 pass / 3 fail** (igual que antes). Pasan matemáticas (497s), imagen (127s), video (184s). Fallan búsqueda web/código/landing por TURN_TIMEOUT 600s.
+  - `lfm3-omni:2b`: **6 pass / 0 fail** (antes 5/1). Todos pasan; matemáticas completó en 48s (antes timeout). Código: 2 .py, 210 líneas. Landing: 2 HTML.
+- Comparación y decisión:
+  - `lfm3-omni:2b` mejora (+1 caso). `qwen3.5:4b` neutro. `qwen3.5:0.8b` **regresa** (-4 casos).
+  - La regresión de 0.8B sugiere que el perfil de opciones fijo (especialmente `seed: 42`, `temperature: 0.5`, `num_predict: 4096`) y/o el prompt en inglés penaliza al modelo más pequeño. No se aísla causalidad (n=1, sin matriz prompt×opciones).
+  - Recomendación: no aplicar el mismo perfil de opciones a todos los tamaños; considerar perfil por modelo (p. ej. para 0.8B: sin `seed` fijo, `temperature` >= 0.7 o por defecto del modelo, `num_predict` mayor) o hacer las opciones opt-in por config/CLI. Mantener el prompt en inglés como base pero validarlo por modelo.
+- Gaps/riesgos: n=1 por condición; variabilidad de red/modelo; no se probó matriz ES/EN × opciones on/off. La investigación web de referencias (prompt EN vs ES, parámetros Ollama) no se pudo completar con `websearch` en esta sesión (herramienta de búsqueda web no disponible/error en el entorno); los valores se eligieron por criterio conservador para CPU-only.
