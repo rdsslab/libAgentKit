@@ -22,6 +22,8 @@ import { createAgent, createOllamaProvider, createOpenAICompatibleProvider } fro
 import { AgentKitError } from "../src/contracts/errors.js";
 import { createScriptedProvider } from "../eval/fake-provider.mjs";
 import { createCliLogger, analyzeCliLog } from "./cli-log.mjs";
+import { detectOllamaCapabilities } from "../src/providers/capabilities.js";
+import { resolveModelProfile, mergeOptions } from "../src/providers/model-profile.js";
 import pkg from "../package.json" with { type: "json" };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -40,13 +42,13 @@ async function buildTools(names, { allowBinaries = [], searxngUrl = null } = {})
       const { createCreateFileTool } = await import("../tools/create-file/index.js");
       tools.push(createCreateFileTool());
     } else if (name === "web_search") {
-      const { createWebSearchTool, duckDuckGoSearch, searxngSearch } = await import("../tools/web-search/index.js");
+      const { createWebSearchTool, autoWebSearch, searxngSearch } = await import("../tools/web-search/index.js");
       if (searxngUrl) {
         tools.push(createWebSearchTool({ search: (input) => searxngSearch({ baseUrl: searxngUrl, ...input }) }));
         console.error(`[nota] web_search vía SearXNG local: ${searxngUrl}`);
       } else {
-        tools.push(createWebSearchTool({ search: duckDuckGoSearch }));
-        console.error("[nota] web_search usa scraping de DuckDuckGo por defecto (suele estar bloqueado); configura --searxng <url> para búsquedas reales.");
+        tools.push(createWebSearchTool({ search: autoWebSearch }));
+        console.error("[nota] web_search usa scraping público (Bing/DDG) por defecto; puede bloquearse. Recomendado: configurar --searxng <url> (self-hosted, sin API key).");
       }
     } else if (name === "fetch_page") {
       const { createFetchPageTool } = await import("../tools/web-fetch/index.js");
@@ -75,20 +77,12 @@ async function buildTools(names, { allowBinaries = [], searxngUrl = null } = {})
   return tools;
 }
 
-function createProvider({ provider, model, baseUrl, apiKey, script }) {
+function createProvider({ provider, model, baseUrl, apiKey, script, options = {} }) {
   if (provider === "ollama") {
     return createOllamaProvider({
       baseUrl: baseUrl ?? "http://127.0.0.1:11434",
       model,
-      options: {
-        temperature: 0.5,
-        num_predict: 4096,
-        num_ctx: 8192,
-        num_thread: 4,
-        repeat_penalty: 1.1,
-        seed: 42,
-        num_gpu: 0,
-      },
+      options,
     });
   }
   if (provider === "openai-compatible") {
@@ -99,6 +93,12 @@ function createProvider({ provider, model, baseUrl, apiKey, script }) {
     return createScriptedProvider({ script: steps, model });
   }
   throw new Error(`proveedor desconocido "${provider}" (ollama | openai-compatible | scripted)`);
+}
+
+function numArg(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 function printEnvelope(envelope, artifactsDir, logger) {
@@ -178,6 +178,16 @@ async function main() {
       "timeout-ms": { type: "string", default: "600000" },
       searxng: { type: "string" },
       analyze: { type: "string" },
+      temperature: { type: "string" },
+      "num-predict": { type: "string" },
+      "num-ctx": { type: "string" },
+      "num-thread": { type: "string" },
+      "repeat-penalty": { type: "string" },
+      "top-p": { type: "string" },
+      "top-k": { type: "string" },
+      seed: { type: "string" },
+      "num-gpu": { type: "string" },
+      "no-profile": { type: "boolean", default: false },
     },
   });
 
@@ -203,7 +213,50 @@ async function main() {
   const toolNames = values.tools.split(",").map((t) => t.trim()).filter(Boolean);
   const allowBinaries = values["allow-binaries"].split(",").map((t) => t.trim()).filter(Boolean);
   const tools = await buildTools(toolNames, { allowBinaries, searxngUrl: values.searxng ?? process.env.AGENTKIT_SEARXNG_URL ?? null });
-  const provider = createProvider({ provider: values.provider, model: values.model, baseUrl: values["base-url"], apiKey: values["api-key"], script: values.script });
+
+  // Resolve options by model characteristics (Ollama only). CLI flags override.
+  let effectiveOptions = {};
+  let profileInfo = null;
+  if (values.provider === "ollama" && !values["no-profile"]) {
+    try {
+      const { modelInfo, detected } = await detectOllamaCapabilities({ baseUrl: values["base-url"] ?? "http://127.0.0.1:11434", model: values.model });
+      const profile = resolveModelProfile({
+        parameterSizeB: modelInfo?.parameterSizeB ?? null,
+        contextLength: modelInfo?.contextLength ?? null,
+        capabilities: detected ? { contextWindow: { value: detected.contextWindow } } : null,
+        host: { cpuOnly: true, ramGb: 7.5, numThread: 4 },
+        task: "long",
+      });
+      profileInfo = { name: profile.name, notes: profile.notes, detected: profile.detected, detectedRaw: modelInfo };
+      effectiveOptions = mergeOptions(profile.options, {
+        temperature: numArg(values.temperature),
+        num_predict: numArg(values["num-predict"]),
+        num_ctx: numArg(values["num-ctx"]),
+        num_thread: numArg(values["num-thread"]),
+        repeat_penalty: numArg(values["repeat-penalty"]),
+        top_p: numArg(values["top-p"]),
+        top_k: numArg(values["top-k"]),
+        seed: numArg(values.seed),
+        num_gpu: numArg(values["num-gpu"]),
+      });
+      console.error(`[agentkit] perfil=${profile.name} options=${JSON.stringify(effectiveOptions)}`);
+    } catch (error) {
+      console.error(`[agentkit] no se pudo detectar perfil, usando defaults seguros: ${String(error?.message ?? error)}`);
+      effectiveOptions = mergeOptions(resolveModelProfile({}).options, {
+        temperature: numArg(values.temperature), num_predict: numArg(values["num-predict"]), num_ctx: numArg(values["num-ctx"]),
+        num_thread: numArg(values["num-thread"]), repeat_penalty: numArg(values["repeat-penalty"]), top_p: numArg(values["top-p"]),
+        top_k: numArg(values["top-k"]), seed: numArg(values.seed), num_gpu: numArg(values["num-gpu"]),
+      });
+    }
+  } else {
+    effectiveOptions = mergeOptions({}, {
+      temperature: numArg(values.temperature), num_predict: numArg(values["num-predict"]), num_ctx: numArg(values["num-ctx"]),
+      num_thread: numArg(values["num-thread"]), repeat_penalty: numArg(values["repeat-penalty"]), top_p: numArg(values["top-p"]),
+      top_k: numArg(values["top-k"]), seed: numArg(values.seed), num_gpu: numArg(values["num-gpu"]),
+    });
+  }
+
+  const provider = createProvider({ provider: values.provider, model: values.model, baseUrl: values["base-url"], apiKey: values["api-key"], script: values.script, options: effectiveOptions });
   const timeoutMs = Number(values["timeout-ms"]);
   const limits = { timeoutMs, providerTimeoutMs: timeoutMs };
 
@@ -211,7 +264,7 @@ async function main() {
   const artifactsDir = path.join(path.dirname(logPath), "artifacts");
   const logger = createCliLogger({
     filePath: logPath,
-    config: { provider: values.provider, model: values.model, version: pkg.version, tools: toolNames, limits, system: values.system, node: process.version },
+    config: { provider: values.provider, model: values.model, version: pkg.version, tools: toolNames, limits, system: values.system, node: process.version, profile: profileInfo, options: effectiveOptions },
   });
 
   const agent = createAgent({ provider, tools, limits, onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }) });

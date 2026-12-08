@@ -96,11 +96,68 @@ verificación de checksum (`assembleArtifact`).
 |---|---|
 | `calculator` | Aritmética exacta con fracciones BigInt (sin punto flotante) |
 | `run_command` | Ejecución de binarios, allowlist **vacía por defecto**, sin shell jamás, scrubbing de secretos |
-| `web_search` | Búsqueda con interfaz inyectable + guard SSRF (cada salto de redirección) |
+| `web_search` | Búsqueda web (Bing por defecto, sin API key) con interfaz inyectable + guard SSRF. SearXNG recomendado para uso real. |
+| `fetch_page` | Lee una URL pública (SSRF guard) y extrae texto/fragmentos relevantes. |
 | `create_file` | Artefactos con el contrato del núcleo (checksum real) |
-| `speech/whisper-local` | STT con [rdsslab/whisper-local](https://github.com/rdsslab/whisper-local) (Docker: `edwinspire/whisper-local`) |
-| `speech/supertonic-tts` | TTS con [rdsslab/supertonic-tts-local](https://github.com/rdsslab/supertonic-tts-local) (Docker: `edwinspire/supertonic-tts`) |
+| `speech/whisper-local` | STT (audio→texto) con [rdsslab/whisper-local](https://github.com/rdsslab/whisper-local) (Docker: `edwinspire/whisper-local`) |
+| `speech/supertonic-tts` | TTS (texto→audio) con [rdsslab/supertonic-tts-local](https://github.com/rdsslab/supertonic-tts-local) (Docker: `edwinspire/supertonic-tts`) |
 | `media/frames` | Video → fotogramas acotados + audio → transcripción (STT inyectado), estrategia declarada (`frames`/`frames+stt`) |
+
+### `web_search` (Bing por defecto, SearXNG recomendado)
+
+Por defecto usa scraping público (Bing, con fallback). Es conveniente pero puede bloquearse por anti-bot. Para uso confiable, se recomienda **SearXNG** local (self-hosted, sin API key, JSON):
+
+```js
+import { createWebSearchTool, searxngSearch, bingSearch, autoWebSearch } from "@rdsslab/agentkit/tools/web-search";
+
+// Recomendado (SearXNG local)
+const web = createWebSearchTool({ search: (q) => searxngSearch({ baseUrl: "http://127.0.0.1:8888", ...q }) });
+
+// Por defecto (sin config): Bing/auto scraping
+const webDefault = createWebSearchTool(); // usa bingSearch por defecto
+```
+
+SearXNG: habilitar `format: json` en `settings.yml` y exponerlo solo en localhost.
+
+### `speak` (texto a audio, Supertonic TTS)
+
+Requiere un servidor Supertonic TTS corriendo (ver repo de Docker arriba). La tool devuelve un artefacto de audio (el host confirma la entrega).
+
+```js
+import { createSupertonicSpeaker, createSpeakTool } from "@rdsslab/agentkit/tools/speech/supertonic-tts";
+
+const speak = createSpeakTool({
+  speaker: createSupertonicSpeaker({ baseUrl: process.env.AGENTKIT_SUPERTONIC_URL ?? "http://127.0.0.1:8001" }),
+});
+```
+
+### `transcribe_audio` (audio a texto, Whisper local)
+
+Requiere un servidor whisper-local corriendo. La transcripción se hace sobre adjuntos vinculados por el host (el modelo no puede inventar rutas).
+
+```js
+import { createWhisperLocalTranscriber, createTranscribeAudioTool } from "@rdsslab/agentkit/tools/speech/whisper-local";
+
+const transcribe = createTranscribeAudioTool({
+  transcriber: createWhisperLocalTranscriber({
+    baseUrl: process.env.AGENTKIT_WHISPER_URL ?? "http://127.0.0.1:8080",
+    apiKey: process.env.AGENTKIT_WHISPER_API_KEY ?? null, // opcional
+  }),
+});
+```
+
+### `media/frames` (video → fotogramas + audio)
+
+Helper del host (no es una tool del modelo): extrae fotogramas acotados con `ffmpeg` y opcionalmente transcribe audio con un STT inyectado. Útil para modelos con visión cuando el input es video.
+
+```js
+import { createVideoFrameExtractor, prepareVideoAttachments } from "@rdsslab/agentkit/tools/media/frames";
+
+const extractor = createVideoFrameExtractor({ maxFrames: 4, width: 512 });
+const extracted = await extractor.extractFrames({ data: videoBytes, mimeType: "video/mp4" });
+const { attachments, contextText } = prepareVideoAttachments(extracted, { label: "video.mp4" });
+// enviar attachments + contextText en session.send(...)
+```
 
 ## Evaluación
 

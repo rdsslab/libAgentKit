@@ -12,62 +12,64 @@
 de todos; se recomienda para iteración rápida de pruebas. `qwen3.5:4b` sigue
 siendo el modelo de referencia del proyecto.
 
-## Cambios aplicados en esta corrida (respecto a la corrida anterior)
+## Última corrida (perfil por características, sin seed forzado) — 2026-12-07
 
-- System prompt por defecto cambiado a **inglés** (antes en español) en `src/providers/ollama.js`, `scripts/cli.mjs`, `scripts/eval-live.mjs`.
-- Opciones Ollama enviadas por defecto (host CPU-only): `temperature: 0.5`, `num_predict: 4096`, `num_ctx: 8192`, `num_thread: 4`, `repeat_penalty: 1.1`, `seed: 42`, `num_gpu: 0`.
+Cambios respecto a la corrida anterior:
+- **Perfil de opciones por características/capacidades** (no por nombre de modelo): `src/providers/model-profile.js` selecciona `tiny/small/medium-cpu/large-cpu/safe-default` según tamaño detectado (`/api/tags` + `/api/show`), contexto y host CPU-only.
+- **Sin `seed` por defecto** (solo si se pasa `--seed`). `num_ctx` acotado al contexto detectado.
+- CLI flags sobrescriben el perfil: `--temperature --num-predict --num-ctx --num-thread --repeat-penalty --top-p --top-k --seed --num-gpu --no-profile`.
+- `web_search` ahora tiene Bing/auto-scrape por defecto (SearXNG recomendado y documentado). La prueba live de búsqueda web usa SearXNG local cuando está configurado.
+- System prompt EN (igual que corrida anterior).
+
+| Modelo | Perfil (auto) | 1. Matemáticas | 2. Búsqueda web | 3. Imagen | 4. Video | 5. Código ≥100 líneas | 6. Landing HTML+CSS+JS | Resultado | p50 |
+|---|---|---|---|---|---|---|---|---:|---:|
+| **qwen3.5:0.8b** (752M) | `tiny` (temp 0.7, top_p 0.95, top_k 20, num_predict 2048, num_ctx 4096, no seed) | completed (137s, 1 turno, 4x calculator ok) | completed (84s, 1 turno, 2 tools web ok) | completed (17s, 1 turno) | needs_input (528s, 1 turno, 1 tool, sin salida útil) | completed (79s, 1 turno, create_file ok; warning EMPTY_RESPONSE) | **5 pass · 1 fail** | ~84s |
+| **lfm3-omni:2b** (2B) | `small` (temp 0.5, top_p 0.9, top_k 40, num_predict 2048, num_ctx 8192, no seed) | completed (57s, 1 turno, 4x calculator ok) | completed (150s, 2 turnos, 4 tools web ok) | completed (16s, 1 turno) | completed (172s, 1 turno, create_file ok, 2 .py, 210 líneas) | completed (194s, 1 turno, create_file ok, 2 HTML) | **6 pass · 0 fail** | ~104s |
+| **qwen3.5:4b** (4B) | `medium-cpu` (esperado: temp 0.6, num_predict 1536, num_ctx 4096, no seed) | — | — | — | — | — | **no rerun** | — |
+
+Notas:
+- `qwen3.5:0.8b`: mejora vs corrida anterior (2/4) a **5/1**. La matemática y la búsqueda web ahora completan; el caso de código quedó en `needs_input` (el modelo pequeño pidió/derivó a input en vez de entregar). Landing completó con artefacto pero la respuesta final quedó vacía (`EMPTY_RESPONSE` warning) — el archivo sí se generó.
+- `lfm3-omni:2b`: mantiene **6/0**.
+- `qwen3.5:4b`: no se re-ejecutó con el nuevo perfil en esta sesión (la corrida larga en CPU-only fue interrumpida por timeout del shell; el summary anterior en disco corresponde a la corrida pre-perfil). Pendiente rerun controlado.
+- Evidencia n=1 por condición/modelo; no aisla causalidad.
+
+## Corrida anterior (prompt EN + opciones fijas, sin perfil) — 2026-12-08
+
+- System prompt por defecto en **inglés**.
+- Opciones Ollama fijas (CPU-only): `temperature: 0.5`, `num_predict: 4096`, `num_ctx: 8192`, `num_thread: 4`, `repeat_penalty: 1.1`, `seed: 42`, `num_gpu: 0`.
 - Timeout por defecto: 600000 ms (10 min).
-- Resto del harness igual (mismos 6 casos, múltiples turnos, mismos tools).
 
-## Pruebas obligatorias (6 casos por modelo) — DESPUÉS (prompt EN + opciones Ollama)
-
-Corrida: 2026-12-08. Artefactos en `results/live-tests/<modelo>/artifacts/`.
-
-| Modelo | 1. Matemáticas (texto) | 2. Búsqueda web (internet) | 3. Imagen (visión) | 4. Video (frames+audio) | 5. Código ≥100 líneas | 6. Landing page HTML+CSS+JS | p50 turno | p95 turno |
+| Modelo | 1. Matemáticas | 2. Búsqueda web | 3. Imagen | 4. Video | 5. Código ≥100 líneas | 6. Landing page | Resultado | p50 |
 |---|---|---|---|---|---|---|---:|---:|
-| **qwen3.5:0.8b** | cancelled (TURN_TIMEOUT 1183s, 2 turnos, 4x calculator ok, sin texto final) | cancelled (TURN_TIMEOUT 600s, 1 turno, web_search+fetch_page ok) | completed (183s, 1 turno) | completed (109s, 1 turno) | needs_input (600s, 1 turno, sin output) | needs_input (26s, 1 turno, sin output) | ~392s | ~1010s |
-| **qwen3.5:4b** | completed (497s, 1 turno, calculator ok) | cancelled (TURN_TIMEOUT 600s, 1 turno, 3 tools web ok) | completed (127s, 1 turno) | completed (184s, 1 turno) | cancelled (TURN_TIMEOUT 600s, 1 turno) | cancelled (TURN_TIMEOUT 600s, 1 turno) | ~497s | ~600s |
-| **lfm3-omni:2b** | completed (48s, 1 turno, 4x calculator ok) | completed (42s, 1 turno, web_search+fetch_page ok) | completed (16s, 1 turno) | completed (35s, 1 turno) | completed (210s, 1 turno, create_file ok, 2 archivos .py, 210 líneas) | completed (177s, 1 turno, create_file ok, 2 archivos HTML) | ~45s | ~204s |
+| **qwen3.5:0.8b** | cancelled (TURN_TIMEOUT 1183s, 2 turnos, 4x calculator ok, sin texto final) | cancelled (TURN_TIMEOUT 600s, 1 turno, web_search+fetch_page ok) | completed (183s) | completed (109s) | needs_input (600s, sin output) | needs_input (26s, sin output) | **2 pass · 4 fail** | ~392s |
+| **qwen3.5:4b** | completed (497s, calculator ok) | cancelled (TURN_TIMEOUT 600s, 3 tools web ok) | completed (127s) | completed (184s) | cancelled (TURN_TIMEOUT 600s) | cancelled (TURN_TIMEOUT 600s) | **3 pass · 3 fail** | ~497s |
+| **lfm3-omni:2b** | completed (48s, 4x calculator ok) | completed (42s, web_search+fetch_page ok) | completed (16s) | completed (35s) | completed (210s, create_file ok, 2 .py, 210 líneas) | completed (177s, create_file ok, 2 HTML) | **6 pass · 0 fail** | ~45s |
 
-**Conteo (esta corrida):**
-- `qwen3.5:0.8b`: **2 pass · 4 fail** (imagen, video). Fallos: matemáticas y búsqueda web por TURN_TIMEOUT (el modelo llamó herramientas pero no produjo texto final a tiempo); código y landing terminaron en `needs_input` sin salida útil.
-- `qwen3.5:4b`: **3 pass · 3 fail** (matemáticas, imagen, video). Fallos: búsqueda web, código ≥100 líneas y landing por TURN_TIMEOUT a 600s (host CPU-only lento para 4B).
-- `lfm3-omni:2b`: **6 pass · 0 fail**. Todos los casos completados; generó artefactos en disco para código (2 .py, 210 líneas) y landing (2 HTML).
-
-## Pruebas obligatorias — ANTES (prompt ES, sin opciones Ollama)
-
-Corrida anterior (2026-12-07, mismo host, timeout 600s, prompt en español, sin `options` Ollama). Datos tomados de la corrida previa registrada en este documento.
+## Corrida anterior (prompt ES, sin opciones Ollama) — 2026-12-07
 
 | Modelo | 1. Matemáticas | 2. Búsqueda web | 3. Imagen | 4. Video | 5. Código ≥100 líneas | 6. Landing page | Resultado |
 |---|---|---|---|---|---|---|---:|
-| **qwen3.5:0.8b** | completed (3.5 min, 2 turnos, 4x calculator ok, texto vacío) | completed (2.6 min, 1 turno, 5 tools) | completed (17 s, 1 turno) | completed (2.5 min, 1 turno) | completed (3.8 min, 2 archivos .py, 311 líneas) | completed (3.3 min, 1 archivo HTML; respuesta final vacía) | **6 pass · 0 fail** |
-| **qwen3.5:4b** | completed (3.8 min, 1 turno, calculator ok) | cancelled (TURN_TIMEOUT @ 300s/600s, 1 turno) | completed (87 s, 1 turno) | completed (3.1 min, 1 turno) | needs_input (TURN_TIMEOUT, 1 turno) | cancelled (TURN_TIMEOUT, 1 turno) | **3 pass · 3 fail** |
-| **lfm3-omni:2b** | cancelled (TURN_TIMEOUT @ 300s, 1 turno) | completed (70 s, 1 turno, web_search+fetch_page ok) | completed (17 s, 1 turno) | completed (29 s, 1 turno) | completed (3 min, 2 archivos .py, 162 líneas) | completed (5 min, 2 HTML) | **5 pass · 1 fail** |
+| **qwen3.5:0.8b** | completed (3.5 min, 2 turnos, 4x calculator ok, texto vacío) | completed (2.6 min, 1 turno, 5 tools) | completed (17 s) | completed (2.5 min) | completed (3.8 min, 2 archivos .py, 311 líneas) | completed (3.3 min, 1 archivo HTML; respuesta final vacía) | **6 pass · 0 fail** |
+| **qwen3.5:4b** | completed (3.8 min, calculator ok) | cancelled (TURN_TIMEOUT) | completed (87 s) | completed (3.1 min) | needs_input (TURN_TIMEOUT) | cancelled (TURN_TIMEOUT) | **3 pass · 3 fail** |
+| **lfm3-omni:2b** | cancelled (TURN_TIMEOUT @ 300s) | completed (70 s, web_search+fetch_page ok) | completed (17 s) | completed (29 s) | completed (3 min, 2 .py, 162 líneas) | completed (5 min, 2 HTML) | **5 pass · 1 fail** |
 
-## Delta observado (antes → después)
+## Delta observado
 
-| Modelo | Antes | Después | Delta | Lectura |
+| Modelo | ES/sin opciones | EN+opciones fijas | EN+perfil por características | Lectura |
 |---|---:|---:|---:|---|
-| **qwen3.5:0.8b** | 6/0 | 2/4 | -4 pass | Regresión clara. Con prompt EN + opciones (temp 0.5, num_predict 4096, seed 42, num_gpu 0) el modelo 0.8B entró en bucles/timeout en matemática y búsqueda web y no produjo salida en código/landing. Posibles causas: `num_predict`/`temperature`/`seed` o el prompt en inglés reducen su capacidad de seguir el formato; también hay variabilidad de corrida. **Recomendación:** para 0.8B no forzar estas opciones por defecto o usar un perfil separado (p. ej. temp más alta / sin seed / num_predict mayor). |
-| **qwen3.5:4b** | 3/3 | 3/3 | 0 | Sin cambio en pass/fail. Los mismos 3 casos fallan por TURN_TIMEOUT en este host CPU-only. La latencia de matemáticas subió (~3.8 min → ~8.3 min) en esta corrida; dentro de la variabilidad esperada en CPU saturada. |
-| **lfm3-omni:2b** | 5/1 | 6/0 | +1 pass | Mejora. El caso de matemáticas, que antes cancelaba por timeout, ahora completa en 48s con 4 llamadas a calculator y texto final. Latencias generales similares o mejores. |
+| **qwen3.5:0.8b** | 6/0 | 2/4 | 5/1 | La regresión de opciones fijas se mitigó con perfil `tiny` (sin seed forzado, num_ctx 4096, num_predict 2048). Sigue débil en generación larga de código. |
+| **qwen3.5:4b** | 3/3 | 3/3 | (sin rerun) | Sin evidencia nueva con perfil `medium-cpu`; pendiente. |
+| **lfm3-omni:2b** | 5/1 | 6/0 | 6/0 | Estable/mejor con opciones y perfil `small`. |
 
-**Nota de interpretación:** esto es una comparación antes/después en el mismo host con una sola corrida por modelo en cada condición (n=1). No aísla el efecto del prompt en inglés del efecto de las opciones Ollama ni de la variabilidad de red/modelo. Para atribución causal habría que correr una matriz (prompt ES/EN × opciones on/off) con repeticiones.
+**Nota:** comparación n=1 por condición. No aísla causalidad (prompt vs opciones vs variabilidad de red/modelo).
 
 ## Resultados históricos (core.v1, informe de entrega 2026-12-06)
 
 | Modelo | Fuente | Casos ejecutados | Pass | Fail | Skip / N/A | p50 por turno | p95 por turno | Observaciones |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| **qwen3.5:0.8b** | `core.v1` live (medido 2026-12-07) | 7 | 7 | 0 | 16 (modo offline) | ~45 s | ~142 s | Más pequeño; pasó todos los casos live: conversación es/en, calculator es, abstención es, visión es, video frames es, video+STT es. |
-| **qwen3.5:4b** | `docs/PASO7_INFORME_ENTREGA.md` (live 2026-12-06) | 6 | 6 | 0 | — | ~90 s (carga fría) | — | Modelo de referencia. Pasó: conversación es/en, calculator (42 exacto), abstención, visión, video por frames, round-trip de voz. |
-| **lfm3-omni:2b** | `docs/PASO7_INFORME_ENTREGA.md` (live 2026-12-06) | 5 | 5 | 0 | 1 (round-trip voz) | ~8 s | — | No corrió el caso de round-trip de voz (solo qwen3.5:4b). |
-
-## Cómo leer los deltas
-
-Los resultados de las 6 pruebas obligatorias y los de `core.v1` se midieron
-sobre corpora diferentes y en fechas distintas. Los deltas de latencia y acierto
-**no son directamente atribuibles al tamaño del modelo** ni únicamente al cambio
-de prompt/opciones; son orientativos (n=1 por condición).
+| **qwen3.5:0.8b** | `core.v1` live (medido 2026-12-07) | 7 | 7 | 0 | 16 (modo offline) | ~45 s | ~142 s | Pasó todos los casos live. |
+| **qwen3.5:4b** | `docs/PASO7_INFORME_ENTREGA.md` (live 2026-12-06) | 6 | 6 | 0 | — | ~90 s (carga fría) | — | Modelo de referencia. |
+| **lfm3-omni:2b** | `docs/PASO7_INFORME_ENTREGA.md` (live 2026-12-06) | 5 | 5 | 0 | 1 (round-trip voz) | ~8 s | — | No corrió round-trip de voz. |
 
 ## Comandos de referencia
 

@@ -69,11 +69,15 @@ function normalize(name, value) {
 
 /**
  * Detect real capabilities from an Ollama endpoint.
- * Returns { detected, detectedAt } — detection failure yields `unknown`
- * values (never assumptions) and an error note.
+ * Returns { detected, detectedAt, modelInfo } — detection failure yields
+ * `unknown` values (never assumptions) and an error note.
+ *
+ * modelInfo is best-effort metadata used for profile selection (not by core):
+ * parameter size, family, context window.
  */
 export async function detectOllamaCapabilities({ baseUrl, model, fetchImpl = fetch, signal, timeoutMs = 5_000 }) {
   const detected = { vision: "unknown", toolCalling: "unknown", contextWindow: null };
+  const modelInfo = { parameterSize: null, parameterSizeB: null, family: null, contextLength: null };
   const base = String(baseUrl).replace(/\/+$/, "");
   try {
     const response = await fetchImpl(`${base}/api/tags`, {
@@ -87,28 +91,48 @@ export async function detectOllamaCapabilities({ baseUrl, model, fetchImpl = fet
         detected.vision = entry.capabilities.includes("vision") ? "supported" : "unsupported";
         detected.toolCalling = entry.capabilities.includes("tools") ? "supported" : "unsupported";
       }
+      if (entry?.details?.parameter_size) modelInfo.parameterSize = String(entry.details.parameter_size);
+      if (entry?.details?.family) modelInfo.family = String(entry.details.family);
     }
   } catch {
     // endpoint unavailable → unknown (never assumed)
   }
-  if (detected.vision !== "unknown") {
-    try {
-      const show = await fetchImpl(`${base}/api/show`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model }),
-        signal: withTimeout(signal, timeoutMs),
-      });
-      if (show.ok) {
-        const info = await show.json();
-        const contextLength = Object.entries(info?.model_info ?? {}).find(([key]) => key.endsWith(".context_length"));
-        if (contextLength) detected.contextWindow = contextLength[1];
+  try {
+    const show = await fetchImpl(`${base}/api/show`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model }),
+      signal: withTimeout(signal, timeoutMs),
+    });
+    if (show.ok) {
+      const info = await show.json();
+      const contextLength = Object.entries(info?.model_info ?? {}).find(([key]) => key.endsWith(".context_length"));
+      if (contextLength) {
+        detected.contextWindow = contextLength[1];
+        modelInfo.contextLength = contextLength[1];
       }
-    } catch {
-      // context window stays unknown; capabilities already detected
+      // /api/show may also expose details in some Ollama versions
+      if (!modelInfo.parameterSize && info?.details?.parameter_size) modelInfo.parameterSize = String(info.details.parameter_size);
+      if (!modelInfo.family && info?.details?.family) modelInfo.family = String(info.details.family);
     }
+  } catch {
+    // context window / metadata stays unknown
   }
-  return { detected, detectedAt: new Date().toISOString() };
+  modelInfo.parameterSizeB = parseParameterSizeB(modelInfo.parameterSize);
+  return { detected, detectedAt: new Date().toISOString(), modelInfo };
+}
+
+/** Parse "0.8B", "4B", "7.1B", "360M" into billions (number) or null. */
+export function parseParameterSizeB(value) {
+  if (typeof value !== "string") return null;
+  const m = value.trim().toUpperCase().match(/^([0-9]+(?:\.[0-9]+)?)\s*([BMK])$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return null;
+  if (m[2] === "B") return n;
+  if (m[2] === "M") return n / 1000;
+  if (m[2] === "K") return n / 1_000_000;
+  return null;
 }
 
 function withTimeout(signal, timeoutMs) {

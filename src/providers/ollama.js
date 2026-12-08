@@ -27,9 +27,9 @@ export function createOllamaProvider({
 
   async function refreshCapabilities({ signal } = {}) {
     cache.invalidate(baseUrl, model);
-    const { detected, detectedAt } = await detectOllamaCapabilities({ baseUrl, model, fetchImpl, signal });
-    cache.set(baseUrl, model, { detected, detectedAt });
-    lastDetection = { detected, detectedAt };
+    const { detected, detectedAt, modelInfo } = await detectOllamaCapabilities({ baseUrl, model, fetchImpl, signal });
+    cache.set(baseUrl, model, { detected, detectedAt, modelInfo });
+    lastDetection = { detected, detectedAt, modelInfo };
     return capabilities();
   }
 
@@ -39,6 +39,11 @@ export function createOllamaProvider({
     return mergeCapabilities({ declared, detected, hostOverride });
   }
 
+  function modelInfo() {
+    const cached = cache.get(baseUrl, model);
+    return cached?.modelInfo ?? lastDetection?.modelInfo ?? { parameterSize: null, parameterSizeB: null, family: null, contextLength: null };
+  }
+
   return {
     id: "ollama",
     model,
@@ -46,13 +51,19 @@ export function createOllamaProvider({
     capabilities,
     refreshCapabilities,
     invalidateCapabilities: () => cache.invalidate(baseUrl, model),
+    modelInfo,
 
     async chat({ messages, tools, signal, timeoutMs = defaultTimeoutMs }) {
+      // Build options without undefined/null values; never force a seed by default.
+      const cleanOptions = {};
+      for (const [key, value] of Object.entries(options ?? {})) {
+        if (value !== undefined && value !== null) cleanOptions[key] = value;
+      }
       const body = {
         model,
         messages: messages.map(toWireMessage),
         stream: false,
-        ...options,
+        ...cleanOptions,
       };
       if (tools && tools.length > 0) body.tools = tools.map(toWireTool);
       const data = await postJson({

@@ -5,6 +5,9 @@ import { createServer } from "node:http";
 import {
   createWebSearchTool,
   duckDuckGoSearch,
+  bingSearch,
+  extractBingResults,
+  autoWebSearch,
   searxngSearch,
   httpJsonSearch,
   guardedFetch,
@@ -198,6 +201,40 @@ test("web_search tool: an anti-bot challenge is reported as a block, not as '0 r
   const result = await executeTool(tool, { query: "test" }, {}, limits);
   assert.equal(result.ok, false); // surfaces to the model as TOOL_EXECUTION_ERROR
   assert.match(result.error.message, /anti-bot challenge/);
+});
+
+test("bing extractor: parses basic b_algo result blocks", () => {
+  const html = `<html><body><ol id="b_results">
+    <li class="b_algo"><h2><a href="https://nodejs.org/en">Node.js — Run JavaScript</a></h2>
+      <div class="b_caption"><p>Node.js® is a free, open-source runtime.</p></div></li>
+    <li class="b_algo"><h2><a href="https://example.com/x">Example</a></h2><p>Snippet two</p></li>
+  </ol></body></html>`;
+  const results = extractBingResults(html, 5);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].url, "https://nodejs.org/en");
+  assert.match(results[0].title, /Node\.js/);
+  assert.match(results[0].snippet, /open-source/);
+});
+
+test("autoWebSearch: falls back when first provider fails", async () => {
+  const out = await autoWebSearch({
+    query: "test",
+    maxResults: 3,
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("bing.com")) throw new Error("bing blocked");
+      // DDG path
+      let sent = false;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "text/html" }),
+        body: { getReader: () => ({ read: async () => { if (sent) return { done: true }; sent = true; return { done: false, value: Buffer.from(DDG_HTML) }; } }) },
+      };
+    },
+  });
+  assert.equal(out.engine, "duckduckgo");
+  assert.equal(out.results.length > 0, true);
 });
 
 test("web_search tool: results are labeled untrusted; empty results say so", async () => {

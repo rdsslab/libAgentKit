@@ -30,6 +30,8 @@ import { fileURLToPath } from "node:url";
 
 import { createAgent } from "../src/core/session.js";
 import { createOllamaProvider } from "../src/providers/ollama.js";
+import { detectOllamaCapabilities } from "../src/providers/capabilities.js";
+import { resolveModelProfile, mergeOptions } from "../src/providers/model-profile.js";
 import { createCalculatorTool } from "../tools/calculator/index.js";
 import { createWebSearchTool, searxngSearch } from "../tools/web-search/index.js";
 import { createFetchPageTool } from "../tools/web-fetch/index.js";
@@ -252,6 +254,12 @@ async function runCase(caseId, { provider, model, searxngUrl, artifactsDir, syst
   };
 }
 
+function numArg(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -261,6 +269,17 @@ async function main() {
       searxng: { type: "string", default: "http://127.0.0.1:8888" },
       output: { type: "string", default: "results" },
       "system-prompt": { type: "string" },
+      // Option overrides (CLI wins over auto profile). No seed by default.
+      temperature: { type: "string" },
+      "num-predict": { type: "string" },
+      "num-ctx": { type: "string" },
+      "num-thread": { type: "string" },
+      "repeat-penalty": { type: "string" },
+      "top-p": { type: "string" },
+      "top-k": { type: "string" },
+      seed: { type: "string" },
+      "num-gpu": { type: "string" },
+      "no-profile": { type: "boolean", default: false },
     },
   });
 
@@ -271,18 +290,44 @@ async function main() {
   const artifactsDir = path.join(runDir, "artifacts");
   fs.mkdirSync(artifactsDir, { recursive: true });
 
+  // Resolve options by model characteristics (size/capabilities), not by model name.
+  let profile = { name: "none", options: {}, notes: ["profile disabled"], detected: {} };
+  if (!values["no-profile"]) {
+    try {
+      const { modelInfo, detected } = await detectOllamaCapabilities({ baseUrl: values["ollama-url"], model: values.model });
+      profile = resolveModelProfile({
+        parameterSizeB: modelInfo?.parameterSizeB ?? null,
+        contextLength: modelInfo?.contextLength ?? null,
+        capabilities: detected ? { contextWindow: { value: detected.contextWindow } } : null,
+        host: { cpuOnly: true, ramGb: 7.5, numThread: 4 },
+        task: "long",
+      });
+      profile.detectedRaw = modelInfo;
+    } catch (error) {
+      profile = { name: "safe-default", options: resolveModelProfile({}).options, notes: [`detection failed: ${String(error?.message ?? error)}`], detected: {} };
+    }
+  }
+
+  // Explicit CLI overrides (only defined values). Seed is NOT set unless passed.
+  const cliOverrides = {
+    temperature: numArg(values.temperature),
+    num_predict: numArg(values["num-predict"]),
+    num_ctx: numArg(values["num-ctx"]),
+    num_thread: numArg(values["num-thread"]),
+    repeat_penalty: numArg(values["repeat-penalty"]),
+    top_p: numArg(values["top-p"]),
+    top_k: numArg(values["top-k"]),
+    seed: numArg(values.seed),
+    num_gpu: numArg(values["num-gpu"]),
+  };
+  const effectiveOptions = mergeOptions(profile.options, cliOverrides);
+  console.log(`[live] profile=${profile.name} options=${JSON.stringify(effectiveOptions)}`);
+  if (profile.notes?.length) console.log(`[live] profile-notes: ${profile.notes.join(" | ")}`);
+
   const provider = createOllamaProvider({
     baseUrl: values["ollama-url"],
     model: values.model,
-    options: {
-      temperature: 0.5,
-      num_predict: 4096,
-      num_ctx: 8192,
-      num_thread: 4,
-      repeat_penalty: 1.1,
-      seed: 42,
-      num_gpu: 0,
-    },
+    options: effectiveOptions,
   });
 
   const cases = ["matematicas", "busqueda-web", "imagen", "video", "codigo-100lineas", "landing-page"];
@@ -317,6 +362,9 @@ async function main() {
     model: values.model,
     provider: values.provider,
     startedAt: new Date().toISOString(),
+    systemPrompt,
+    profile: { name: profile.name, notes: profile.notes ?? [], detected: profile.detected ?? null, detectedRaw: profile.detectedRaw ?? null },
+    effectiveOptions,
     cases: results,
     totals: {
       pass: passed.length,

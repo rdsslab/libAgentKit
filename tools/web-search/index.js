@@ -3,9 +3,12 @@
  *
  * Built on an INJECTABLE search interface: the host supplies the provider
  * (an HTTP-JSON API is the recommended integration — SearXNG, Brave, Exa…).
- * Scraping a public search engine is included ONLY as a convenience default
- * (DuckDuckGo HTML) and is not the primary path: fragments may be incomplete
- * or blocked, and results are ALWAYS untrusted data.
+ * Scraping public search engines is included ONLY as a convenience default
+ * (Bing HTML, DuckDuckGo HTML) and is not the primary path: fragments may be
+ * incomplete or blocked, and results are ALWAYS untrusted data.
+ *
+ * Recommended for real use: a local SearXNG instance (self-hosted, no API key,
+ * JSON format). See searxngSearch().
  *
  * Evidence rules (v2 §8): results carry url/title/snippet (+date when
  * available); a returned source does not prove an assertion; the model must
@@ -102,6 +105,63 @@ export async function duckDuckGoSearch({ query, maxResults = 5, region = "es-es"
   return { engine: "duckduckgo", results };
 }
 
+/** Parse Bing HTML results (exported for tests; layouts change). */
+export function extractBingResults(html, maxResults = 5) {
+  const results = [];
+  // Typical Bing result block: <li class="b_algo"> ... <h2><a href="URL">TITLE</a></h2> ... <p>SNIPPET</p>
+  const blockRe = /<li[^>]+class="[^"]*\bb_algo\b[^"]*"[^>]*>([\s\S]*?)<\/li>/g;
+  let block;
+  while ((block = blockRe.exec(html)) !== null && results.length < maxResults) {
+    const chunk = block[1];
+    const linkMatch = chunk.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i) || chunk.match(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!linkMatch) continue;
+    const url = decodeEntities(linkMatch[1]);
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = stripTags(linkMatch[2]);
+    if (!title) continue;
+    const snippetMatch = chunk.match(/<p[^>]*>([\s\S]*?)<\/p>/i) || chunk.match(/<div[^>]+class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const snippet = snippetMatch ? stripTags(snippetMatch[1]) : "";
+    results.push({ title, url, snippet, date: null });
+  }
+  return results;
+}
+
+/**
+ * Convenience provider: Bing HTML. No API key required, but it is a public
+ * scraper (may be blocked/rate-limited or change layout). Prefer SearXNG for
+ * reliable use.
+ */
+export async function bingSearch({ query, maxResults = 5, market = "es-ES", signal, fetchImpl = fetch } = {}) {
+  const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=${encodeURIComponent(market)}&count=${Math.max(1, Math.min(maxResults, 10))}`;
+  const { status, text } = await guardedFetch(url, { fetchImpl, signal, timeoutMs: 10_000, maxBytes: 1024 * 1024 });
+  const challenge = status === 202 || /captcha|challenge|verify you are|unusual traffic/i.test(text.slice(0, 3000));
+  if (challenge) {
+    throw new Error("Bing returned an anti-bot/captcha page (scraping blocked); configure SearXNG (recommended) or an HTTP-JSON search provider");
+  }
+  const results = extractBingResults(text, maxResults);
+  return { engine: "bing", results };
+}
+
+/**
+ * Convenience auto provider: tries Bing first, then DuckDuckGo. No API key.
+ * Still a scraper fallback — for reliable/production use configure SearXNG.
+ */
+export async function autoWebSearch({ query, maxResults = 5, signal, fetchImpl = fetch } = {}) {
+  const errors = [];
+  for (const provider of [bingSearch, duckDuckGoSearch]) {
+    try {
+      const out = await provider({ query, maxResults, signal, fetchImpl });
+      if ((out?.results ?? []).length > 0) return out;
+      // Empty results are returned (not thrown) — keep as candidate but try next.
+      errors.push(`${out?.engine ?? "provider"}:0`);
+    } catch (error) {
+      errors.push(String(error?.message ?? error).slice(0, 120));
+    }
+  }
+  // Last resort: return the empty result shape so the model can report "no results".
+  return { engine: "auto", results: [], note: `No results. Providers tried: ${errors.join(" | ")}` };
+}
+
 /**
  * Recommended self-hosted provider: a local SearXNG instance with the JSON
  * format enabled (settings.yml → search.formats: [html, json]). Free, no
@@ -168,12 +228,16 @@ export async function httpJsonSearch({ url, method = "GET", queryParam = "q", li
  * Create the tool. `search` is the injectable interface:
  *   async search({ query, maxResults, signal }) => { engine, results }
  *
+ * Default: auto scraper (Bing first, then DuckDuckGo; no API key). For
+ * reliable production use, configure SearXNG (recommended) or pass a custom
+ * search provider.
+ *
  * @param {object} [options]
  * @param {(input: {query: string, maxResults: number, signal?: AbortSignal}) => Promise<{engine: string, results: Array}>} [options.search]
  * @param {number} [options.maxResults]
  * @param {boolean} [options.fetchPages] allow downloading a result page (SSRF-guarded).
  */
-export function createWebSearchTool({ search = duckDuckGoSearch, maxResults = 5, fetchPages = false } = {}) {
+export function createWebSearchTool({ search = autoWebSearch, maxResults = 5, fetchPages = false } = {}) {
   return defineTool({
     name: WEB_SEARCH_TOOL_NAME,
     description:
