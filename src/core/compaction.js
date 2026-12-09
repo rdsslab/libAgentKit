@@ -45,6 +45,10 @@ export function deterministicSummary(droppedMessages, { maxChars = SUMMARY_MAX_C
 /**
  * Compact a history array.
  *
+ * Messages with q > 0 are "bad/ignored": kept for audit but excluded from
+ * context budgeting and from summary generation (never summarized, never
+ * dropped by compaction).
+ *
  * @param {object} options
  * @param {Array} options.history retained history entries ({role, text, ...})
  * @param {object|null} options.summary previous derived summary
@@ -55,19 +59,22 @@ export function deterministicSummary(droppedMessages, { maxChars = SUMMARY_MAX_C
  */
 export async function compactHistory({ history, summary = null, maxMessages = null, maxTokens = null, summarizer = null }) {
   if (!Array.isArray(history)) throw new TypeError("history must be an array");
-  const countLimit = maxMessages ?? history.length + 1;
+  const isBad = (m) => (m?.q ?? 0) > 0;
+  const good = history.filter((m) => !isBad(m));
+  const countLimit = maxMessages ?? good.length + 1;
   const tokenLimit = maxTokens ?? Number.MAX_SAFE_INTEGER;
 
-  let cut = Math.max(0, history.length - Math.max(1, Math.min(countLimit, history.length)));
-  // Grow the cut until the estimated tokens of the retained tail fit.
-  while (cut < history.length && estimateMessagesTokens(history.slice(cut)) > tokenLimit) {
+  let cut = Math.max(0, good.length - Math.max(1, Math.min(countLimit, good.length)));
+  // Grow the cut until the estimated tokens of the retained good tail fit.
+  while (cut < good.length && estimateMessagesTokens(good.slice(cut)) > tokenLimit) {
     cut += 1;
   }
-  // Never drop everything: always keep at least the last message.
-  if (cut >= history.length && history.length > 0) cut = history.length - 1;
+  // Never drop everything: always keep at least the last good message.
+  if (cut >= good.length && good.length > 0) cut = good.length - 1;
 
-  const dropped = history.slice(0, cut);
-  const retained = history.slice(cut);
+  const droppedGood = new Set(good.slice(0, cut));
+  const dropped = history.filter((m) => droppedGood.has(m));
+  const retained = history.filter((m) => !droppedGood.has(m));
   if (dropped.length === 0) {
     return {
       history,

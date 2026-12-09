@@ -72,7 +72,10 @@ export class AgentSession {
     this.#threadOptions = { ...(agent.thread ?? {}), ...(thread ?? {}) };
     // The host may inject a shared bounded index across sessions (per-process);
     // cross-conversation references then resolve as FOREIGN instead of missing.
-    this.#threadIndex = this.#threadOptions.index ?? createThreadIndex();
+    this.#threadIndex = this.#threadOptions.index ?? createThreadIndex({
+      maxEntries: this.#threadOptions.maxIndexEntries,
+      snippetChars: this.#threadOptions.snippetChars,
+    });
     this.#emit = createEmitter(onEvent ?? agent.onEvent ?? null);
 
     // Session-level operational quotas (Paso 3): counters shared with the turn
@@ -166,23 +169,27 @@ export class AgentSession {
     const userMessageId = input.messageId ? asId(input.messageId, "messageId") : generateId("user");
     const text = typeof input.text === "string" ? input.text : "";
     const replyToMessageId = input.replyToMessageId ? asId(input.replyToMessageId, "replyToMessageId") : null;
+    const threadIdInput = input.threadId ? asId(input.threadId, "threadId") : null;
     if (text.length === 0 && !(Array.isArray(input.attachments) && input.attachments.length > 0)) {
       throw new AgentKitError("INPUT_INVALID", "send requires text or attachments");
     }
     const earlyWarnings = [];
 
+    const replyTargetEarly = replyToMessageId ? this.#threadIndex.get(replyToMessageId) : null;
+    const threadId = threadIdInput ?? (replyTargetEarly && replyTargetEarly.conversationId === this.#conversationId ? replyTargetEarly.threadId : null) ?? null;
+
     // --- Session-level operational quotas (Paso 3) ---
     const now = Date.now();
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], replyToMessageId }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], replyToMessageId, threadId }));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
     this.#turnsThisSession += 1;
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], replyToMessageId }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], replyToMessageId, threadId }));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -218,8 +225,13 @@ export class AgentSession {
       conversationId: this.#conversationId,
       maxDepth: this.#threadOptions.maxDepth ?? this.#limits.maxThreadDepth,
     });
+
     const retainedIds = new Set(this.#history.map((e) => e.messageId));
-    const chain = resolution.entries.filter((entry) => !retainedIds.has(entry.messageId));
+    const chain = resolution.entries.filter((entry) => {
+      if (retainedIds.has(entry.messageId)) return false;
+      const indexed = this.#threadIndex.get(entry.messageId);
+      return !(indexed && (indexed.q ?? 0) > 0);
+    });
     if (resolution.status === "missing") {
       earlyWarnings.push({ code: "THREAD_REFERENCE_MISSING", message: `replyToMessageId "${replyToMessageId}" is unknown to this conversation; continuing with recoverable context only` });
     } else if (resolution.status === "foreign") {
@@ -252,7 +264,7 @@ export class AgentSession {
       text: text || "[attachment without text]",
       ...(accepted.length > 0 ? { images: attachmentsToInternal(accepted) } : {}),
     };
-    const messages = this.#buildProviderMessages({ chain, userTurn });
+    const messages = this.#buildProviderMessages({ chain, userTurn, threadId });
 
     // Combined signal: user cancel + turn timeout (single knob, H17 lesson).
     const signals = [input.signal ?? null, AbortSignal.timeout(this.#limits.timeoutMs)].filter(Boolean);
@@ -289,14 +301,14 @@ export class AgentSession {
     if (turn.outcome === "provider_error") {
       envelope.status = STATUS.FAILED;
       setError(envelope, turn.error);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted, replyToMessageId }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted, replyToMessageId, threadId }));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
     if (turn.outcome === "cancelled") {
       envelope.status = STATUS.CANCELLED;
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled: Boolean(input.signal?.aborted) });
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted, replyToMessageId }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted, replyToMessageId, threadId }));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -344,7 +356,7 @@ export class AgentSession {
     }
 
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
-    const userEntry = this.#userEntry({ userMessageId, text, accepted, replyToMessageId });
+    const userEntry = this.#userEntry({ userMessageId, text, accepted, replyToMessageId, threadId });
     this.#history.push(userEntry);
     if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED) {
       const assistantText = turn.outcome === "ask_user" ? turn.askUser?.text ?? "" : turn.text;
@@ -354,6 +366,7 @@ export class AgentSession {
         text: assistantText,
         status: envelope.status, // committed value == returned value (D-02)
         replyToMessageId: userMessageId, // the assistant replies to the user turn (§11.1)
+        ...(threadId ? { threadId } : {}),
         at: new Date().toISOString(),
       };
       this.#history.push(assistantEntry);
@@ -409,6 +422,23 @@ export class AgentSession {
     return result.stats;
   }
 
+  /**
+   * Mark a message quality (host-controlled). q=0 normal, q>0 bad/ignored.
+   * Bad messages are kept for audit/export but excluded from prompt context
+   * and from compaction summaries.
+   */
+  markMessage(messageId, { q = 1 } = {}) {
+    const id = assertValidId(messageId, "messageId");
+    const quality = Number.isInteger(q) && q >= 0 && q <= 255 ? q : null;
+    if (quality === null) throw new AgentKitError("INPUT_INVALID", "q must be an integer in 0..255");
+    const entry = this.#history.find((e) => e.messageId === id);
+    if (!entry) return false;
+    if (quality === 0) delete entry.q; else entry.q = quality;
+    const indexed = this.#threadIndex.get(id);
+    if (indexed) indexed.q = quality;
+    return true;
+  }
+
   exportState() {
     return buildSessionState({
       id: this.#id,
@@ -441,18 +471,20 @@ export class AgentSession {
 
   // ---- internals ----
 
-  #userEntry({ userMessageId, text, accepted, replyToMessageId }) {
+  #userEntry({ userMessageId, text, accepted, replyToMessageId, threadId = null, q = 0 }) {
     return {
       messageId: userMessageId,
       role: "user",
       text,
       attachments: accepted.map((a) => ({ name: a.name, mimeType: a.mimeType, sizeBytes: a.sizeBytes, bytes: a.bytes })),
       replyToMessageId,
+      ...(threadId ? { threadId } : {}),
+      ...(q > 0 ? { q } : {}),
       at: new Date().toISOString(),
     };
   }
 
-  #buildProviderMessages({ chain, userTurn }) {
+  #buildProviderMessages({ chain, userTurn, threadId = null }) {
     const messages = [];
     if (this.#system) messages.push({ role: "system", text: this.#system });
     if (this.#summary) {
@@ -467,6 +499,8 @@ export class AgentSession {
     // Past turns contribute their text only: images are turn-scoped to keep
     // context bounded for small models (documented policy, §11.4 review).
     for (const entry of this.#history) {
+      if ((entry.q ?? 0) > 0) continue; // bad/ignored: kept for audit only
+      if (threadId && entry.threadId && entry.threadId !== threadId) continue;
       messages.push({ role: entry.role, text: entry.text });
     }
     messages.push(userTurn);
@@ -474,10 +508,11 @@ export class AgentSession {
   }
 
   async #autoCompact() {
+    const effective = this.#history.filter((m) => (m?.q ?? 0) === 0);
     const triggers = [];
-    if (this.#history.length > this.#limits.maxHistoryMessages) triggers.push("maxHistoryMessages");
-    if (this.#limits.compactAtMessages && this.#history.length > this.#limits.compactAtMessages) triggers.push("compactAtMessages");
-    if (this.#limits.compactAtTokens && estimateMessagesTokens(this.#history) > this.#limits.compactAtTokens) triggers.push("compactAtTokens");
+    if (effective.length > this.#limits.maxHistoryMessages) triggers.push("maxHistoryMessages");
+    if (this.#limits.compactAtMessages && effective.length > this.#limits.compactAtMessages) triggers.push("compactAtMessages");
+    if (this.#limits.compactAtTokens && estimateMessagesTokens(effective) > this.#limits.compactAtTokens) triggers.push("compactAtTokens");
     if (triggers.length === 0) return;
     await this.compact({ reason: `auto:${triggers.join("+")}` });
   }

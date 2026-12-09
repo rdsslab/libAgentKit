@@ -42,12 +42,15 @@ function serializeHistoryEntry(entry) {
     sizeBytes: a.sizeBytes,
     omitted: true,
   }));
+  const q = Number.isInteger(entry.q) && entry.q >= 0 ? entry.q : 0;
   return {
     messageId: entry.messageId,
     role: entry.role,
     text: entry.text ?? "",
     ...(entry.status ? { status: entry.status } : {}),
     ...(entry.replyToMessageId ? { replyToMessageId: entry.replyToMessageId } : {}),
+    ...(typeof entry.threadId === "string" && entry.threadId.length > 0 ? { threadId: entry.threadId } : {}),
+    ...(q > 0 ? { q } : {}),
     ...(entry.at ? { at: entry.at } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
   };
@@ -109,11 +112,17 @@ export function validateHistoryEntries(entries) {
     if (typeof entry.text !== "string") {
       throw new AgentKitError("HISTORY_INVALID", `history[${position}]: text must be a string`);
     }
+    const q = entry.q == null ? 0 : entry.q;
+    if (!Number.isInteger(q) || q < 0 || q > 255) {
+      throw new AgentKitError("HISTORY_INVALID", `history[${position}]: q must be an integer in 0..255`);
+    }
     return {
       messageId,
       role: entry.role,
       text: entry.text,
       replyToMessageId: typeof entry.replyToMessageId === "string" ? entry.replyToMessageId : null,
+      threadId: typeof entry.threadId === "string" && entry.threadId.length > 0 ? entry.threadId : null,
+      q,
       at: typeof entry.at === "string" ? entry.at : null,
       attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
     };

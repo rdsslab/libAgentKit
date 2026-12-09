@@ -1,4 +1,4 @@
-# libAgentKit v0.9.0
+# libAgentKit v0.11.0
 
 **Harness minimalista para agentes de IA locales** — núcleo pequeño con
 contratos versionados, bucle acotado de herramientas, artefactos

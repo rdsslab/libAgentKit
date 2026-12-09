@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0] — 2026-12-09
+
+### Added (núcleo)
+- **Calidad de mensaje `q` (0..255, host-controlled)**: `session.markMessage(messageId, { q })` marca mensajes como malos/ignorados (`q>0`, default `0`). Se conservan en historial/export para auditoría, pero se excluyen del contexto enviado al modelo y de la compactación (no se resumen ni cuentan para el presupuesto; no se sueltan al compactar).
+- **`threadId` opcional por mensaje** (provisto por el consumidor en `send()`, heredado del `replyTo` si aplica): permite separar hilos dentro de la misma sesión. El prompt filtra al hilo activo (+ mensajes legacy sin `threadId`); default sin `threadId` mantiene el comportamiento lineal actual.
+- **Índice de hilos configurable**: `createThreadIndex({ snippetChars, maxEntries })` y opciones de sesión `thread.snippetChars` / `thread.maxIndexEntries` (defaults: 2000 / 500).
+
+### Changed
+- `compactHistory` / auto-compactación: el presupuesto (mensajes/tokens) y el resumen consideran solo mensajes efectivos (`q==0`); los mensajes `q>0` permanecen en historial (auditoría).
+- La recuperación por `replyToMessageId` no reinyecta mensajes marcados `q>0`.
+- Estado de sesión (`state`) valida/persiste `q` y `threadId` (compatibles hacia atrás; `q` ausente = 0).
+
 ## [0.9.0] — 2026-12-06
 
 Reconstrucción desde cero siguiendo `guide/instrucciones_agente_libAgentKit_desde_cero_v2.md`.

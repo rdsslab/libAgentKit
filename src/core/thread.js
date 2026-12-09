@@ -11,16 +11,18 @@ import { boundText } from "../contracts/errors.js";
 const MAX_INDEX_ENTRIES = 500;
 const CONTENT_SNIPPET_CHARS = 2000;
 
-export function createThreadIndex() {
+export function createThreadIndex({ maxEntries = MAX_INDEX_ENTRIES, snippetChars = CONTENT_SNIPPET_CHARS } = {}) {
+  const limit = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : MAX_INDEX_ENTRIES;
+  const snippetLimit = Number.isInteger(snippetChars) && snippetChars > 0 ? snippetChars : CONTENT_SNIPPET_CHARS;
   const entries = new Map(); // messageId → entry (insertion-ordered)
   const droppedIds = new Set(); // ids evicted from the index
 
   function prune() {
-    while (entries.size > MAX_INDEX_ENTRIES) {
+    while (entries.size > limit) {
       const oldestKey = entries.keys().next().value;
       entries.delete(oldestKey);
       droppedIds.add(oldestKey);
-      if (droppedIds.size > MAX_INDEX_ENTRIES) droppedIds.delete(droppedIds.values().next().value);
+      if (droppedIds.size > limit) droppedIds.delete(droppedIds.values().next().value);
     }
   }
 
@@ -31,8 +33,10 @@ export function createThreadIndex() {
         conversationId: message.conversationId,
         role: message.role,
         replyToMessageId: message.replyToMessageId ?? null,
+        threadId: typeof message.threadId === "string" && message.threadId.length > 0 ? message.threadId : null,
+        q: Number.isInteger(message.q) && message.q >= 0 ? message.q : 0,
         at: message.at ?? null,
-        snippet: boundText(message.text ?? "", CONTENT_SNIPPET_CHARS),
+        snippet: boundText(message.text ?? "", snippetLimit),
       });
       prune();
     },
