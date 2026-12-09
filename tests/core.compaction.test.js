@@ -72,3 +72,52 @@ test("session: manual compact returns stats and frees dropped entries from activ
   assert.equal(stats.after, 4);
   assert.equal(stats.dropped, 2);
 });
+
+test("compaction: summary stays bounded across many compactions (keeps tail)", async () => {
+  let history = [];
+  let summary = null;
+  for (let i = 0; i < 6; i += 1) {
+    history.push({ role: "user", text: `user-${i} ` + "x".repeat(300), messageId: `u-${i}` });
+    history.push({ role: "assistant", text: `assistant-${i} ` + "y".repeat(300), messageId: `a-${i}` });
+    const r = await compactHistory({ history, summary, maxMessages: 2, summaryMaxChars: 500 });
+    history = r.history;
+    summary = r.summary;
+  }
+  assert.ok(summary.text.length <= 500);
+  assert.equal(summary.truncated, true);
+  // most recent dropped content should survive in the tail
+  assert.match(summary.text, /assistant-4|user-5|assistant-5/);
+  assert.doesNotMatch(summary.text, /user-0/);
+});
+
+test("compaction: empty drop caps an oversized existing summary", async () => {
+  const history = [{ role: "user", text: "hola", messageId: "m1" }];
+  const r = await compactHistory({ history, summary: { text: "A".repeat(1000), from: 2, derived: true }, maxMessages: 10, summaryMaxChars: 200 });
+  assert.equal(r.dropped.length, 0);
+  assert.ok(r.summary.text.length <= 200);
+  assert.equal(r.summary.truncated, true);
+});
+
+test("compaction R-14: structured summary has OBJETIVO, CLAVES and CRONOLOGÍA", () => {
+  const summary = deterministicSummary([
+    { role: "user", text: "Necesito el reporte de ventas. Mira https://ejemplo.com/ventas y la ruta /data/reportes.csv" },
+    { role: "assistant", text: "El total fue 1500 unidades y el id ABC-123." },
+    { role: "user", text: "Nunca inventes datos, siempre cita la fuente." },
+  ]);
+  assert.match(summary, /OBJETIVO: Necesito el reporte de ventas/);
+  assert.match(summary, /CLAVES:/);
+  assert.match(summary, /https:\/\/ejemplo\.com\/ventas/);
+  assert.match(summary, /\/data\/reportes\.csv/);
+  assert.match(summary, /1500/);
+  assert.match(summary, /Nunca inventes datos/);
+  assert.match(summary, /CRONOLOGÍA \(antiguo→reciente; NO continúes esta lista\)/);
+  assert.match(summary, /\[assistant\] El total fue 1500/);
+});
+
+test("compaction R-14: oversize cuts from the TOP and keeps the newest dropped message", () => {
+  const messages = Array.from({ length: 8 }, (_, i) => ({ role: "user", text: `mensaje numero ${i} con texto suficiente para el resumen`, messageId: `m-${i}` }));
+  const summary = deterministicSummary(messages, { maxChars: 220 });
+  assert.ok(summary.length <= 220 + "…(mensajes antiguos del resumen omitidos — no continúes esta lista)\n".length);
+  assert.ok(summary.includes("mensaje numero 7")); // most recent dropped message survives
+  assert.ok(!summary.includes("mensaje numero 0")); // oldest is cut
+});

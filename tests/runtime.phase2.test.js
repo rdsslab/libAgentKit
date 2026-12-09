@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { createRuntime } from "../src/runtime/runtime.js";
+import { createFileStore } from "../src/runtime/store-file.js";
+import { createMemoryStore } from "../src/runtime/store-memory.js";
+import { createFakeProvider } from "./helpers.js";
+
+test("file store: saves atomically, uses hash filename, no scopeId in filename", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-store-"));
+  const store = createFileStore({ dir, mode: 0o600 });
+  const state = { version: 1, kind: "agentkit.session-state", session: { id: "s1", conversationId: "wa:+593999999999" } };
+  await store.save("wa:+593999999999", state);
+  const names = await fs.readdir(dir);
+  assert.equal(names.length, 1);
+  assert.match(names[0], /^[a-f0-9]{64}\.json$/);
+  assert.ok(!names[0].includes("593999999999"));
+  const loaded = await store.load("wa:+593999999999");
+  assert.equal(loaded.session.conversationId, "wa:+593999999999");
+});
+
+test("file store: load missing returns null, delete is idempotent", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-store-"));
+  const store = createFileStore({ dir });
+  assert.equal(await store.load("missing"), null);
+  await store.delete("missing");
+});
+
+test("runtime: TTL eviction calls onEvict and removes scope", async () => {
+  const store = createMemoryStore();
+  const evicted = [];
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }] });
+  const runtime = createRuntime({
+    provider,
+    store,
+    lifecycle: { idleTtlMs: 10, maxSessions: 200, sweep: "lazy" },
+    hooks: { onEvict: (e) => evicted.push(e) },
+  });
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  await new Promise((r) => setTimeout(r, 25));
+  await runtime.send({ scopeId: "s2", messageId: "m2", text: "otra" }); // triggers sweep
+  assert.ok(evicted.some((e) => e.scopeId === "s1" && e.reason === "ttl"));
+  const stats = await runtime.stats();
+  assert.equal(stats.scopes, 1);
+});
+
+test("runtime: LRU evicts least recently used scope", async () => {
+  const evicted = [];
+  const provider = createFakeProvider({ script: [{ text: "1" }, { text: "2" }, { text: "3" }] });
+  const runtime = createRuntime({
+    provider,
+    lifecycle: { idleTtlMs: 60_000, maxSessions: 2, sweep: "lazy" },
+    hooks: { onEvict: (e) => evicted.push(e) },
+  });
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "a" });
+  await runtime.send({ scopeId: "s2", messageId: "m2", text: "b" });
+  await runtime.send({ scopeId: "s3", messageId: "m3", text: "c" });
+  assert.ok(evicted.some((e) => e.scopeId === "s1" && e.reason === "lru"));
+  const stats = await runtime.stats();
+  assert.equal(stats.scopes <= 2, true);
+});
+
+test("runtime: policyFingerprint mismatch resets incompatible state", async () => {
+  const store = createMemoryStore();
+  const events = [];
+  const providerA = createFakeProvider({ model: "model-a", script: [{ text: "a1" }, { text: "a2" }] });
+  const providerB = createFakeProvider({ model: "model-b", script: [{ text: "b1" }] });
+
+  const r1 = createRuntime({ provider: providerA, store, hooks: { onEvent: (e) => events.push(e) } });
+  await r1.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  const stateBefore = await store.load("s1");
+  assert.equal(stateBefore.session.history.length, 2);
+
+  const r2 = createRuntime({ provider: providerB, store, hooks: { onEvent: (e) => events.push(e) } });
+  const out = await r2.send({ scopeId: "s1", messageId: "m2", text: "nuevo" });
+  assert.equal(out.deduped, false);
+  assert.ok(events.some((e) => e.type === "session.reset"));
+  const stateAfter = await store.load("s1");
+  // reset => only new turn in history
+  assert.deepEqual(stateAfter.session.history.map((h) => h.text), ["nuevo", "b1"]);
+});
+
+test("runtime: privacy isolation - different scopes do not leak prompt history", async () => {
+  const calls = [];
+  const provider = createFakeProvider({
+    model: "fake",
+    script: [
+      async ({ messages }) => { calls.push(messages.map((m) => m.text)); return { text: "r1" }; },
+      async ({ messages }) => { calls.push(messages.map((m) => m.text)); return { text: "r2" }; },
+    ],
+  });
+  const runtime = createRuntime({ provider });
+  await runtime.send({ scopeId: "scope-a", messageId: "a1", text: "SECRET-A" });
+  await runtime.send({ scopeId: "scope-b", messageId: "b1", text: "SECRET-B" });
+  const scopeBMessages = calls[1].join("\n");
+  assert.ok(scopeBMessages.includes("SECRET-B"));
+  assert.ok(!scopeBMessages.includes("SECRET-A"));
+});
+
+test("session: attachments are stored as metadata only (no bytes in history)", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }], capabilities: { vision: true } });
+  const runtime = createRuntime({ provider });
+  const bytes = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,1]); // fake png-ish bytes
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "foto", attachments: [{ name: "a.png", mimeType: "image/png", data: bytes }] });
+  const session = await runtime.getSession("s1");
+  const state = session.exportState();
+  const att = state.session.history[0].attachments[0];
+  assert.equal(att.name, "a.png");
+  assert.equal(att.sizeBytes, bytes.length);
+  assert.ok(att.sha256);
+  assert.equal(att.bytes, undefined);
+  assert.equal(att.omitted, undefined);
+});

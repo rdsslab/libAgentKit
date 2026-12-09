@@ -5,16 +5,17 @@
  */
 
 export const DEFAULT_LIMITS = Object.freeze({
-  maxToolRounds: 4,
-  maxToolCallsPerTurn: 8,
-  timeoutMs: 60_000,
+  maxToolRounds: 3,
+  maxToolCallsPerTurn: 6,
+  timeoutMs: 120_000,
   providerTimeoutMs: 240_000,
   providerRetries: 2,
   maxArgBytes: 32 * 1024,
   maxToolResultBytes: 64 * 1024,
-  maxHistoryMessages: 200,
+  maxToolResultChars: null,
+  maxTurnToolChars: null,
+  maxHistoryMessages: 60,
   maxAttachmentBytes: 20 * 1024 * 1024,
-  maxThreadDepth: 16,
   artifacts: Object.freeze({
     inlineMaxBytes: 256 * 1024,
     chunkBytes: 512 * 1024,
@@ -33,6 +34,10 @@ export const DEFAULT_LIMITS = Object.freeze({
   // blocks, a RESPONSE_TOO_SHORT warning is added to the envelope. Default 1
   // (almost any text passes). Set to 0 to disable the check.
   minResponseTextChars: 1,
+  // Audit / runtime (1.0). maxAuditMessages caps q>0 retained entries.
+  maxAuditMessages: 50,
+  recentMessageIdsMax: 256,
+  retainAttachmentBytes: false,
 });
 
 const POSITIVE_INT_KEYS = [
@@ -43,15 +48,18 @@ const POSITIVE_INT_KEYS = [
   "providerRetries",
   "maxArgBytes",
   "maxToolResultBytes",
+  "maxToolResultChars",
+  "maxTurnToolChars",
   "maxHistoryMessages",
   "maxAttachmentBytes",
-  "maxThreadDepth",
   "compactAtMessages",
   "compactAtTokens",
   "maxTurnsPerSession",
   "maxToolCallsPerSession",
   "maxWallClockMsPerSession",
   "minResponseTextChars",
+  "maxAuditMessages",
+  "recentMessageIdsMax",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -74,6 +82,12 @@ export function resolveLimits(overrides = {}) {
   const resolved = { ...DEFAULT_LIMITS };
   for (const key of POSITIVE_INT_KEYS) {
     if (key in overrides) resolved[key] = assertPositiveIntOrNull(key, overrides[key]);
+  }
+  if ("retainAttachmentBytes" in overrides) {
+    if (typeof overrides.retainAttachmentBytes !== "boolean") {
+      throw new TypeError("limits.retainAttachmentBytes must be a boolean");
+    }
+    resolved.retainAttachmentBytes = overrides.retainAttachmentBytes;
   }
   const artifactOverrides = overrides.artifacts ?? {};
   const artifacts = { ...DEFAULT_LIMITS.artifacts };

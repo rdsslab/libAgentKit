@@ -1,10 +1,12 @@
 /**
- * Result envelope v1 (paso 2, §3–§4): status separated from an ordered list of
+ * Result envelope v2 (1.0): status separated from an ordered list of
  * discriminated content blocks. The envelope built once per turn is both the
  * value returned to the consumer and the value committed to history (D-02).
+ *
+ * v2: conversationId -> scopeId, inReplyToMessageId -> inReplyTo.
  */
 
-export const ENVELOPE_VERSION = 1;
+export const ENVELOPE_VERSION = 2;
 
 export const STATUS = Object.freeze({
   COMPLETED: "completed",
@@ -15,15 +17,18 @@ export const STATUS = Object.freeze({
 
 const STATUSES = new Set(Object.values(STATUS));
 
-/** Fresh envelope skeleton. */
-export function createEnvelope({ status, conversationId, messageId, inReplyToMessageId = null }) {
+/** Fresh envelope skeleton (v2: scopeId + inReplyTo; v1 fields are gone). */
+export function createEnvelope({ status, scopeId, messageId, inReplyTo = null }) {
   if (!STATUSES.has(status)) throw new TypeError(`invalid status: ${status}`);
+  if (typeof scopeId !== "string" || scopeId.length === 0) {
+    throw new TypeError("createEnvelope requires a non-empty scopeId");
+  }
   return {
     version: ENVELOPE_VERSION,
     status,
-    conversationId,
+    scopeId,
     messageId,
-    inReplyToMessageId,
+    inReplyTo,
     content: [],
     toolExecutions: [],
     warnings: [],
@@ -106,6 +111,9 @@ export function validateEnvelope(envelope) {
   if (!STATUSES.has(envelope.status)) throw new TypeError(`invalid status: ${envelope.status}`);
   if (typeof envelope.messageId !== "string" || envelope.messageId.length === 0) {
     throw new TypeError("envelope.messageId must be a non-empty string");
+  }
+  if (typeof envelope.scopeId !== "string" || envelope.scopeId.length === 0) {
+    throw new TypeError("envelope.scopeId must be a non-empty string");
   }
   if (!Array.isArray(envelope.content)) throw new TypeError("envelope.content must be an array");
   for (const block of envelope.content) validateBlock(block);

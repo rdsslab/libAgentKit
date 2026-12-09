@@ -1,0 +1,358 @@
+import crypto from "node:crypto";
+import { createAgent } from "../core/session.js";
+import { AgentKitError } from "../contracts/errors.js";
+import { EVENT_TYPES } from "../contracts/events.js";
+import { createMemoryStore } from "./store-memory.js";
+
+const DEFAULT_QUEUE = Object.freeze({ maxConcurrent: 1, maxDepthPerScope: 8, onBusy: "queue" });
+const DEFAULT_LIFECYCLE = Object.freeze({ idleTtlMs: 30 * 60_000, maxSessions: 200, sweep: "lazy" });
+const RECENT_IDS_MAX = 256;
+const RECENT_ENVELOPES_MAX = 8;
+const PROMPT_VERSION = "v1";
+
+function assertScopeId(scopeId) {
+  if (typeof scopeId !== "string" || scopeId.length === 0 || scopeId.length > 256 || /[\x00-\x1f\x7f]/.test(scopeId)) {
+    throw new AgentKitError("INPUT_INVALID", "scopeId must be a non-empty string <= 256 chars without control characters");
+  }
+  return scopeId;
+}
+
+function normalizeMessageId(messageId) {
+  if (messageId == null) return null;
+  if (typeof messageId !== "string" || messageId.length === 0 || messageId.length > 256) {
+    throw new AgentKitError("INPUT_INVALID", "messageId must be a non-empty string <= 256 chars");
+  }
+  return messageId;
+}
+
+function pushBounded(list, value, max) {
+  if (!list.includes(value)) list.push(value);
+  while (list.length > max) list.shift();
+  return list;
+}
+
+function hash(value) {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+function computePolicyFingerprint({ provider, tools, limits, system }) {
+  const toolNames = (tools ?? []).map((t) => t?.name ?? t?.spec?.name).filter(Boolean).slice().sort();
+  const payload = JSON.stringify({
+    promptVersion: PROMPT_VERSION,
+    providerId: provider?.id ?? null,
+    model: provider?.model ?? null,
+    toolNames,
+    limits: limits ?? null,
+    system: typeof system === "string" ? system : null,
+  });
+  return hash(payload);
+}
+
+export function createRuntime({
+  provider,
+  tools = [],
+  limits = {},
+  store = createMemoryStore(),
+  queue = {},
+  lifecycle = {},
+  hooks = {},
+  createAgentFor = null,
+  ...agentOptions
+} = {}) {
+  if (!provider) throw new AgentKitError("INPUT_INVALID", "createRuntime requires a provider");
+  const q = { ...DEFAULT_QUEUE, ...(queue ?? {}) };
+  const life = { ...DEFAULT_LIFECYCLE, ...(lifecycle ?? {}) };
+
+  // Per-scope agents (R-18 via "1 agent por conversación"): with a factory,
+  // each scope gets its OWN agent (and therefore its own tool instances and
+  // tool caches). Without one, every scope shares a single default agent.
+  // The factory returns an options object merged OVER the runtime defaults;
+  // the provider stays shared unless the factory overrides it.
+  function buildAgentFor(scopeId) {
+    let custom = null;
+    if (typeof createAgentFor === "function") {
+      custom = createAgentFor(scopeId);
+      if (custom != null && typeof custom !== "object") {
+        throw new AgentKitError("INPUT_INVALID", "createAgentFor must return an options object (or null)");
+      }
+    }
+    const opts = { provider, tools, limits, ...agentOptions, ...(custom ?? {}) };
+    const agent = createAgent(opts);
+    const fingerprint = computePolicyFingerprint({ provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null });
+    return { agent, fingerprint, system: typeof opts.system === "string" ? opts.system : null };
+  }
+
+  const scopes = new Map(); // scopeId -> entry
+  const pendingLoads = new Map();
+  let active = 0;
+  const waiters = [];
+
+  function emit(type, data) {
+    const fn = hooks.onEvent;
+    if (typeof fn !== "function") return;
+    try { fn({ type, at: new Date().toISOString(), ...data }); } catch { /* host listener errors ignored */ }
+  }
+
+  async function acquireGlobal() {
+    if (active < q.maxConcurrent) {
+      active += 1;
+      return;
+    }
+    await new Promise((resolve) => waiters.push(resolve));
+    active += 1;
+  }
+
+  function releaseGlobal() {
+    active = Math.max(0, active - 1);
+    const next = waiters.shift();
+    if (next) next();
+  }
+
+  function makeEntry(scopeId, loaded, { reset = false, spec = null } = {}) {
+    const built = spec ?? buildAgentFor(scopeId); // never build twice: factories may be stateful
+    const { agent, fingerprint, system } = built;
+    const sessionOpts = { scopeId, ...(system != null ? { system } : {}) };
+    let session;
+    if (!reset && loaded) {
+      try {
+        session = agent.createSession({ ...sessionOpts, state: loaded });
+      } catch (error) {
+        if (error instanceof AgentKitError && error.code === "STATE_INCOMPATIBLE") {
+          // v4: incompatible state is discarded (not fatal): warning + clean start.
+          emit("warning", { code: "STATE_INCOMPATIBLE", scopeId, message: error.message });
+          emit(EVENT_TYPES.SESSION_RESET, { scopeId, reason: "stateVersion" });
+          session = agent.createSession(sessionOpts);
+          reset = true;
+        } else {
+          throw error;
+        }
+      }
+    } else {
+      session = agent.createSession(sessionOpts);
+    }
+    return {
+      session,
+      tail: Promise.resolve(),
+      depth: 0,
+      recentIds: (!reset && Array.isArray(loaded?.__runtime?.recentMessageIds)) ? loaded.__runtime.recentMessageIds.slice(-RECENT_IDS_MAX) : [],
+      recentEnvelopes: new Map(),
+      updatedAt: Date.now(),
+      fingerprint,
+    };
+  }
+
+  async function getEntry(scopeId) {
+    const existing = scopes.get(scopeId);
+    if (existing) return existing;
+    if (pendingLoads.has(scopeId)) return pendingLoads.get(scopeId);
+    const loadPromise = (async () => {
+      const loaded = await store.load(scopeId);
+      const spec = buildAgentFor(scopeId);
+      let reset = false;
+      const storedFp = loaded?.__runtime?.policyFingerprint ?? null;
+      if (loaded && storedFp && storedFp !== spec.fingerprint) {
+        reset = true;
+        emit(EVENT_TYPES.SESSION_RESET, { scopeId, reason: "policyFingerprint" });
+      }
+      const entry = makeEntry(scopeId, loaded, { reset, spec });
+      scopes.set(scopeId, entry);
+      pendingLoads.delete(scopeId);
+      if (reset) {
+        // persist clean state so incompatible old state is not reused
+        await persist(scopeId, entry);
+      }
+      return entry;
+    })();
+    pendingLoads.set(scopeId, loadPromise);
+    return loadPromise;
+  }
+
+  async function persist(scopeId, entry) {
+    const state = entry.session.exportState();
+    state.__runtime = {
+      recentMessageIds: entry.recentIds.slice(-RECENT_IDS_MAX),
+      policyFingerprint: entry.fingerprint,
+    };
+    state.updatedAt = new Date().toISOString();
+    await store.save(scopeId, state);
+    entry.updatedAt = Date.now();
+  }
+
+  async function evict(scopeId, reason) {
+    const entry = scopes.get(scopeId);
+    if (!entry) return;
+    if (entry.depth > 0) return; // never evict active scope
+    scopes.delete(scopeId);
+    let state = null;
+    try { state = entry.session.exportState(); } catch { /* ignore */ }
+    if (typeof hooks.onEvict === "function") {
+      try { await hooks.onEvict({ scopeId, state, reason }); } catch { /* hook errors ignored */ }
+    }
+    emit(EVENT_TYPES.SESSION_EVICTED, { scopeId, reason });
+    if (life.persistence !== "never") {
+      // keep persisted state by default? v4 says onEvict + store.delete for TTL
+      // for now delete on TTL eviction to free storage; keep on maxSessions/LRU? follow v4: delete
+      try { await store.delete(scopeId); } catch { /* ignore */ }
+    }
+  }
+
+  async function sweep() {
+    if (life.sweep !== "lazy") return;
+    const now = Date.now();
+    // TTL eviction
+    if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
+      for (const [scopeId, entry] of scopes) {
+        if (entry.depth > 0) continue;
+        if (now - entry.updatedAt > life.idleTtlMs) {
+          await evict(scopeId, "ttl");
+        }
+      }
+    }
+    // LRU eviction
+    if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
+      while (scopes.size > life.maxSessions) {
+        let oldestId = null;
+        let oldestAt = Infinity;
+        for (const [scopeId, entry] of scopes) {
+          if (entry.depth > 0) continue;
+          if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
+        }
+        if (!oldestId) break;
+        await evict(oldestId, "lru");
+      }
+    }
+  }
+
+  function rememberEnvelope(entry, messageId, envelope) {
+    if (!messageId) return;
+    pushBounded(entry.recentIds, messageId, RECENT_IDS_MAX);
+    entry.recentEnvelopes.set(messageId, envelope);
+    while (entry.recentEnvelopes.size > RECENT_ENVELOPES_MAX) {
+      const oldest = entry.recentEnvelopes.keys().next().value;
+      entry.recentEnvelopes.delete(oldest);
+    }
+  }
+
+  function duplicateResult(entry, scopeId, messageId) {
+    const cached = entry.recentEnvelopes.get(messageId);
+    if (cached) return { envelope: cached, deduped: true, scopeId };
+    const err = new AgentKitError("INPUT_DUPLICATE_MESSAGE", `messageId "${messageId}" was already processed for this scope`);
+    return {
+      envelope: {
+        version: 2,
+        status: "failed",
+        scopeId,
+        messageId: `duplicate:${messageId}`,
+        inReplyTo: messageId,
+        content: [],
+        toolExecutions: [],
+        warnings: [],
+        usage: null,
+        error: err.toJSON(),
+      },
+      deduped: true,
+      scopeId,
+    };
+  }
+
+  async function runSend(scopeId, input) {
+    await sweep();
+    const entry = await getEntry(scopeId);
+    entry.updatedAt = Date.now();
+    const messageId = normalizeMessageId(input.messageId ?? null);
+
+    if (messageId && entry.recentIds.includes(messageId)) {
+      return duplicateResult(entry, scopeId, messageId);
+    }
+
+    if (typeof hooks.onTurnStart === "function") {
+      try { await hooks.onTurnStart({ scopeId, actorId: input.actorId ?? null, messageId, queueDepth: Math.max(0, entry.depth - 1) }); } catch { /* hook errors must not break the turn */ }
+    }
+
+    await acquireGlobal();
+    try {
+      // Re-check dedupe after waiting in queue/semaphore.
+      if (messageId && entry.recentIds.includes(messageId)) {
+        return duplicateResult(entry, scopeId, messageId);
+      }
+      const envelope = await entry.session.send({
+        messageId: messageId ?? undefined,
+        text: input.text,
+        attachments: input.attachments,
+        quoted: input.quoted,
+        signal: input.signal,
+      });
+      rememberEnvelope(entry, messageId, envelope);
+      await persist(scopeId, entry);
+      return { envelope, deduped: false, scopeId };
+    } finally {
+      releaseGlobal();
+    }
+  }
+
+  return {
+    async send(input = {}) {
+      const scopeId = assertScopeId(input.scopeId);
+      const entry = await getEntry(scopeId);
+      const messageId = normalizeMessageId(input.messageId ?? null);
+
+      // Fast-path dedupe before queueing.
+      if (messageId && entry.recentIds.includes(messageId)) {
+        return duplicateResult(entry, scopeId, messageId);
+      }
+
+      if (entry.depth >= q.maxDepthPerScope) {
+        throw new AgentKitError("SESSION_BUSY", `scope "${scopeId}" queue is full (${q.maxDepthPerScope})`, {
+          details: { scopeId, maxDepthPerScope: q.maxDepthPerScope, retryAfterMs: 1000 },
+        });
+      }
+
+      entry.depth += 1;
+      const queued = entry.depth > 1;
+      if (queued) emit(EVENT_TYPES.SESSION_QUEUED, { scopeId, messageId, queueDepth: entry.depth - 1 });
+      const job = entry.tail.then(
+        () => runSend(scopeId, input),
+        () => runSend(scopeId, input),
+      );
+      entry.tail = job.catch(() => {});
+      try {
+        return await job;
+      } finally {
+        entry.depth = Math.max(0, entry.depth - 1);
+      }
+    },
+
+    async getSession(scopeId) {
+      assertScopeId(scopeId);
+      const entry = await getEntry(scopeId);
+      return entry.session;
+    },
+
+    async deleteScope(scopeId) {
+      assertScopeId(scopeId);
+      const entry = scopes.get(scopeId);
+      scopes.delete(scopeId);
+      pendingLoads.delete(scopeId);
+      if (entry && typeof hooks.onEvict === "function") {
+        let state = null;
+        try { state = entry.session.exportState(); } catch {}
+        try { await hooks.onEvict({ scopeId, state, reason: "delete" }); } catch {}
+      }
+      await store.delete(scopeId);
+    },
+
+    async sweepNow() {
+      await sweep();
+    },
+
+    async stats() {
+      return {
+        scopes: scopes.size,
+        active,
+        waiting: waiters.length,
+      };
+    },
+
+    _scopes: scopes,
+  };
+}

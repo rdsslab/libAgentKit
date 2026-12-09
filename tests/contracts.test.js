@@ -13,21 +13,21 @@ import {
 } from "../src/contracts/envelope.js";
 
 test("envelope: needs_input requires exactly one question block", () => {
-  const envelope = createEnvelope({ status: STATUS.NEEDS_INPUT, conversationId: "c", messageId: "m" });
+  const envelope = createEnvelope({ status: STATUS.NEEDS_INPUT, scopeId: "c", messageId: "m" });
   assert.throws(() => validateEnvelope(envelope), /question/);
   addQuestionBlock(envelope, { questionId: "q-1", text: "¿Qué ciudad?" });
   assert.equal(validateEnvelope(envelope), true);
 });
 
 test("envelope: failed requires an error object", () => {
-  const envelope = createEnvelope({ status: STATUS.FAILED, conversationId: "c", messageId: "m" });
+  const envelope = createEnvelope({ status: STATUS.FAILED, scopeId: "c", messageId: "m" });
   assert.throws(() => validateEnvelope(envelope), /error/);
   envelope.error = { code: "PROVIDER_UNAVAILABLE", message: "down", recoverable: true, source: "provider" };
   assert.equal(validateEnvelope(envelope), true);
 });
 
 test("envelope: content blocks are strictly shaped", () => {
-  const envelope = createEnvelope({ status: STATUS.COMPLETED, conversationId: "c", messageId: "m" });
+  const envelope = createEnvelope({ status: STATUS.COMPLETED, scopeId: "c", messageId: "m" });
   addTextBlock(envelope, "hola");
   addWarning(envelope, "EMPTY_RESPONSE", "test");
   envelope.content.push({ type: "artifact", artifactId: "a", filename: "f.bin", mimeType: "application/octet-stream", sizeBytes: 2, transfer: { mode: "inline", encoding: "base64", checksum: { algorithm: "sha256", value: "x" } }, content: "aGk=" });
@@ -52,5 +52,5 @@ test("errors: boundText truncates with a visible marker", () => {
 });
 
 test("envelope: version is exported and stable", () => {
-  assert.equal(ENVELOPE_VERSION, 1);
+  assert.equal(ENVELOPE_VERSION, 2);
 });

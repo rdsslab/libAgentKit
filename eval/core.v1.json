@@ -207,26 +207,23 @@
       ]
     },
     {
-      "id": "thread.recovered.es",
-      "family": "threading",
+      "id": "quoted.context.es",
+      "family": "quoted",
       "language": "es",
       "mode": "offline",
-      "description": "Respuesta a un mensaje antiguo ya compactado: la cadena se recupera del índice con warning explícito.",
+      "description": "Contexto citado (quoted): llega al modelo del turno efímeramente y no se persiste en el historial.",
       "tools": [],
-      "limits": { "compactAtMessages": 2 },
       "turns": [
         {
-          "text": "Pregunta original sobre volcanes.",
+          "text": "Los volcanes emiten magma.",
           "providerScript": [{ "text": "Los volcanes emiten magma." }],
           "expect": { "status": "completed" }
         },
-        { "text": "Intermedia.", "providerScript": [{ "text": "Entendido." }], "expect": { "status": "completed" } },
-        { "text": "Otra.", "providerScript": [{ "text": "Seguro." }], "expect": { "status": "completed" } },
         {
-          "text": "Esa respuesta no es correcta, revísala.",
-          "replyToFirstAssistant": true,
+          "text": "Esa frase no es correcta, revísala.",
+          "quoted": { "text": "Los volcanes emiten magma.", "from": "agente" },
           "providerScript": [{ "text": "Corrijo: el magma es roca fundida." }],
-          "expect": { "status": "completed", "warningCodes": ["THREAD_REFERENCE_COMPACTED"], "contentTextMatches": ["Corrijo"] }
+          "expect": { "status": "completed", "promptIncludes": ["[Mensaje citado de agente]", "Los volcanes emiten magma."], "contentTextMatches": ["Corrijo"] }
         }
       ]
     },

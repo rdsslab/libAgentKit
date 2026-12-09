@@ -20,6 +20,9 @@ export const EVENT_TYPES = Object.freeze({
   COMPACTION_STARTED: "compaction.started",
   COMPACTION_FINISHED: "compaction.finished",
   PROVIDER_CHANGED: "provider.changed",
+  SESSION_QUEUED: "session.queued",
+  SESSION_RESET: "session.reset",
+  SESSION_EVICTED: "session.evicted",
 });
 
 /**

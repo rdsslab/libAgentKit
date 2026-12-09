@@ -1,0 +1,284 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { createRuntime } from "../src/runtime/runtime.js";
+import { createMemoryStore } from "../src/runtime/store-memory.js";
+import { defineTool } from "../src/core/tools.js";
+import { createFakeProvider } from "./helpers.js";
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test("runtime: serializes concurrent sends for the same scope", async () => {
+  const gate = deferred();
+  let calls = 0;
+  const provider = createFakeProvider({
+    script: [
+      async () => { calls += 1; await gate.promise; return { text: "first" }; },
+      async () => { calls += 1; return { text: "second" }; },
+    ],
+  });
+  const runtime = createRuntime({ provider, queue: { maxConcurrent: 1, maxDepthPerScope: 8 } });
+
+  const p1 = runtime.send({ scopeId: "s1", messageId: "m1", text: "uno" });
+  const p2 = runtime.send({ scopeId: "s1", messageId: "m2", text: "dos" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(calls, 1); // second waits for first
+  gate.resolve();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(calls, 2);
+  assert.equal(r1.deduped, false);
+  assert.equal(r2.deduped, false);
+  assert.equal(r1.envelope.content[0].text, "first");
+  assert.equal(r2.envelope.content[0].text, "second");
+
+  const session = await runtime.getSession("s1");
+  const history = session.exportState().session.history;
+  assert.deepEqual(history.map((h) => h.text), ["uno", "first", "dos", "second"]);
+});
+
+test("runtime: same messageId does not duplicate turn (hot dedupe)", async () => {
+  let calls = 0;
+  const provider = createFakeProvider({
+    script: [async () => { calls += 1; return { text: "ok" }; }],
+  });
+  const runtime = createRuntime({ provider });
+  const r1 = await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  const r2 = await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  assert.equal(calls, 1);
+  assert.equal(r1.deduped, false);
+  assert.equal(r2.deduped, true);
+  assert.equal(r2.envelope.messageId, r1.envelope.messageId);
+  const session = await runtime.getSession("s1");
+  assert.equal(session.exportState().session.history.length, 2);
+});
+
+test("runtime: dedupe survives restart when recent ids are persisted", async () => {
+  const store = createMemoryStore();
+  let calls = 0;
+  const provider = createFakeProvider({
+    script: [async () => { calls += 1; return { text: "ok" }; }],
+  });
+  const r1 = createRuntime({ provider, store });
+  await r1.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  assert.equal(calls, 1);
+
+  const r2 = createRuntime({ provider, store });
+  const out = await r2.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  assert.equal(calls, 1);
+  assert.equal(out.deduped, true);
+  assert.equal(out.envelope.error.code, "INPUT_DUPLICATE_MESSAGE");
+});
+
+test("runtime: maxDepthPerScope rejects when queue is full", async () => {
+  const gate = deferred();
+  const provider = createFakeProvider({
+    script: [
+      async () => { await gate.promise; return { text: "1" }; },
+      async () => ({ text: "2" }),
+      async () => ({ text: "3" }),
+    ],
+  });
+  const runtime = createRuntime({ provider, queue: { maxConcurrent: 1, maxDepthPerScope: 1 } });
+  const p1 = runtime.send({ scopeId: "s1", messageId: "m1", text: "uno" });
+  await assert.rejects(
+    () => runtime.send({ scopeId: "s1", messageId: "m2", text: "dos" }),
+    (err) => err.code === "SESSION_BUSY" && err.recoverable === true,
+  );
+  gate.resolve();
+  await p1;
+});
+
+test("runtime: maxConcurrent=1 does not overlap generations across scopes", async () => {
+  const events = [];
+  let releaseFirst;
+  const firstBlocked = new Promise((r) => { releaseFirst = r; });
+  const provider = createFakeProvider({
+    script: [
+      async ({ messages }) => {
+        const text = messages[messages.length - 1].text;
+        events.push(`start:${text}`);
+        if (text.includes("uno")) await firstBlocked;
+        events.push(`end:${text}`);
+        return { text: `r:${text}` };
+      },
+      async ({ messages }) => {
+        const text = messages[messages.length - 1].text;
+        events.push(`start:${text}`);
+        events.push(`end:${text}`);
+        return { text: `r:${text}` };
+      },
+    ],
+  });
+  const runtime = createRuntime({ provider, queue: { maxConcurrent: 1, maxDepthPerScope: 8 } });
+
+  const p1 = runtime.send({ scopeId: "a", messageId: "a1", text: "uno" });
+  await new Promise((r) => setTimeout(r, 20));
+  const p2 = runtime.send({ scopeId: "b", messageId: "b1", text: "dos" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(events, ["start:uno"]);
+  releaseFirst();
+  await Promise.all([p1, p2]);
+  assert.deepEqual(events, ["start:uno", "end:uno", "start:dos", "end:dos"]);
+});
+
+test("runtime: invalid scopeId is rejected", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }] });
+  const runtime = createRuntime({ provider });
+  await assert.rejects(() => runtime.send({ scopeId: "", messageId: "m1", text: "x" }), /scopeId/);
+  await assert.rejects(() => runtime.send({ scopeId: "bad\nid", messageId: "m1", text: "x" }), /scopeId/);
+});
+
+test("runtime: incompatible state version resets cleanly with STATE_INCOMPATIBLE warning", async () => {
+  const store = createMemoryStore();
+  const events = [];
+  const provider = createFakeProvider({ script: [{ text: "fresh" }] });
+  // A v1 state written by an older version of the library.
+  await store.save("s1", {
+    version: 1,
+    kind: "agentkit.session-state",
+    exportedAt: new Date().toISOString(),
+    session: { id: "old", conversationId: "s1", history: [{ messageId: "u0", role: "user", text: "viejo" }] },
+  });
+  const runtime = createRuntime({ provider, store, hooks: { onEvent: (e) => events.push(e) } });
+  const out = await runtime.send({ scopeId: "s1", messageId: "m1", text: "nuevo" });
+  assert.equal(out.envelope.status, "completed");
+  assert.ok(events.some((e) => e.type === "warning" && e.code === "STATE_INCOMPATIBLE"));
+  assert.ok(events.some((e) => e.type === "session.reset" && e.reason === "stateVersion"));
+  const session = await runtime.getSession("s1");
+  const texts = session.exportState().session.history.map((h) => h.text);
+  assert.ok(!texts.includes("viejo")); // old v1 history discarded
+  assert.ok(texts.includes("nuevo"));
+});
+
+test("runtime: onTurnStart receives the full v4 payload", async () => {
+  const payloads = [];
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }] });
+  const runtime = createRuntime({
+    provider,
+    hooks: { onTurnStart: (p) => payloads.push(p) },
+  });
+  await runtime.send({ scopeId: "s1", messageId: "m1", actorId: "user:7", text: "hola" });
+  await runtime.send({ scopeId: "s1", messageId: "m2", text: "otra" });
+  assert.equal(payloads.length, 2);
+  assert.deepEqual(Object.keys(payloads[0]).sort(), ["actorId", "messageId", "queueDepth", "scopeId"]);
+  assert.equal(payloads[0].scopeId, "s1");
+  assert.equal(payloads[0].actorId, "user:7");
+  assert.equal(payloads[0].messageId, "m1");
+  assert.equal(payloads[0].queueDepth, 0);
+});
+
+test("runtime: createAgentFor gives each scope its own tool instances and state", async () => {
+  // A stateful tool: a per-instance counter wrapped in a closure.
+  let instances = 0;
+  const counters = new Map();
+  function makeCounterTool() {
+    instances += 1;
+    const state = { hits: 0 };
+    return defineTool({
+      name: "counter",
+      description: "counts calls per instance",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      handler: async () => { state.hits += 1; return `hits=${state.hits}`; },
+    });
+  }
+  const provider = createFakeProvider({
+    script: [
+      { text: "", toolCalls: [{ id: "c1", name: "counter", arguments: {} }] },
+      { text: "done-a" },
+      { text: "", toolCalls: [{ id: "c2", name: "counter", arguments: {} }] },
+      { text: "done-b" },
+    ],
+  });
+  const runtime = createRuntime({
+    provider,
+    createAgentFor: () => ({ tools: [makeCounterTool()] }),
+  });
+  const a = await runtime.send({ scopeId: "tenant-a", messageId: "a1", text: "cuenta" });
+  const b = await runtime.send({ scopeId: "tenant-b", messageId: "b1", text: "cuenta" });
+  assert.equal(a.envelope.toolExecutions[0].ok, true);
+  assert.equal(b.envelope.toolExecutions[0].ok, true);
+  assert.equal(instances, 2); // one tool instance per scope, never shared
+  assert.ok(a.envelope.content.some((bl) => bl.type === "text" && bl.text.includes("done-a")));
+  assert.ok(b.envelope.content.some((bl) => bl.type === "text" && bl.text.includes("done-b")));
+});
+
+test("runtime: createAgentFor may restrict tools per scope", async () => {
+  const tool = defineTool({
+    name: "counter",
+    description: "counts calls",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    handler: async () => "ok",
+  });
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok" }] });
+  const runtime = createRuntime({
+    provider,
+    tools: [tool],
+    createAgentFor: (scopeId) => (scopeId === "restricted" ? { tools: [] } : null),
+  });
+  await runtime.send({ scopeId: "open", messageId: "o1", text: "hola" });
+  const restricted = await runtime.send({ scopeId: "restricted", messageId: "r1", text: "hola" });
+  const session = await runtime.getSession("restricted");
+  // Only the built-in ask_user remains (clarification); host tools are gone.
+  assert.deepEqual(session.exportState().session.toolNames, ["ask_user"]);
+  assert.ok(restricted.envelope.status === "completed");
+});
+
+test("runtime: per-scope system prompt reaches the model and changes the fingerprint", async () => {
+  const prompts = [];
+  const provider = createFakeProvider({
+    script: [
+      async ({ messages }) => { prompts.push(messages[0]?.text ?? null); return { text: "ok" }; },
+      async ({ messages }) => { prompts.push(messages[0]?.text ?? null); return { text: "ok" }; },
+    ],
+  });
+  const runtime = createRuntime({
+    provider,
+    system: "sistema-base",
+    createAgentFor: (scopeId) => (scopeId === "vip" ? { system: "sistema-vip" } : null),
+  });
+  await runtime.send({ scopeId: "normal", messageId: "n1", text: "hola" });
+  await runtime.send({ scopeId: "vip", messageId: "v1", text: "hola" });
+  assert.equal(prompts[0], "sistema-base");
+  assert.equal(prompts[1], "sistema-vip");
+});
+
+test("runtime: system option reaches sessions even without a factory (regression)", async () => {
+  const prompts = [];
+  const provider = createFakeProvider({
+    script: [async ({ messages }) => { prompts.push(messages[0]?.text ?? null); return { text: "ok" }; }],
+  });
+  const runtime = createRuntime({ provider, system: "sistema-global" });
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  assert.equal(prompts[0], "sistema-global");
+});
+
+test("core R-18: tool handlers receive scopeId/sessionId/messageId in ctx", async () => {
+  const seen = [];
+  const scopeProbe = defineTool({
+    name: "scope_probe",
+    description: "records its execution context",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    handler: async (_args, ctx) => {
+      seen.push({ scopeId: ctx?.scopeId ?? null, sessionId: ctx?.sessionId ?? null, messageId: ctx?.messageId ?? null, callId: ctx?.callId ?? null });
+      return "ok";
+    },
+  });
+  const provider = createFakeProvider({
+    script: [
+      { text: "", toolCalls: [{ id: "c1", name: "scope_probe", arguments: {} }] },
+      { text: "listo" },
+    ],
+  });
+  const runtime = createRuntime({ provider, tools: [scopeProbe] });
+  await runtime.send({ scopeId: "chat-9", messageId: "m-42", text: "hola" });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].scopeId, "chat-9");
+  assert.equal(seen[0].messageId, "m-42");
+  assert.equal(seen[0].callId, "c1");
+  assert.ok(typeof seen[0].sessionId === "string" && seen[0].sessionId.length > 0);
+});

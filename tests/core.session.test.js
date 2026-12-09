@@ -20,15 +20,17 @@ function buildAgent(script, options = {}) {
   return { agent, provider };
 }
 
-test("session: envelope v1 with text block; the returned value is the committed one (D-02)", async () => {
+test("session: envelope v2 with text block; the returned value is the committed one (D-02)", async () => {
   const { agent, provider } = buildAgent([{ text: "respuesta final", toolCalls: [] }]);
   const session = agent.createSession({ id: "s1", system: "sistema" });
   const result = await session.send({ messageId: "u-1", text: "hola" });
   validateEnvelope(result);
-  assert.equal(result.version, 1);
+  assert.equal(result.version, 2);
   assert.equal(result.status, "completed");
   assert.ok(result.messageId.startsWith("assistant-")); // generated, opaque
   assert.deepEqual(result.content, [{ type: "text", text: "respuesta final" }]);
+  assert.equal(result.scopeId, "s1");
+  assert.equal(result.inReplyTo, "u-1");
   // Committed values match the returned envelope exactly (D-02): no silent divergence.
   const state = session.exportState();
   const last = state.session.history.at(-1);
@@ -75,7 +77,7 @@ test("session: needs_input + explicit resume via replyToMessageId; expired quest
   const second = await session.send({ messageId: "u-2", text: "Quito", replyToMessageId: first.messageId });
   assert.equal(second.status, "completed");
   // The assistant reply references the user message that triggered it (§11.1).
-  assert.equal(second.inReplyToMessageId, "u-2");
+  assert.equal(second.inReplyTo, "u-2");
   assert.equal(session.pendingQuestion(), null);
   assert.ok(!second.warnings.some((w) => w.code === "QUESTION_EXPIRED"));
 });
@@ -137,7 +139,7 @@ test("session: export/import round-trip; state and history are mutually exclusiv
   await session.send({ messageId: "u2", text: "p2", replyToMessageId: "u1" });
   const state = session.exportState();
   assert.equal(state.kind, "agentkit.session-state");
-  assert.equal(state.version, 1);
+  assert.equal(state.version, 2);
 
   const { createAgent: freshAgentFactory } = await import("../src/core/session.js");
   const provider2 = createFakeProvider({ script: [{ text: "r3", toolCalls: [] }] });

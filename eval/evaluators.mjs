@@ -65,9 +65,26 @@ export const CHECKS = {
   inReplyToUserTurn(envelope, expected, context) {
     if (!expected) return null;
     // §11.1: the assistant references the user message that triggered it.
-    return envelope.inReplyToMessageId === context?.turnMessageId
+    const actual = envelope.inReplyTo ?? envelope.inReplyToMessageId;
+    return actual === context?.turnMessageId
       ? null
-      : `inReplyToMessageId ${envelope.inReplyToMessageId} != user turn ${context?.turnMessageId}`;
+      : `inReplyTo ${actual} != user turn ${context?.turnMessageId}`;
+  },
+  promptIncludes(_envelope, patterns, context) {
+    if (!patterns) return null;
+    const promptText = context?.lastPromptAllText ?? "";
+    for (const pattern of patterns) {
+      if (!promptText.includes(pattern)) return `model prompt does not include "${pattern}"`;
+    }
+    return null;
+  },
+  promptExcludes(_envelope, patterns, context) {
+    if (!patterns) return null;
+    const promptText = context?.lastPromptAllText ?? "";
+    for (const pattern of patterns) {
+      if (promptText.includes(pattern)) return `model prompt must not include "${pattern}"`;
+    }
+    return null;
   },
   artifactBlock(envelope, expected) {
     const block = envelope.content.find((b) => b.type === "artifact");

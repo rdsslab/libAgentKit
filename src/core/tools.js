@@ -9,6 +9,7 @@
 
 import Ajv from "ajv";
 import { AgentKitError, boundText } from "../contracts/errors.js";
+import { capHeadTail } from "./budget.js";
 
 const ajv = new Ajv({ strict: false });
 
@@ -304,6 +305,7 @@ export async function executeTool(tool, args, ctx, limits) {
     };
   }
   const durationMs = Date.now() - startedAt;
+  const textLimit = Number.isInteger(limits.maxToolResultChars) ? limits.maxToolResultChars : limits.maxToolResultBytes;
   if (tool.output === "json") {
     let serialized;
     try {
@@ -316,22 +318,24 @@ export async function executeTool(tool, args, ctx, limits) {
         durationMs,
       };
     }
-    if (Buffer.byteLength(serialized, "utf8") > limits.maxToolResultBytes) {
+    const jsonBytes = Buffer.byteLength(serialized, "utf8");
+    if (jsonBytes > limits.maxToolResultBytes) {
       return {
         ok: false,
         error: new AgentKitError(
           "TOOL_RESULT_TOO_LARGE",
           `${tool.name}: json result exceeds ${limits.maxToolResultBytes} bytes`,
         ),
-        resultBytes: Buffer.byteLength(serialized, "utf8"),
+        resultBytes: jsonBytes,
         durationMs,
       };
     }
-    return { ok: true, format: "json", value: raw ?? null, modelText: serialized, resultBytes: Buffer.byteLength(serialized, "utf8"), durationMs };
+    return { ok: true, format: "json", value: raw ?? null, modelText: serialized, resultBytes: jsonBytes, durationMs, truncated: false };
   }
   if (tool.output === "artifact") {
-    return { ok: true, format: "artifact", value: raw, modelText: null, resultBytes: 0, durationMs };
+    return { ok: true, format: "artifact", value: raw, modelText: null, resultBytes: 0, durationMs, truncated: false };
   }
-  const text = boundText(typeof raw === "string" ? raw : JSON.stringify(raw ?? ""), limits.maxToolResultBytes);
-  return { ok: true, format: "text", value: text, modelText: text, resultBytes: Buffer.byteLength(text, "utf8"), durationMs };
+  const rawText = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+  const capped = capHeadTail(rawText, textLimit);
+  return { ok: true, format: "text", value: capped.text, modelText: capped.text, resultBytes: Buffer.byteLength(capped.text, "utf8"), durationMs, truncated: capped.truncated };
 }

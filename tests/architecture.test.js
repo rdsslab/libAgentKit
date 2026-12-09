@@ -46,6 +46,23 @@ test("architecture: the core never imports tools/, examples/ or eval/", () => {
   assert.deepEqual(violations, []);
 });
 
+test("architecture: src/runtime only imports node builtins and src/core|contracts", () => {
+  const runtimeDir = path.join(ROOT, "src", "runtime");
+  if (!fs.existsSync(runtimeDir)) return; // not present yet in some branches
+  const files = listFiles(runtimeDir);
+  assert.ok(files.length > 0, "src/runtime/ must exist");
+  const violations = [];
+  for (const file of files) {
+    for (const target of importsOf(file)) {
+      if (target.startsWith("node:")) continue;
+      const allowed = target.includes("src/core/") || target.includes("src/contracts/") || target.includes("../core/") || target.includes("../contracts/") || target.startsWith("./");
+      if (allowed) continue;
+      violations.push(`${path.relative(ROOT, file)} → ${target}`);
+    }
+  }
+  assert.deepEqual(violations, []);
+});
+
 test("architecture: tools only import the core (and node builtins), never each other", () => {
   const toolFiles = listFiles(path.join(ROOT, "tools"));
   assert.ok(toolFiles.length > 0, "tools/ must exist");

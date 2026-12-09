@@ -32,7 +32,7 @@ node scripts/compare.mjs results/ollama/qwen3.5-4b/<run-a> results/ollama/qwen3.
 ## Familias del corpus core.v1
 
 conversation · clarification · tools · permissions · web · artifacts ·
-threading · compaction · security (inyección en resultado de tool) · limits
+quoted · compaction · security (inyección en resultado de tool) · limits
 (cancelación, concurrencia) · live (modelos reales).
 
 Reglas del corpus: separación por familias con **IDs estables**; español e

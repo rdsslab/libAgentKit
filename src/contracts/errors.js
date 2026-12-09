@@ -9,12 +9,15 @@
 export const ERROR_CODES = Object.freeze({
   // input / session
   INPUT_INVALID: { recoverable: false, source: "input" },
+  INPUT_DUPLICATE_MESSAGE: { recoverable: false, source: "input" },
   INPUT_TOO_LARGE: { recoverable: false, source: "input" },
   SESSION_CONCURRENT: { recoverable: true, source: "session" },
+  SESSION_BUSY: { recoverable: true, source: "session" },
   PROVIDER_BUSY: { recoverable: true, source: "session" },
   CONTEXT_OVERFLOW: { recoverable: true, source: "session" },
   HISTORY_INVALID: { recoverable: false, source: "input" },
   STATE_INVALID: { recoverable: false, source: "input" },
+  STATE_INCOMPATIBLE: { recoverable: false, source: "input" },
   STATE_AND_HISTORY: { recoverable: false, source: "input" },
   // provider
   PROVIDER_UNAVAILABLE: { recoverable: true, source: "provider" },
@@ -44,14 +47,15 @@ export const WARNING_CODES = Object.freeze([
   "EMPTY_RESPONSE",
   "QUESTION_EXPIRED",
   "TURN_TIMEOUT",
-  "THREAD_REFERENCE_MISSING",
-  "THREAD_REFERENCE_FOREIGN",
-  "THREAD_REFERENCE_COMPACTED",
   "SUMMARY_DERIVED",
+  "SUMMARY_TRUNCATED",
+  "SUMMARY_STALE_NOT_INJECTED",
   "CAPABILITY_UNSUPPORTED",
   "TOOL_RESULT_TOO_LARGE",
   "ARTIFACT_INCOMPLETE",
   "RESPONSE_TOO_SHORT",
+  "QUOTED_UNRESOLVED",
+  "CONTEXT_TRUNCATED_SUSPECTED",
 ]);
 
 export class AgentKitError extends Error {

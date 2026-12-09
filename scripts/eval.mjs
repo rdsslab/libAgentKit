@@ -213,7 +213,7 @@ async function runCase(casen, { createProvider, model }) {
     }
     const input = { messageId: turnMessageId, text, attachments };
     if (turn.replyToPendingQuestion && context.pendingMessageId) input.replyToMessageId = context.pendingMessageId;
-    if (turn.replyToFirstAssistant && context.firstAssistantMessageId) input.replyToMessageId = context.firstAssistantMessageId;
+    if (turn.quoted) input.quoted = turn.quoted;
     context.turnMessageId = turnMessageId;
 
     const controller = new AbortController();
@@ -243,6 +243,13 @@ async function runCase(casen, { createProvider, model }) {
         context.firstAssistantMessageId = envelope.messageId;
       }
       if (envelope.status === "needs_input") context.pendingMessageId = envelope.messageId;
+    }
+    // Record what the model actually received (for prompt-level checks).
+    const lastCall = provider.calls.at(-1);
+    if (lastCall) {
+      const userTexts = lastCall.messages.filter((m) => m.role === "user").map((m) => m.text);
+      context.lastUserPromptText = userTexts.at(-1) ?? "";
+      context.lastPromptAllText = lastCall.messages.map((m) => m.text ?? "").join("\n");
     }
     const failures = error
       ? [`turn ${index + 1} threw: ${error instanceof AgentKitError ? `${error.code}: ${error.message}` : String(error?.message ?? error)}`]

@@ -1,10 +1,12 @@
-# libAgentKit v0.11.0
+# libAgentKit v1.0.0
 
 **Harness minimalista para agentes de IA locales** — núcleo pequeño con
 contratos versionados, bucle acotado de herramientas, artefactos
-reconstruibles, hilos de conversación y proveedores locales (Ollama nativo y
-API compatible con OpenAI). Agnóstico de canal: Telegram, WhatsApp, CLI o web
-son aplicaciones consumidoras, no dependencias.
+reconstruibles, runtime con cola/dedupe/evicción y proveedores locales (Ollama
+nativo y API compatible con OpenAI). Agnóstico de canal: Telegram, WhatsApp,
+CLI o web son aplicaciones consumidoras, no dependencias. El aislamiento es
+por `scopeId`; no hay hilos internos (el contexto citado viaja efímero en
+`quoted`).
 
 Reconstrucción desde cero de la biblioteca anterior (v0.8.3) siguiendo
 `guide/instrucciones_agente_libAgentKit_desde_cero_v2.md`. Historial del
@@ -46,15 +48,15 @@ import { createOpenAICompatibleProvider } from "@rdsslab/agentkit";
 const provider = createOpenAICompatibleProvider({ baseUrl: "http://host/v1", model: "…", apiKey: "…" });
 ```
 
-## Contrato del resultado (envelope v1)
+## Contrato del resultado (envelope v2)
 
 ```jsonc
 {
-  "version": 1,
+  "version": 2,
   "status": "completed",
-  "conversationId": "conversation-1",
+  "scopeId": "wa:+593999999999",       // frontera de aislamiento (opaca)
   "messageId": "assistant-…",          // estable, referenciable después
-  "inReplyToMessageId": "user-…",      // el mensaje de usuario que disparó la respuesta
+  "inReplyTo": "user-…",               // el mensaje de usuario que disparó la respuesta
   "content": [
     { "type": "text", "text": "…" },
     { "type": "json", "value": { "result": "42" } },
@@ -76,9 +78,15 @@ verificación de checksum (`assembleArtifact`).
 
 ## Lo que trae el núcleo
 
-- **Sesión** con historial acotado, hilos por `replyToMessageId` (recuperación
-  desde el índice acotado, referencias foráneas sin fuga de contenido),
-  compactación manual/automática y estado exportable versionado.
+- **Sesión** con historial acotado, compactación manual/automática con
+  presupuesto derivado del `num_ctx`, citaciones efímeras (`quoted`) y estado
+  exportable versionado (v2).
+- **Runtime** (`createRuntime`): lifecycle por `scopeId`, cola FIFO por scope,
+  semáforo global, idempotencia por `messageId` (incluida tras reinicio vía
+  `recentMessageIds`), TTL/LRU con `onEvict` y `policyFingerprint` (reset
+  limpio si cambia la configuración). Multi-tenant con `createAgentFor(scopeId)`:
+  un agent por conversación (tools y cachés propias, provider compartido).
+  Stores en memoria y en archivos (`createFileStore`, escritura atómica, `0o600`).
 - **Loop acotado** modelo→tool→modelo con límites de rondas/llamadas/tamaño,
   cancelación (`AbortSignal`), permisos por recurso (`allow/deny/ask`) y
   paralelización segura de tools `readOnly`.

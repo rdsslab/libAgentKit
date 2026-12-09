@@ -195,7 +195,6 @@ async function runCase(caseId, { provider, model, searxngUrl, artifactsDir, syst
       envelope = await session.send({
         messageId: `live-u-${caseId}-t${turnCount}`,
         text: FOLLOW_UP_PROMPT,
-        replyToMessageId: envelope.messageId,
       });
     }
 

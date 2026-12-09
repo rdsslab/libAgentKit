@@ -9,12 +9,12 @@ import { AgentKitError } from "../contracts/errors.js";
 import { isValidId } from "./ids.js";
 
 export const STATE_KIND = "agentkit.session-state";
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;
 
 const VALID_ROLES = new Set(["user", "assistant"]);
 
 /** Build the exportable state of a session. */
-export function buildSessionState({ id, conversationId, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage }) {
+export function buildSessionState({ id, conversationId, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage, scopeId = null, policyFingerprint = null, recentMessageIds = null, auditDroppedCount = 0 }) {
   return {
     version: STATE_VERSION,
     kind: STATE_KIND,
@@ -22,6 +22,7 @@ export function buildSessionState({ id, conversationId, system, history, summary
     session: {
       id,
       conversationId,
+      ...(scopeId ?? conversationId ? { scopeId: scopeId ?? conversationId } : {}),
       ...(system != null ? { system } : {}),
       history: history.map(serializeHistoryEntry),
       ...(summary ? { summary } : {}),
@@ -29,18 +30,21 @@ export function buildSessionState({ id, conversationId, system, history, summary
       toolNames: [...toolNames],
       limits: { ...limits },
       ...(sessionUsage ? { sessionUsage } : {}),
+      ...(Array.isArray(recentMessageIds) ? { recentMessageIds: recentMessageIds.slice(-256) } : {}),
+      ...(Number.isInteger(auditDroppedCount) && auditDroppedCount > 0 ? { auditDroppedCount } : {}),
+      ...(policyFingerprint ? { policyFingerprint } : {}),
     },
   };
 }
 
 function serializeHistoryEntry(entry) {
-  // Attachment bytes never leave the process uninvited (§11.2: attachments
-  // become external references under host control).
+  // Attachment bytes never leave the process uninvited. Only metadata persists.
   const attachments = (entry.attachments ?? []).map((a) => ({
     name: a.name,
     mimeType: a.mimeType,
     sizeBytes: a.sizeBytes,
-    omitted: true,
+    ...(typeof a.sha256 === "string" && a.sha256 ? { sha256: a.sha256 } : {}),
+    ...(typeof a.ref === "string" && a.ref ? { ref: a.ref } : {}),
   }));
   const q = Number.isInteger(entry.q) && entry.q >= 0 ? entry.q : 0;
   return {
@@ -48,8 +52,6 @@ function serializeHistoryEntry(entry) {
     role: entry.role,
     text: entry.text ?? "",
     ...(entry.status ? { status: entry.status } : {}),
-    ...(entry.replyToMessageId ? { replyToMessageId: entry.replyToMessageId } : {}),
-    ...(typeof entry.threadId === "string" && entry.threadId.length > 0 ? { threadId: entry.threadId } : {}),
     ...(q > 0 ? { q } : {}),
     ...(entry.at ? { at: entry.at } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -63,7 +65,11 @@ function serializeHistoryEntry(entry) {
 export function parseSessionState(state) {
   if (!state || typeof state !== "object") throw new AgentKitError("STATE_INVALID", "state must be an object");
   if (state.kind !== STATE_KIND) throw new AgentKitError("STATE_INVALID", `state.kind must be "${STATE_KIND}"`);
-  if (state.version !== STATE_VERSION) throw new AgentKitError("STATE_INVALID", `unsupported state version: ${state.version}`);
+  if (state.version !== STATE_VERSION) {
+    // v4: an incompatible state VERSION is not corruption — the host may
+    // discard it and start clean (SESSION_RESET), so it gets its own code.
+    throw new AgentKitError("STATE_INCOMPATIBLE", `unsupported state version: ${state.version} (expected ${STATE_VERSION})`);
+  }
   const session = state.session;
   if (!session || typeof session !== "object") throw new AgentKitError("STATE_INVALID", "state.session is missing");
   if (typeof session.id !== "string" || !isValidId(session.id)) {
@@ -73,11 +79,15 @@ export function parseSessionState(state) {
   return {
     id: session.id,
     conversationId: typeof session.conversationId === "string" ? session.conversationId : session.id,
+    scopeId: typeof session.scopeId === "string" ? session.scopeId : (typeof session.conversationId === "string" ? session.conversationId : session.id),
     system: typeof session.system === "string" ? session.system : null,
     history,
     summary: session.summary ?? null,
     pendingQuestion: session.pendingQuestion ?? null,
     toolNames: Array.isArray(session.toolNames) ? session.toolNames : [],
+    policyFingerprint: typeof session.policyFingerprint === "string" ? session.policyFingerprint : null,
+    recentMessageIds: Array.isArray(session.recentMessageIds) ? session.recentMessageIds.filter((x) => typeof x === "string") : [],
+    auditDroppedCount: Number.isInteger(session.auditDroppedCount) ? session.auditDroppedCount : 0,
   };
 }
 
@@ -120,8 +130,6 @@ export function validateHistoryEntries(entries) {
       messageId,
       role: entry.role,
       text: entry.text,
-      replyToMessageId: typeof entry.replyToMessageId === "string" ? entry.replyToMessageId : null,
-      threadId: typeof entry.threadId === "string" && entry.threadId.length > 0 ? entry.threadId : null,
       q,
       at: typeof entry.at === "string" ? entry.at : null,
       attachments: Array.isArray(entry.attachments) ? entry.attachments : [],

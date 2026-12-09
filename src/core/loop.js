@@ -29,8 +29,9 @@ const RETRYABLE = new Set(["PROVIDER_UNAVAILABLE", "PROVIDER_TIMEOUT"]);
  *   error: AgentKitError|null, askUser: object|null, messages: Array
  * }>}
  */
-export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null, session = null }) {
+export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null, session = null, numCtx = null, toolContext = null }) {
   const toolExecutions = [];
+  const warnings = [];
   let rounds = 0;
   let calls = 0;
   let lastUsage = null;
@@ -38,17 +39,36 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
   let error = null;
   // Mutable session-level tool-call counter shared with AgentSession (ref { value }).
   const sessionToolCalls = session && session.toolCalls ? session.toolCalls : { value: 0 };
+  const turnToolMessageIndexes = [];
+  const maxTurnToolChars = Number.isInteger(limits.maxTurnToolChars) ? limits.maxTurnToolChars : null;
+  const pruneTurnToolMessages = () => {
+    if (!maxTurnToolChars) return;
+    let total = 0;
+    for (const idx of turnToolMessageIndexes) total += (messages[idx]?.text ?? "").length;
+    if (total <= maxTurnToolChars) return;
+    for (const idx of turnToolMessageIndexes) {
+      if (total <= maxTurnToolChars) break;
+      const msg = messages[idx];
+      if (!msg || msg._prunedToolResult) continue;
+      const originalLen = (msg.text ?? "").length;
+      const marker = `[resultado antiguo descargado — vuelve a llamar la tool si lo necesitas]`;
+      if (originalLen <= marker.length) continue;
+      msg.text = marker;
+      msg._prunedToolResult = true;
+      total -= (originalLen - marker.length);
+    }
+  };
 
   while (true) {
     if (signal?.aborted) {
-      return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages };
+      return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings };
     }
     let response;
     try {
       response = await chatWithRetry({ provider, messages, registry, limits, signal, emit, round: rounds });
     } catch (caught) {
       if (caught instanceof AgentKitError && caught.code === "PROVIDER_CANCELLED") {
-        return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages };
+        return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings };
       }
       return {
         outcome: "provider_error",
@@ -61,16 +81,23 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
           : new AgentKitError("PROVIDER_UNAVAILABLE", boundText(caught?.message ?? "provider failure", 300)),
         askUser: null,
         messages,
+        warnings,
       };
     }
     lastUsage = response.usage ?? lastUsage;
+    if (Number.isInteger(numCtx) && numCtx > 0 && Number.isFinite(lastUsage?.inputTokens)) {
+      const ratio = lastUsage.inputTokens / numCtx;
+      if (ratio >= 0.95 && !warnings.some((w) => w.code === "CONTEXT_TRUNCATED_SUSPECTED")) {
+        warnings.push({ code: "CONTEXT_TRUNCATED_SUSPECTED", message: `prompt used ~${lastUsage.inputTokens} tokens of ${numCtx} context window`, details: { inputTokens: lastUsage.inputTokens, numCtx, ratio: Number(ratio.toFixed(3)) } });
+      }
+    }
     const text = response.text ?? "";
     const toolCalls = response.toolCalls ?? [];
 
     if (toolCalls.length === 0) {
       messages.push({ role: "assistant", text });
       const outcome = rounds >= limits.maxToolRounds ? "rounds_exhausted" : "response";
-      return { outcome, text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages };
+      return { outcome, text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings };
     }
 
     rounds += 1;
@@ -127,7 +154,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
 
     if (parallel) {
       emit("tool.batch_parallel", { count: executable.length });
-      const settled = await Promise.allSettled(executable.map((entry) => runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal }, limits, { turnTimeoutMs: limits.timeoutMs })));
+      const settled = await Promise.allSettled(executable.map((entry) => runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal, ...(toolContext ?? {}) }, limits, { turnTimeoutMs: limits.timeoutMs })));
       settled.forEach((result, index) => {
         const entry = executable[index];
         if (result.status === "fulfilled") {
@@ -149,7 +176,8 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     let askedNow = false;
     for (const entry of entries) {
       if (entry.kind === "rejection") {
-        pushRejection(toolExecutions, messages, { callId: entry.callId, tool: entry.toolName, rounds, code: entry.code, message: entry.message, emit });
+        pushRejection(toolExecutions, messages, { callId: entry.callId, tool: entry.toolName, rounds, code: entry.code, message: entry.message, emit, turnToolMessageIndexes });
+        pruneTurnToolMessages();
         continue;
       }
       let execution;
@@ -157,7 +185,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         execution = outcomes.get(entry.callId);
       } else {
         try {
-          execution = await runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal }, limits, { turnTimeoutMs: limits.timeoutMs });
+          execution = await runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal, ...(toolContext ?? {}) }, limits, { turnTimeoutMs: limits.timeoutMs });
         } catch (caught) {
           if (caught instanceof AskUserSignal) {
             askUser = caught.args;
@@ -172,9 +200,11 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       }
 
       if (!execution.ok) {
-        toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: false, error: execution.error.toJSON(), durationMs: execution.durationMs ?? 0, resultBytes: 0 });
+        toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: false, error: execution.error.toJSON(), durationMs: execution.durationMs ?? 0, resultBytes: 0, truncated: false });
         emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: false, code: execution.error.code });
         messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: `Error ${execution.error.code}: ${execution.error.message}` });
+        turnToolMessageIndexes.push(messages.length - 1);
+        pruneTurnToolMessages();
         continue;
       }
       if (execution.format === "artifact") {
@@ -187,9 +217,11 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         }, { limits });
         artifactsOut?.push({ descriptor, bytes: execution.value?.bytes ?? execution.value?.data });
         const confirmation = `artifact created (not delivered): id=${descriptor.id} filename=${descriptor.filename} mimeType=${descriptor.mimeType} sizeBytes=${descriptor.sizeBytes} sha256=${descriptor.checksum.value}`;
-        toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: true, error: null, durationMs: execution.durationMs, resultBytes: descriptor.sizeBytes });
+        toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: true, error: null, durationMs: execution.durationMs, resultBytes: descriptor.sizeBytes, truncated: false });
         emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs });
         messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: confirmation });
+        turnToolMessageIndexes.push(messages.length - 1);
+        pruneTurnToolMessages();
         continue;
       }
       toolExecutions.push({
@@ -200,6 +232,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         error: null,
         durationMs: execution.durationMs,
         resultBytes: execution.resultBytes,
+        truncated: Boolean(execution.truncated),
       });
       if (execution.format === "json") {
         // D-12: tool-declared structured output reaches the consumer as a real
@@ -208,24 +241,27 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       }
       emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs, resultBytes: execution.resultBytes });
       messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: execution.modelText });
+      turnToolMessageIndexes.push(messages.length - 1);
+      pruneTurnToolMessages();
     }
 
     if (askedNow) {
-      return { outcome: "ask_user", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser, messages };
+      return { outcome: "ask_user", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser, messages, warnings };
     }
     if (rounds >= limits.maxToolRounds) {
       // D-08: the model gets NO extra round after the limit — its last text
       // stands and the session marks the partial result with a warning.
-      return { outcome: "rounds_exhausted", text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages };
+      return { outcome: "rounds_exhausted", text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings };
     }
   }
 }
 
 /** Structured rejection: recorded, evented and fed back to the model. */
-function pushRejection(toolExecutions, messages, { callId, tool, rounds, code, message, emit = () => {} }) {
-  toolExecutions.push({ callId, tool, round: rounds, ok: false, error: { code, message: boundText(message, 300) }, durationMs: 0, resultBytes: 0 });
+function pushRejection(toolExecutions, messages, { callId, tool, rounds, code, message, emit = () => {}, turnToolMessageIndexes = null }) {
+  toolExecutions.push({ callId, tool, round: rounds, ok: false, error: { code, message: boundText(message, 300) }, durationMs: 0, resultBytes: 0, truncated: false });
   emit?.(EVENT_TYPES.TOOL_REJECTED, { callId, tool, code });
   messages.push({ role: "tool", name: tool, toolCallId: callId, text: `Error ${code}: ${boundText(message, 300)}` });
+  if (turnToolMessageIndexes) turnToolMessageIndexes.push(messages.length - 1);
 }
 
 /** Provider call with the D-09 retry policy: network-class failures only. */
