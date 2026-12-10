@@ -147,6 +147,42 @@ test("runtime: a transient store.load failure does not poison the scope", async 
   assert.equal((await runtime.stats()).scopes, 1);
 });
 
+test("runtime: semaphore never admits more than maxConcurrent turns (B7)", async () => {
+  let inFlight = 0;
+  let maxObserved = 0;
+  const provider = createFakeProvider({
+    script: [
+      async () => {
+        inFlight += 1;
+        maxObserved = Math.max(maxObserved, inFlight);
+        await new Promise((r) => setTimeout(r, 4));
+        inFlight -= 1;
+        return { text: "ok" };
+      },
+    ],
+  });
+  const runtime = createRuntime({ provider, queue: { maxConcurrent: 1, maxDepthPerScope: 8 } });
+  let maxActive = 0;
+  let sampling = true;
+  const sampler = (async () => {
+    while (sampling) {
+      const stats = await runtime.stats();
+      maxActive = Math.max(maxActive, stats.active);
+      await new Promise((r) => setTimeout(r, 1));
+    }
+  })();
+  const sends = [];
+  for (let i = 0; i < 12; i += 1) {
+    sends.push(runtime.send({ scopeId: `s${i % 4}`, messageId: `m${i}`, text: `t${i}` }));
+  }
+  await Promise.all(sends);
+  sampling = false;
+  await sampler;
+  assert.equal(maxObserved, 1, `el provider vio ${maxObserved} turnos simultáneos`);
+  assert.ok(maxActive <= 1, `stats().active llegó a ${maxActive}`);
+  assert.equal((await runtime.stats()).active, 0);
+});
+
 test("runtime: invalid scopeId is rejected", async () => {
   const provider = createFakeProvider({ script: [{ text: "ok" }] });
   const runtime = createRuntime({ provider });

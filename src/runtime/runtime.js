@@ -108,19 +108,22 @@ export function createRuntime({
     try { fn({ type, at: new Date().toISOString(), ...data }); } catch { /* host listener errors ignored */ }
   }
 
+  // Invariante: `active` = turnos ejecutándose + slots ya transferidos a un
+  // waiter despertado. `releaseGlobal` NO decrementa cuando hay waiter: le
+  // transfiere el slot, así nadie puede colarse en el hueco entre despertar e
+  // incrementar (antes se admitía maxConcurrent + 1).
   async function acquireGlobal() {
     if (active < q.maxConcurrent) {
       active += 1;
       return;
     }
     await new Promise((resolve) => waiters.push(resolve));
-    active += 1;
   }
 
   function releaseGlobal() {
-    active = Math.max(0, active - 1);
     const next = waiters.shift();
-    if (next) next();
+    if (next) { next(); return; } // el waiter hereda el slot
+    active = Math.max(0, active - 1);
   }
 
   function makeEntry(scopeId, loaded, { reset = false, spec = null } = {}) {
