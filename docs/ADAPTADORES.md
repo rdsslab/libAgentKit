@@ -41,13 +41,15 @@ El núcleo de `libAgentKit` es agnóstico de canal. Cada adaptador traduce un ca
 - No persistir bytes de adjuntos en estado.
 - Aplicar rate limit por persona en `hooks.onTurnStart({ scopeId, actorId })` (cuotas del núcleo son por sesión).
 
-## Ciclo de vida (`life` / `lifecycle`)
+## Ciclo de vida (`lifecycle`)
 
-El runtime aplica evicción y retención según la configuración `life` que se pasa a `createRuntime()`. Los campos más importantes para el adaptador son:
+El runtime aplica evicción y retención según `options.lifecycle` de `createRuntime()`; el parámetro público es
+`lifecycle` (pasar `life` no tiene efecto). Detalle completo en `CAMPOS_SESION.md` §Ciclo de vida. Lo que importa en un
+adaptador:
 
 - **`retention`** (por defecto `"keep"`): la evicción TTL/LRU solo libera memoria y conserva el estado persistido. Si se pone `"none"`, además borra el estado del store. Esto afecta al tamaño del disco en bots de larga vida.
-- **`sweep`** (`"lazy"` o `"timer"`): `"lazy"` requiere llamar manualmente a `runtime.sweepNow()`. `"timer"` programa un `setInterval` de 60 s con `.unref()`; si se usa, el adaptador debe saber que `runtime.close()` limpia ese intervalo, de modo que el proceso no quede con timers huérfanos.
-- **`maxSessions`** y **`idleTtlMs`**: `maxSessions` limita sesiones concurrentes (se eviccionan por LRU el exceso). `idleTtlMs` (predeterminado 30 min) hace que sesiones inactivas viejas sean eviccionadas durante el barrido.
+- **`sweep`** (`"lazy"` por defecto, o `"timer"`): con `"lazy"` el barrido corre al inicio de cada turno, así que no hace falta cron ni llamar a `sweepNow()`. `"timer"` añade un `setInterval` de 60 s con `.unref()` que barre aunque no entre tráfico; `runtime.close()` lo limpia solo.
+- **`maxSessions`** y **`idleTtlMs`**: `maxSessions` es el tamaño de la caché en memoria de sesiones (la concurrencia la fija `queue.maxConcurrent`); al superarse se desaloja por LRU. `idleTtlMs` (30 min por defecto) desaloja por TTL las sesiones sin actividad durante el barrido.
 - **`close()`**: debe llamarse en `SIGTERM` o apagado para volcar el estado pendiente (`persist`) y limpiar el intervalo de sweep si está activo. Cerrar sin persistir deja los scopes en estado inconsistente.
 
 Estos campos no forman parte del contrato de `envelope`, pero son críticos para el correcto funcionamiento de un bot en producción, especialmente el modo `"timer"` y el `retention`.

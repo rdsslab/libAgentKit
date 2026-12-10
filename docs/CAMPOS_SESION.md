@@ -85,17 +85,19 @@ Campos eliminados en 1.0 del historial y del envelope: `replyToMessageId` y `thr
 - `CONTEXT_TRUNCATED_SUSPECTED` (warning): prompt cerca del `num_ctx`.
 - `QUOTED_UNRESOLVED` (warning): cita recibida pero no usable.
 
-## Ciclo de vida (`life` / `lifecycle`)
+## Ciclo de vida (`lifecycle`)
 
-El runtime aplica evicción y retención según la configuración `life` (o `lifecycle`) que se pasa a `createRuntime()`. Las opciones son:
+El runtime aplica evicción y retención según `options.lifecycle` de `createRuntime()` (internamente, `life`). El nombre
+público es solo `lifecycle`: pasar `life` no tiene efecto y no produce ningún aviso. Las opciones son:
 
 | Campo | Tipo | Por defecto | Comportamiento |
 |------|------|-------------|----------------|
 | `retention` | `"keep"` \| `"none"` | `"keep"` | `"keep"`: la evicción TTL/LRU solo libera memoria, conserva el estado persistido. `"none"`: además borra el estado persistido del store. |
-| `sweep` | `"lazy"` \| `"timer"` | `"lazy"` | `"lazy"`: barrido bajo petición mediante `sweepNow()`. `"timer"`: programa un `setInterval` de 60 s con `.unref()` para barrido periódico. Quien configure `"timer"` debe asegurar que `close()` limpia el intervalo (ver `close()`). |
-| `maxSessions` | número entero > 0 | `200` | Máximo de sesiones concurrentes. Cuando se supera, el barrido LRU evicce las sesiones menos recientes. |
+| `sweep` | `"lazy"` \| `"timer"` | `"lazy"` | `"lazy"`: el barrido (TTL + LRU) corre al inicio de cada turno, dentro de la cola del scope; no hace falta cron ni llamar a `sweepNow()`. `"timer"`: además programa un `setInterval` de 60 s con `.unref()` que barre aunque no entre tráfico. `close()` limpia ese intervalo automáticamente. `sweepNow()` fuerza un barrido en cualquier modo. |
+| `maxSessions` | número entero > 0 | `200` | Tamaño máximo de la **caché en memoria** de sesiones (no confundir con concurrencia: eso es `queue.maxConcurrent`). Al superarse, el barrido LRU desaloja las sesiones con `updatedAt` más antiguo. |
 | `idleTtlMs` | número entero ≥ 0 | `30 * 60_000` (30 min) | Si es finito y > 0, las sesiones inactivas más viejas que este intervalo son eviccionadas por TTL durante el barrido. |
-| `durableWrites` | `boolean` | `false` | Si es `true`, `atomicWrite` hace fsync del archivo y del directorio antes del `rename`, para sobrevivir a cortes de energía. Por defecto (falso) es atómico solo ante crashes del proceso. |
+
+`durableWrites` **no** es una opción de `lifecycle`: pertenece al store, ver §Store de ficheros.
 
 ### `close()` — cierre de runtime
 
@@ -107,6 +109,9 @@ El runtime aplica evicción y retención según la configuración `life` (o `lif
 4. Limpia `scopes.clear()` al finalizar.
 5. Es seguro llamar `close()` varias veces sin excepción.
 
+Un turno que ya estuviera en vuelo al llamar a `close()` **no se cancela**: termina y persiste su estado después del
+cierre. Si necesitas que no queden escrituras posteriores, espera a que `send()` resuelva antes de cerrar.
+
 **Importante para adaptadores**: ante `SIGTERM` o intención de apagado, el adaptador debe llamar a `runtime.close()` para volcar el estado pendiente antes de que el proceso termine. Cerrar sin persistir deja los scopes en estado inconsistente.
 
 ### `__debug` — solo para depuración
@@ -117,3 +122,25 @@ El runtime aplica evicción y retención según la configuración `life` (o `lif
 | `__debug.pendingLoads()` | Devuelve el `Map` de cargas pendientes. |
 
 Estos campos **no forman parte del contrato público** y pueden cambiar entre versiones.
+
+## Store de ficheros (`createFileStore`)
+
+`createFileStore({ dir, mode?, durableWrites? })` guarda cada scope en `<sha256(scopeId)>.json` dentro de `dir` (el
+`scopeId` nunca aparece en claro en el nombre del fichero).
+
+| Campo | Tipo | Por defecto | Comportamiento |
+|------|------|-------------|----------------|
+| `dir` | string | — (obligatorio) | Directorio de trabajo; se crea con `mode 0o700` si no existe. |
+| `mode` | número | `0o600` | Permisos de cada fichero de estado. |
+| `durableWrites` | boolean | `false` | Con `true`, `atomicWrite` hace `fsync` del fichero y del directorio antes del `rename`: sobrevive a un corte de energía. Por defecto es atómico ante *crashes* del proceso, no ante pérdida de energía. **No** es una opción de `lifecycle`. |
+
+### Índice y `list()`
+
+`list()` no recorre el directorio: lee un sidecar `_index.json` que actualizan `save()` y `delete()`. Es O(1) en vez de
+leer y parsear cada `.json`, a cambio de una restricción que conviene tener presente:
+
+- El directorio es de **un solo escritor**. Si otro proceso añade o borra `.json` por su cuenta, el índice no lo refleja:
+  un fichero borrado sigue apareciendo en `list()` (entrada fantasma) y uno añadido no aparece.
+- `store.rebuildIndex()` reconstruye el índice desde el directorio **y lo persiste**. Es lo que hay que llamar tras
+  restaurar un backup o tocar los ficheros a mano.
+- Si `_index.json` falta o está corrupto, `list()` lo reconstruye solo en la siguiente llamada.

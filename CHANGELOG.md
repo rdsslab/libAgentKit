@@ -19,6 +19,16 @@ Cierra las tres regresiones declaradas como abiertas en 1.0.3. Sin cambios de co
 - 4 tests de regresión: aislamiento de `close()` entre runtimes, `sweep: "timer"` con LRU, `close()` que detiene el
   intervalo y `rebuildIndex()` reparando `list()`. Los tres primeros fallan sin estos cambios.
 
+### Docs
+- `CAMPOS_SESION.md`: sección de ciclo de vida (`retention`, `sweep`, `maxSessions`, `idleTtlMs`) y de `close()` con sus
+  cinco pasos; `__debug` marcado como no-contrato; nueva sección del store de ficheros (`dir`, `mode`, `durableWrites`,
+  sidecar `_index.json`, `rebuildIndex()` y la restricción de un solo escritor).
+- Se corrige el catálogo: el dedupe persistente vive en `state.session.recentMessageIds`, no en `state.__runtime` (que se
+  eliminó en 1.0.1). Seguir el doc anterior hacía perder el dedupe tras reiniciar y duplicaba la respuesta al usuario.
+- `durableWrites` sale de la tabla de `lifecycle` (es opción de `createFileStore`); `sweep: "lazy"` ya no se describe como
+  manual (barre en cada `send()`); `maxSessions` deja de llamarse «concurrente» (es tamaño de caché).
+- `ADAPTADORES.md`: `life` deja de aparecer como nombre público (solo `lifecycle`) y se corrigen `sweep` y `maxSessions`.
+
 ### Changed
 - `package.json` a **1.0.4** y `package-lock.json` sincronizado (se había quedado en 1.0.2).
 - En `[1.0.3]`, las entradas de «Known issues» pasan a marcarse como resueltas en 1.0.4.
