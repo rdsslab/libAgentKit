@@ -102,6 +102,12 @@ export class AgentSession {
       this.#pendingQuestion = parsed.pendingQuestion;
       if (parsed.system) this.#system = parsed.system;
       if (parsed.scopeId) this.#scopeId = parsed.scopeId;
+      // Las cuotas por sesión sobreviven a export/import: si no, esperar el TTL
+      // bastaría para resetear el límite anti-abuso. `wallClockMs` no se
+      // restaura porque mide la vida de este proceso, no el trabajo acumulado.
+      this.#turnsThisSession = parsed.sessionUsage?.turns ?? 0;
+      this.#toolCallsThisSession = { value: parsed.sessionUsage?.toolCalls ?? 0 };
+      this.#auditDroppedCount = parsed.auditDroppedCount ?? 0;
     } else {
       this.#history = history ? validateHistoryEntries(history) : [];
       this.#summary = summary ?? null;

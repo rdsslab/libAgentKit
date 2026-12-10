@@ -86,6 +86,20 @@ export function parseSessionState(state) {
     policyFingerprint: typeof session.policyFingerprint === "string" ? session.policyFingerprint : null,
     recentMessageIds: Array.isArray(session.recentMessageIds) ? session.recentMessageIds.filter((x) => typeof x === "string") : [],
     auditDroppedCount: Number.isInteger(session.auditDroppedCount) ? session.auditDroppedCount : 0,
+    sessionUsage: parseSessionUsage(session.sessionUsage),
+  };
+}
+
+/**
+ * Cuotas operativas de la sesión (Paso 3). `wallClockMs` se ignora a propósito:
+ * mide la vida del proceso, no el trabajo acumulado, y restaurarlo podría
+ * caducar una sesión recién abierta.
+ */
+function parseSessionUsage(raw) {
+  const usage = raw && typeof raw === "object" ? raw : {};
+  return {
+    turns: Number.isInteger(usage.turns) && usage.turns >= 0 ? usage.turns : 0,
+    toolCalls: Number.isInteger(usage.toolCalls) && usage.toolCalls >= 0 ? usage.toolCalls : 0,
   };
 }
 

@@ -252,6 +252,30 @@ test("session: audit pruning reports AUDIT_TRUNCATED instead of dropping silentl
   assert.equal(session.exportState().session.auditDroppedCount, 2);
 });
 
+test("session: sessionUsage y auditDroppedCount sobreviven a export/import (B14)", async () => {
+  const { agent } = buildAgent(
+    [{ text: "r1" }, { text: "r2" }],
+    { agent: { limits: { maxTurnsPerSession: 2, maxAuditMessages: 1 } } },
+  );
+  const session = agent.createSession({ id: "s-b14" });
+  await session.send({ messageId: "u-1", text: "uno" });
+  await session.send({ messageId: "u-2", text: "dos" });
+  for (let i = 1; i <= 2; i += 1) session.markMessage(`u-${i}`, { q: 1 });
+  const state = session.exportState();
+  assert.equal(state.session.sessionUsage.turns, 2);
+  assert.equal(state.session.auditDroppedCount, 1);
+
+  const restored = agent.createSession({ state });
+  assert.equal(restored.exportState().session.sessionUsage.turns, 2);
+  assert.equal(restored.exportState().session.auditDroppedCount, 1);
+
+  // La cuota restaurada se agota: el turno siguiente falla antes del provider.
+  const blocked = await restored.send({ messageId: "u-3", text: "tres" });
+  assert.equal(blocked.status, "failed");
+  assert.equal(blocked.error.code, "SESSION_LIMIT_TURNS");
+  assert.equal(restored.exportState().session.sessionUsage.turns, 3);
+});
+
 test("session: artifact response does not warn RESPONSE_TOO_SHORT even with short text", async () => {
   const artifactTool = defineTool({
     name: "make_file",
