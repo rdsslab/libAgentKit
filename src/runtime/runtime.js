@@ -376,6 +376,9 @@ export function createRuntime({
       };
     },
 
-    _scopes: scopes,
+    __debug: {
+      scopes: () => scopes,
+      pendingLoads: () => pendingLoads,
+    },
   };
 }
