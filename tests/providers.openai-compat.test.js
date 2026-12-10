@@ -125,3 +125,26 @@ test("openai-compatible: aborting the request surfaces cancellation", async () =
     hung.close();
   }
 });
+
+test("openai-compatible: refreshCapabilities resolves instead of throwing (ReferenceError regression)", async () => {
+  // El proveedor no tiene introspección estándar: refrescar no puede detectar
+  // nada, pero DEBE resolver con las mismas capacidades. Antes lanzaba
+  // "ReferenceError: capabilities is not defined" (desde v0.9.0).
+  const provider = createOpenAICompatibleProvider({ baseUrl: "http://127.0.0.1:9/v1", model: "fake" });
+  const declared = provider.capabilities();
+  const refreshed = await provider.refreshCapabilities();
+  assert.deepEqual(refreshed, declared);
+  assert.equal(refreshed.contextWindow.value, null);
+  assert.equal(refreshed.vision.value, "unknown");
+
+  // Un host que declare capacidades las conserva tras refrescar.
+  const withHost = createOpenAICompatibleProvider({
+    baseUrl: "http://127.0.0.1:9/v1",
+    model: "fake",
+    capabilities: { contextWindow: 8192, vision: true, toolCalling: true },
+  });
+  const afterRefresh = await withHost.refreshCapabilities();
+  assert.equal(afterRefresh.contextWindow.value, 8192);
+  assert.equal(afterRefresh.vision.value, "supported");
+  assert.equal(afterRefresh.toolCalling.value, "supported");
+});

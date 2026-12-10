@@ -30,15 +30,20 @@ export function createOpenAICompatibleProvider({
   const declared = { vision: "unknown", toolCalling: "unknown", contextWindow: null };
   const requestHeaders = { ...headers };
   if (apiKey) requestHeaders.authorization = `Bearer ${apiKey}`;
+  // Referencia real a la función (antes `refreshCapabilities` llamaba a un
+  // identificador `capabilities` que no existía y lanzaba ReferenceError).
+  const capabilitiesOf = () => mergeCapabilities({ declared, detected: null, hostOverride });
 
   return {
     id: "openai-compatible",
     model,
     baseUrl,
     capabilities() {
-      return mergeCapabilities({ declared, detected: null, hostOverride });
+      return capabilitiesOf();
     },
-    refreshCapabilities: async () => capabilities(),
+    // Sin introspección estándar no hay nada que detectar: refrescar devuelve
+    // las mismas capacidades (unknown salvo override del host), sin lanzar.
+    refreshCapabilities: async () => capabilitiesOf(),
 
     async chat({ messages, tools, signal, timeoutMs = DEFAULT_TIMEOUT_MS }) {
       const body = {
