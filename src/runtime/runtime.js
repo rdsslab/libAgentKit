@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { createAgent } from "../core/session.js";
 import { AgentKitError } from "../contracts/errors.js";
 import { EVENT_TYPES } from "../contracts/events.js";
+import { createEnvelope, addWarning, STATUS } from "../contracts/envelope.js";
+import { generateId } from "../core/ids.js";
 import { createMemoryStore } from "./store-memory.js";
 
 const DEFAULT_QUEUE = Object.freeze({ maxConcurrent: 1, maxDepthPerScope: 8, onBusy: "queue" });
@@ -242,24 +244,19 @@ export function createRuntime({
 
   function duplicateResult(entry, scopeId, messageId) {
     const cached = entry.recentEnvelopes.get(messageId);
-    if (cached) return { envelope: cached, deduped: true, scopeId };
-    const err = new AgentKitError("INPUT_DUPLICATE_MESSAGE", `messageId "${messageId}" was already processed for this scope`);
-    return {
-      envelope: {
-        version: 2,
-        status: "failed",
-        scopeId,
-        messageId: `duplicate:${messageId}`,
-        inReplyTo: messageId,
-        content: [],
-        toolExecutions: [],
-        warnings: [],
-        usage: null,
-        error: err.toJSON(),
-      },
-      deduped: true,
+    if (cached) return { envelope: cached, deduped: true, replayable: true, scopeId };
+
+    // Sin envelope guardado (reinicio, o id más antiguo que el ring de 8):
+    // NO es un fallo. Es "no hay nada nuevo que entregar"; el adaptador no-op.
+    const envelope = createEnvelope({
+      status: STATUS.CANCELLED, // "no se ejecutó trabajo; no hay respuesta nueva"
       scopeId,
-    };
+      messageId: generateId("assistant"),
+      inReplyTo: messageId,
+    });
+    addWarning(envelope, "DUPLICATE_SUPPRESSED",
+      "messageId was already processed; no new work was performed");
+    return { envelope, deduped: true, replayable: false, scopeId };
   }
 
   async function runSend(scopeId, input) {
@@ -291,7 +288,7 @@ export function createRuntime({
       });
       rememberEnvelope(entry, messageId, envelope);
       await persist(scopeId, entry);
-      return { envelope, deduped: false, scopeId };
+      return { envelope, deduped: false, replayable: true, scopeId };
     } finally {
       releaseGlobal();
     }

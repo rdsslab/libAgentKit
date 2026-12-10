@@ -51,8 +51,11 @@ test("runtime: same messageId does not duplicate turn (hot dedupe)", async () =>
   const r2 = await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
   assert.equal(calls, 1);
   assert.equal(r1.deduped, false);
+  assert.equal(r1.replayable, true);
   assert.equal(r2.deduped, true);
+  assert.equal(r2.replayable, true);
   assert.equal(r2.envelope.messageId, r1.envelope.messageId);
+  assert.deepEqual(r2.envelope, r1.envelope); // el replay es idéntico al original
   const session = await runtime.getSession("s1");
   assert.equal(session.exportState().session.history.length, 2);
 });
@@ -71,7 +74,12 @@ test("runtime: dedupe survives restart when recent ids are persisted", async () 
   const out = await r2.send({ scopeId: "s1", messageId: "m1", text: "hola" });
   assert.equal(calls, 1);
   assert.equal(out.deduped, true);
-  assert.equal(out.envelope.error.code, "INPUT_DUPLICATE_MESSAGE");
+  assert.equal(out.replayable, false);
+  assert.equal(out.envelope.status, "cancelled");
+  assert.ok(out.envelope.warnings.some((w) => w.code === "DUPLICATE_SUPPRESSED"));
+  assert.notEqual(out.envelope.status, "failed");
+  const session = await r2.getSession("s1");
+  assert.equal(session.exportState().session.history.length, 2, "el reintento no crece el historial");
 });
 
 test("runtime: maxDepthPerScope rejects when queue is full", async () => {
