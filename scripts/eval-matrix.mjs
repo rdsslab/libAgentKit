@@ -259,15 +259,22 @@ const ranked = results.filter((e) => e.totals).sort((a, b) => (b.totals.passRate
 // El passRate solo es comparable si todos ejecutaron el mismo número de casos:
 // con 9 casos (SearXNG apagado) y 11 (encendido) el ranking es ficción.
 const executedCounts = [...new Set(ranked.map((e) => e.totals.cases ?? 0))];
-if (executedCounts.length > 1) {
-  lines.push(`- **passRate no comparable entre modelos**: ejecutaron ${executedCounts.join(" o ")} casos según el entorno (faltan SearXNG/STT/ffmpeg o el modelo no soporta visión). Compara caso a caso, no el total.`);
+const comparable = executedCounts.length <= 1;
+if (!comparable) {
+  lines.push(`- **passRate no comparable entre modelos**: ejecutaron ${executedCounts.join(" o ")} casos según el entorno (faltan SearXNG/STT/ffmpeg o el modelo no soporta visión). No se rankea por passRate: compara caso a caso.`);
 }
-if (ranked.length > 0) {
+// Rankear por passRate con denominadores distintos es ficción: si no son
+// comparables, solo se publican tokens y latencia (que no dependen del número
+// de casos ejecutados en la misma medida) y el resto queda como dato por caso.
+if (ranked.length > 0 && comparable) {
   lines.push(`- Mejor passRate: **${ranked[0].model}** (${((ranked[0].totals.passRate ?? 0) * 100).toFixed(1)}%).`);
   const cheapest = [...ranked].sort((a, b) => (a.totals.tokens?.input ?? 0) - (b.totals.tokens?.input ?? 0))[0];
   lines.push(`- Menos tokens de entrada: **${cheapest.model}** (${cheapest.totals.tokens?.input ?? 0}).`);
   const fastest = [...ranked].sort((a, b) => (a.totals.p95Ms ?? 0) - (b.totals.p95Ms ?? 0))[0];
   lines.push(`- p95 más bajo: **${fastest.model}** (${fastest.totals.p95Ms ?? "-"} ms).`);
+} else if (ranked.length > 0) {
+  const fastest = [...ranked].sort((a, b) => (a.totals.p95Ms ?? 0) - (b.totals.p95Ms ?? 0))[0];
+  lines.push(`- p95 más bajo (comparable, no depende del denominador): **${fastest.model}** (${fastest.totals.p95Ms ?? "-"} ms).`);
 }
 const broken = results.filter((entry) => entry.status === "error" || entry.status === "unavailable");
 if (broken.length > 0) {
