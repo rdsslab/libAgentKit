@@ -126,6 +126,19 @@ test("runtime: maxConcurrent=1 does not overlap generations across scopes", asyn
   assert.deepEqual(events, ["start:uno", "end:uno", "start:dos", "end:dos"]);
 });
 
+test("runtime: a transient store.load failure does not poison the scope", async () => {
+  let failures = 1;
+  const store = {
+    async load() { if (failures-- > 0) throw new Error("disk down"); return null; },
+    async save() {}, async delete() {}, async list() { return []; },
+  };
+  const runtime = createRuntime({ provider: createFakeProvider({ script: [{ text: "ok" }] }), store });
+  await assert.rejects(() => runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" }));
+  const { envelope } = await runtime.send({ scopeId: "s1", messageId: "m2", text: "hola otra vez" });
+  assert.equal(envelope.status, "completed");
+  assert.equal((await runtime.stats()).scopes, 1);
+});
+
 test("runtime: invalid scopeId is rejected", async () => {
   const provider = createFakeProvider({ script: [{ text: "ok" }] });
   const runtime = createRuntime({ provider });

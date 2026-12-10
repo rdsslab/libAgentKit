@@ -156,13 +156,15 @@ export function createRuntime({
       }
       const entry = makeEntry(scopeId, loaded, { reset, spec });
       scopes.set(scopeId, entry);
-      pendingLoads.delete(scopeId);
       if (reset) {
         // persist clean state so incompatible old state is not reused
         await persist(scopeId, entry);
       }
       return entry;
-    })();
+    })().finally(() => {
+      // Éxito o fallo: la próxima llamada debe volver a intentar la carga.
+      pendingLoads.delete(scopeId);
+    });
     pendingLoads.set(scopeId, loadPromise);
     return loadPromise;
   }
