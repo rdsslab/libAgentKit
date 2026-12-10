@@ -87,6 +87,21 @@ test("executeTool: text results are truncated to maxToolResultBytes", async () =
   assert.ok(result.modelText.includes("[truncated]"));
 });
 
+test("executeTool: char and byte limits apply independently and keep UTF-8 valid (B10)", async () => {
+  const multibyte = defineTool({
+    name: "multibyte",
+    description: "returns multibyte text",
+    parameters: { type: "object" },
+    handler: async () => "ñ".repeat(100_000),
+  });
+  const result = await executeTool(multibyte, {}, {}, { maxToolResultChars: 1000, maxToolResultBytes: 1500 });
+  assert.equal(result.ok, true);
+  assert.equal(result.truncated, true);
+  assert.ok(result.modelText.length <= 1000, `chars=${result.modelText.length}`);
+  assert.ok(Buffer.byteLength(result.modelText, "utf8") <= 1500, `bytes=${Buffer.byteLength(result.modelText, "utf8")}`);
+  assert.ok(!result.modelText.includes("\uFFFD"), "el recorte por bytes no debe romper caracteres");
+});
+
 test("ask_user: raises the control-flow signal, never calls out", async () => {
   const tool = createAskUserTool();
   assert.equal(tool.name, ASK_USER_TOOL_NAME);

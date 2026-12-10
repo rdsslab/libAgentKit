@@ -247,6 +247,20 @@ export function validateToolArguments(tool, args, limits) {
 }
 
 const TRUNCATION_MARKER = "…[result truncated by limit]";
+const BYTE_TRUNCATION_MARKER = "\n...[truncated]...\n";
+
+/** Recorta por bytes UTF-8 sin partir un carácter multibyte. */
+function truncateToBytes(text, maxBytes, marker = BYTE_TRUNCATION_MARKER) {
+  const buffer = Buffer.from(text, "utf8");
+  if (buffer.byteLength <= maxBytes) return { text, truncated: false };
+  const markerBytes = Buffer.byteLength(marker, "utf8");
+  const budget = Math.max(0, maxBytes - markerBytes);
+  let end = budget;
+  // Si el corte cae en un byte de continuación (10xxxxxx), retrocede hasta
+  // el inicio del carácter para no emitir U+FFFD.
+  while (end > 0 && (buffer[end] & 0xc0) === 0x80) end -= 1;
+  return { text: buffer.subarray(0, end).toString("utf8") + marker, truncated: true };
+}
 
 /**
  * Execute one tool call with the loop's execution policy layered on top of
@@ -336,6 +350,19 @@ export async function executeTool(tool, args, ctx, limits) {
     return { ok: true, format: "artifact", value: raw, modelText: null, resultBytes: 0, durationMs, truncated: false };
   }
   const rawText = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
-  const capped = capHeadTail(rawText, textLimit);
-  return { ok: true, format: "text", value: capped.text, modelText: capped.text, resultBytes: Buffer.byteLength(capped.text, "utf8"), durationMs, truncated: capped.truncated };
+  const limitChars = Number.isInteger(limits.maxToolResultChars) ? limits.maxToolResultChars : null;
+  const limitBytes = Number.isInteger(limits.maxToolResultBytes) ? limits.maxToolResultBytes : null;
+  let text = rawText;
+  let truncated = false;
+  if (limitChars != null) {
+    const capped = capHeadTail(text, limitChars);
+    text = capped.text;
+    truncated = capped.truncated;
+  }
+  if (limitBytes != null) {
+    const capped = truncateToBytes(text, limitBytes);
+    text = capped.text;
+    truncated = truncated || capped.truncated;
+  }
+  return { ok: true, format: "text", value: text, modelText: text, resultBytes: Buffer.byteLength(text, "utf8"), durationMs, truncated };
 }

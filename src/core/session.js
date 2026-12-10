@@ -509,7 +509,7 @@ export class AgentSession {
     if (!budget) return this.#limits;
     return Object.freeze({
       ...this.#limits,
-      maxToolResultChars: this.#effectiveMaxToolResultChars() ?? this.#limits.maxToolResultChars ?? this.#limits.maxToolResultBytes,
+      maxToolResultChars: this.#effectiveMaxToolResultChars() ?? this.#limits.maxToolResultChars ?? null,
       maxTurnToolChars: this.#effectiveMaxTurnToolChars() ?? this.#limits.maxTurnToolChars ?? null,
     });
   }
