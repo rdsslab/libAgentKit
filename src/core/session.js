@@ -6,7 +6,7 @@
  * NO persistence: the host stores `exportState()` output wherever it decides.
  */
 
-import { AgentKitError } from "../contracts/errors.js";
+import { AgentKitError, boundText } from "../contracts/errors.js";
 import { EVENT_TYPES, createEmitter } from "../contracts/events.js";
 import {
   STATUS,
@@ -27,6 +27,7 @@ import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./a
 import { compactHistory, estimateMessagesTokens } from "./compaction.js";
 import { resolveInputBudget, resolveEffectiveContext } from "./budget.js";
 import { buildSessionState, parseSessionState, validateHistoryEntries } from "./state.js";
+import { validateEnvelope } from "../contracts/envelope.js";
 import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
@@ -243,10 +244,41 @@ export class AgentSession {
       }
     }
 
-    // Attachments: normalize → gate by capabilities (D-07).
-    const normalized = (input.attachments ?? []).map((a) => normalizeAttachment(a, this.#limits));
+    // Attachments: tope por mensaje → normalize → gate by capabilities (D-07).
+    // El tope va ANTES de normalizar el resto: cada adjunto se decodifica a un
+    // Buffer en memoria, así que sin tope un mensaje con 50 imágenes materializa
+    // 50 × bytes antes de que nadie decida nada.
+    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    const normalized = [];
+    let attachmentsBytes = 0;
+    let droppedAttachments = 0;
+    for (const raw of rawAttachments) {
+      if (normalized.length >= this.#limits.maxAttachmentsPerMessage) {
+        droppedAttachments = rawAttachments.length - normalized.length;
+        break;
+      }
+      const attachment = normalizeAttachment(raw, this.#limits);
+      if (attachmentsBytes + attachment.sizeBytes > this.#limits.maxAttachmentBytesPerMessage) {
+        droppedAttachments = rawAttachments.length - normalized.length;
+        break;
+      }
+      attachmentsBytes += attachment.sizeBytes;
+      normalized.push(attachment);
+    }
     const { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
     earlyWarnings.push(...gateWarnings);
+    if (droppedAttachments > 0) {
+      earlyWarnings.push({
+        code: "ATTACHMENTS_TRUNCATED",
+        message: `${droppedAttachments} attachment(s) were dropped: the message exceeds the per-message attachment limits`,
+        details: {
+          dropped: droppedAttachments,
+          kept: normalized.length,
+          maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage,
+          maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage,
+        },
+      });
+    }
 
     // Presupuesto de contexto (§13): si no se conoce la ventana efectiva, la
     // compactación por tokens no puede dispararse y todo lo que pase del límite
@@ -642,6 +674,14 @@ export class AgentSession {
   }
 
   #finishTurn({ envelope, startedAt }) {
+    // Contrato: el runtime no devuelve envelopes que no valide. Si un bug interno
+    // produce uno mal formado, salta aquí y no en el adaptador.
+    try {
+      validateEnvelope(envelope);
+    } catch (error) {
+      throw new AgentKitError("ENVELOPE_INVALID", boundText(error?.message ?? "invalid envelope", 300));
+    }
+
     this.#turnBudget = null; // el presupuesto se recalcula por turno
     this.#emit(EVENT_TYPES.TURN_COMPLETED, {
       scopeId: envelope.scopeId,

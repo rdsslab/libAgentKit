@@ -54,3 +54,21 @@ test("errors: boundText truncates with a visible marker", () => {
 test("envelope: version is exported and stable", () => {
   assert.equal(ENVELOPE_VERSION, 2);
 });
+
+test("envelope: addWarning deduplica por código y acumula count", () => {
+  const envelope = createEnvelope({ status: STATUS.COMPLETED, scopeId: "s", messageId: "m" });
+  addWarning(envelope, "CAPABILITY_UNSUPPORTED", "primero");
+  addWarning(envelope, "CAPABILITY_UNSUPPORTED", "segundo");
+  addWarning(envelope, "CAPABILITY_UNSUPPORTED", "tercero");
+  addWarning(envelope, "EMPTY_RESPONSE", "otro código");
+  assert.equal(envelope.warnings.length, 2, "un warning por código");
+  assert.equal(envelope.warnings[0].count, 3);
+  assert.equal(envelope.warnings[0].message, "primero", "se conserva el primer mensaje");
+  assert.equal(validateEnvelope(envelope), true);
+});
+
+test("envelope: validateEnvelope rechaza un código de warning que no está en el registro", () => {
+  const envelope = createEnvelope({ status: STATUS.COMPLETED, scopeId: "s", messageId: "m" });
+  envelope.warnings.push({ code: "CODIGO_INVENTADO", message: "no existe" });
+  assert.throws(() => validateEnvelope(envelope), /unknown warning code/);
+});

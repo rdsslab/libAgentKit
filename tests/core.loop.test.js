@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { runToolLoop } from "../src/core/loop.js";
+import { createAgent } from "../src/core/session.js";
 import { createToolRegistry, defineTool } from "../src/core/tools.js";
 import { resolveLimits } from "../src/core/limits.js";
 import { AgentKitError } from "../src/contracts/errors.js";
@@ -152,4 +153,30 @@ test("loop: artifacts produced by tools carry descriptor + bytes for the chunk p
   assert.equal(artifacts[0].descriptor.checksum.algorithm, "sha256");
   const confirmation = provider.calls[1].messages.find((m) => m.role === "tool");
   assert.match(confirmation.text, /artifact created \(not delivered\)/);
+});
+
+test("loop: las llamadas rechazadas no consumen el cupo de tools", async () => {
+  // Un modelo pequeño alucina nombres de tools con facilidad. Antes, esas
+  // llamadas gastaban maxToolCallsPerSession y la llamada legítima siguiente
+  // quedaba fuera con SESSION_LIMIT_TOOL_CALLS sin haber ejecutado nada.
+  const calls = [
+    { id: "c1", name: "inventada_uno", arguments: {} },
+    { id: "c2", name: "inventada_dos", arguments: {} },
+    { id: "c3", name: "eco", arguments: { texto: "hola" } },
+  ];
+  const provider = createFakeProvider({ script: [{ toolCalls: calls }, { text: "listo" }] });
+  const eco = defineTool({
+    name: "eco",
+    description: "devuelve el texto",
+    parameters: { type: "object", properties: { texto: { type: "string" } }, required: ["texto"] },
+    handler: async ({ texto }) => texto,
+  });
+  const agent = createAgent({ provider, tools: [eco], limits: { maxToolCallsPerSession: 1, maxToolRounds: 2 } });
+  const out = await agent.createSession().send({ text: "usa la tool" });
+
+  const valid = out.toolExecutions.find((e) => e.tool === "eco");
+  assert.ok(valid, "la llamada legítima debe estar registrada");
+  assert.equal(valid.ok, true, "y debe haberse ejecutado");
+  assert.notEqual(valid.error?.code, "SESSION_LIMIT_TOOL_CALLS");
+  assert.equal(out.toolExecutions.filter((e) => e.error?.code === "TOOL_UNKNOWN").length, 2);
 });

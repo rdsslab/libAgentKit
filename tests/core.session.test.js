@@ -319,3 +319,48 @@ test("session: artifact response does not warn RESPONSE_TOO_SHORT even with shor
   assert.equal(result.status, "completed");
   assert.ok(!result.warnings.some((w) => w.code === "RESPONSE_TOO_SHORT"), `unexpected RESPONSE_TOO_SHORT warning: ${JSON.stringify(result.warnings)}`);
 });
+
+test("session: el tope de adjuntos por mensaje recorta por número y avisa una sola vez", async () => {
+  const { agent, provider } = buildAgent([{ text: "veo muchas", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+  });
+  const session = agent.createSession();
+  const many = Array.from({ length: 50 }, (_, i) => ({ data: tinyPng(), mimeType: "image/png", name: `f${i}.png` }));
+  const result = await session.send({ text: "mira", attachments: many });
+
+  const warning = result.warnings.find((w) => w.code === "ATTACHMENTS_TRUNCATED");
+  assert.ok(warning, "debe avisar del recorte");
+  assert.equal(warning.details.kept, 8, "se quedan maxAttachmentsPerMessage");
+  assert.equal(warning.details.dropped, 42);
+  assert.equal(result.warnings.filter((w) => w.code === "ATTACHMENTS_TRUNCATED").length, 1, "un warning, no 42");
+  const userMessage = provider.calls.at(-1).messages.find((m) => m.role === "user");
+  assert.equal(userMessage.images.length, 8, "solo viajan los aceptados");
+});
+
+test("session: el tope de bytes por mensaje recorta aunque cada adjunto quepa", async () => {
+  const { agent } = buildAgent([{ text: "ok", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+  });
+  const session = agent.createSession();
+  // 4 × 12 MB = 48 MB > 40 MB por mensaje, pero cada uno < 20 MB (el tope por adjunto)
+  const big = () => Buffer.alloc(12 * 1024 * 1024, 1);
+  const result = await session.send({
+    text: "mira",
+    attachments: [1, 2, 3, 4].map((i) => ({ data: big(), mimeType: "image/png", name: `b${i}.png` })),
+  });
+  const warning = result.warnings.find((w) => w.code === "ATTACHMENTS_TRUNCATED");
+  assert.ok(warning);
+  assert.equal(warning.details.kept, 3);
+  assert.equal(warning.details.dropped, 1);
+});
+
+test("session: por debajo de los topes no se recorta nada", async () => {
+  const { agent } = buildAgent([{ text: "ok", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+  });
+  const result = await agent.createSession().send({
+    text: "mira",
+    attachments: [{ data: tinyPng(), mimeType: "image/png", name: "a.png" }],
+  });
+  assert.equal(result.warnings.filter((w) => w.code === "ATTACHMENTS_TRUNCATED").length, 0);
+});

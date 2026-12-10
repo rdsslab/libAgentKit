@@ -6,6 +6,8 @@
  * v2: isolation is scopeId only; inReplyTo replaces the old reply field.
  */
 
+import { isKnownCode } from "./errors.js";
+
 export const ENVELOPE_VERSION = 2;
 
 export const STATUS = Object.freeze({
@@ -37,8 +39,20 @@ export function createEnvelope({ status, scopeId, messageId, inReplyTo = null })
   };
 }
 
-/** Structured warning with a stable code (paso 2, §7). */
+/**
+ * Structured warning with a stable code (paso 2, §7).
+ *
+ * Un mismo código aparece UNA vez: repetirlo 50 veces (un warning por adjunto
+ * omitido, por ejemplo) convierte el envelope en ruido para el adaptador. Las
+ * repeticiones se acumulan en `count` y se conserva el primer mensaje.
+ */
 export function addWarning(envelope, code, message, details = null) {
+  const existing = envelope.warnings.find((warning) => warning.code === code);
+  if (existing) {
+    existing.count = (existing.count ?? 1) + 1;
+    if (details && !existing.details) existing.details = details;
+    return;
+  }
   envelope.warnings.push({
     code,
     message: String(message).slice(0, 500),
@@ -125,6 +139,12 @@ export function validateEnvelope(envelope) {
     if (questions.length !== 1) throw new TypeError("needs_input envelopes require exactly one question block");
   }
   if (!Array.isArray(envelope.warnings)) throw new TypeError("envelope.warnings must be an array");
+  for (const warning of envelope.warnings) {
+    if (!warning || typeof warning.code !== "string") throw new TypeError("warnings require a string code");
+    // Los códigos son parte del contrato: un warning con un código que no está en
+    // el registro es un bug del núcleo, no una variación del adaptador.
+    if (!isKnownCode(warning.code)) throw new TypeError(`unknown warning code ${JSON.stringify(warning.code)}`);
+  }
   return true;
 }
 

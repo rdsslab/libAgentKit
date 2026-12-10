@@ -26,7 +26,8 @@ necesita 20.11, solo aparece en los tests).
 ## Inicio rápido
 
 ```js
-import { createAgent, createOllamaProvider, createCalculatorTool } from "@rdsslab/agentkit";
+import { createAgent, createOllamaProvider } from "@rdsslab/agentkit";
+import { createCalculatorTool } from "@rdsslab/agentkit/tools/calculator/index.js";
 
 const agent = createAgent({
   provider: createOllamaProvider({
@@ -46,6 +47,21 @@ result.content;   // bloques discriminados: text | json | artifact | question
 result.usage;     // solo lo que reportó el proveedor (o null)
 result.warnings;  // p. ej. CONTEXT_UNKNOWN si no se conoce la ventana efectiva
 ```
+
+### Tools opcionales
+
+Las tools viven **fuera del núcleo** (el núcleo nunca las importa, §11.7) y se importan por ruta:
+
+```js
+import { createCalculatorTool } from "@rdsslab/agentkit/tools/calculator/index.js";
+import { createRunCommandTool } from "@rdsslab/agentkit/tools/run-command/index.js";
+import { createFetchPageTool } from "@rdsslab/agentkit/tools/web-fetch/index.js";
+import { createWebSearchTool } from "@rdsslab/agentkit/tools/web-search/index.js";
+import { createCreateFileTool } from "@rdsslab/agentkit/tools/create-file/index.js";
+```
+
+`tools/speech/` (TTS local y transcripción) y `tools/media/frames/` (fotogramas de vídeo con `ffmpeg` del sistema)
+necesitan binarios externos y son opt-in. Cada una se registra con `tools: [createCalculatorTool()]`.
 
 ### API compatible con OpenAI
 
@@ -122,7 +138,7 @@ verificación de checksum (`assembleArtifact`).
 Por defecto usa scraping público (Bing, con fallback). Es conveniente pero puede bloquearse por anti-bot. Para uso confiable, se recomienda **SearXNG** local (self-hosted, sin API key, JSON):
 
 ```js
-import { createWebSearchTool, searxngSearch, bingSearch, autoWebSearch } from "@rdsslab/agentkit/tools/web-search";
+import { createWebSearchTool, searxngSearch, bingSearch, autoWebSearch } from "@rdsslab/agentkit/tools/web-search/index.js";
 
 // Recomendado (SearXNG local)
 const web = createWebSearchTool({ search: (q) => searxngSearch({ baseUrl: "http://127.0.0.1:8888", ...q }) });
@@ -138,7 +154,7 @@ SearXNG: habilitar `format: json` en `settings.yml` y exponerlo solo en localhos
 Requiere un servidor Supertonic TTS corriendo (ver repo de Docker arriba). La tool devuelve un artefacto de audio (el host confirma la entrega).
 
 ```js
-import { createSupertonicSpeaker, createSpeakTool } from "@rdsslab/agentkit/tools/speech/supertonic-tts";
+import { createSupertonicSpeaker, createSpeakTool } from "@rdsslab/agentkit/tools/speech/supertonic-tts/index.js";
 
 const speak = createSpeakTool({
   speaker: createSupertonicSpeaker({ baseUrl: process.env.AGENTKIT_SUPERTONIC_URL ?? "http://127.0.0.1:8001" }),
@@ -150,7 +166,7 @@ const speak = createSpeakTool({
 Requiere un servidor whisper-local corriendo. La transcripción se hace sobre adjuntos vinculados por el host (el modelo no puede inventar rutas).
 
 ```js
-import { createWhisperLocalTranscriber, createTranscribeAudioTool } from "@rdsslab/agentkit/tools/speech/whisper-local";
+import { createWhisperLocalTranscriber, createTranscribeAudioTool } from "@rdsslab/agentkit/tools/speech/whisper-local/index.js";
 
 const transcribe = createTranscribeAudioTool({
   transcriber: createWhisperLocalTranscriber({
@@ -165,7 +181,7 @@ const transcribe = createTranscribeAudioTool({
 Helper del host (no es una tool del modelo): extrae fotogramas acotados con `ffmpeg` y opcionalmente transcribe audio con un STT inyectado. Útil para modelos con visión cuando el input es video.
 
 ```js
-import { createVideoFrameExtractor, prepareVideoAttachments } from "@rdsslab/agentkit/tools/media/frames";
+import { createVideoFrameExtractor, prepareVideoAttachments } from "@rdsslab/agentkit/tools/media/frames/index.js";
 
 const extractor = createVideoFrameExtractor({ maxFrames: 4, width: 512 });
 const extracted = await extractor.extractFrames({ data: videoBytes, mimeType: "video/mp4" });

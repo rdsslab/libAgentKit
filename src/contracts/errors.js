@@ -39,6 +39,8 @@ export const ERROR_CODES = Object.freeze({
   SESSION_LIMIT_TURNS: { recoverable: true, source: "session" },
   SESSION_LIMIT_TOOL_CALLS: { recoverable: true, source: "session" },
   SESSION_LIMIT_WALLCLOCK: { recoverable: true, source: "session" },
+  // envelope mal formado producido por el propio núcleo (invariante, no uso normal)
+  ENVELOPE_INVALID: { recoverable: false, source: "session" },
 });
 
 /** Codes that are warnings on the envelope instead of hard failures. */
@@ -59,6 +61,8 @@ export const WARNING_CODES = Object.freeze([
   "RESPONSE_TOO_SHORT",
   "QUOTED_UNRESOLVED",
   "CONTEXT_TRUNCATED_SUSPECTED",
+  "CONTEXT_UNKNOWN",
+  "ATTACHMENTS_TRUNCATED",
 ]);
 
 export class AgentKitError extends Error {

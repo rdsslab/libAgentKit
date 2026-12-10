@@ -2,6 +2,37 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.7] — 2026-12-09
+
+Cierra la auditoría de 1.0.6: el paquete publicable, los topes por mensaje y el registro de códigos.
+
+### Fixed
+- **El primer ejemplo del README no compilaba.** Importaba `createCalculatorTool` desde `@rdsslab/agentkit`, que no lo
+  exporta, y `tools/` no se publicaba. Ahora `tools/` y `guide/` entran en `files`, se quita `examples/` (no existía) y
+  el README importa cada tool por su ruta publicada.
+- **Cuatro imports del README apuntaban a directorios** (`…/tools/web-search`), que ESM no resuelve: llevan `/index.js`.
+  Los encontró el test de empaquetado nuevo, no una revisión manual.
+- **Topes de adjuntos por mensaje.** Antes solo existía el límite por adjunto: 50 imágenes entraban sin un solo warning
+  y dos de 12 MB dejaban 24 MB de `Buffer` vivos. Ahora `maxAttachmentsPerMessage` (8) y `maxAttachmentBytesPerMessage`
+  (40 MiB) recortan **antes de decodificar**, con un `ATTACHMENTS_TRUNCATED` que dice cuántos se ignoraron.
+- **Las llamadas a tools rechazadas ya no consumen cupo.** `maxToolCallsPerTurn` y `maxToolCallsPerSession` se
+  descontaban al resolver la llamada, antes de saber si el tool existía o estaba autorizado: un modelo que alucinaba
+  dos nombres dejaba la llamada legítima fuera con `SESSION_LIMIT_TOOL_CALLS`.
+- **`CONTEXT_UNKNOWN` no estaba en `WARNING_CODES`** (regresión de 1.0.6). Y `isKnownCode()`, exportado desde 1.0, no se
+  usaba en ninguna parte: el registro solo acertaba por disciplina. Ahora `validateEnvelope()` lo aplica.
+
+### Added
+- `validateEnvelope()` se ejecuta en el borde de cada turno (`#finishTurn`): el núcleo no devuelve un envelope que no
+  valide. Error nuevo `ENVELOPE_INVALID`.
+- `addWarning()` deduplica por código y acumula `count`: 50 adjuntos rechazados ya no generan 50 entradas.
+- Tests: empaquetado (`files`, símbolos y rutas del README), registro de códigos, topes de adjuntos (número, bytes,
+  dentro del límite), cupo con llamadas inválidas, dedupe de warnings y código de warning desconocido.
+
+### Docs
+- `CAMPOS_SESION.md` §Adjuntos: los tres topes, qué warning los anuncia y por qué el recorte va antes de decodificar.
+- `README.md` §Tools opcionales: cómo se importa cada una de las siete tools y cuáles necesitan binarios externos.
+- `package.json`: `files` = `src/ tools/ eval/ scripts/ guide/ docs/`; versión 1.0.7.
+
 ## [1.0.6] — 2026-12-09
 
 Cierra la auditoría de 1.0.5: un P1 de presupuesto de contexto y dos P2 de ciclo de vida del runtime. Ninguno lo

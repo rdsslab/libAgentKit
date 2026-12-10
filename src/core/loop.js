@@ -119,9 +119,10 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         entries.push({ kind: "rejection", callId, toolName: call.name, code: "SESSION_LIMIT_TOOL_CALLS", message: `session tool-call quota (${limits.maxToolCallsPerSession}) exhausted` });
         continue;
       }
-      calls += 1;
-      sessionToolCalls.value += 1;
-      if (calls > limits.maxToolCallsPerTurn) {
+      // El cupo se comprueba aquí pero se descuenta al final de la fase A, solo
+      // si la llamada se va a ejecutar: un modelo que alucina nombres de tools no
+      // debe gastar el presupuesto con llamadas que nunca corrieron.
+      if (calls + 1 > limits.maxToolCallsPerTurn) {
         entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_LIMIT_ROUNDS", message: `tool call limit (${limits.maxToolCallsPerTurn}) exceeded` });
         continue;
       }
@@ -144,6 +145,8 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         entries.push({ kind: "rejection", callId, toolName: call.name, code: validation.error.code, message: validation.error.message });
         continue;
       }
+      calls += 1;
+      sessionToolCalls.value += 1;
       entries.push({ kind: "execute", callId, tool, args: validation.args });
     }
 

@@ -123,6 +123,26 @@ cierre. Si necesitas que no queden escrituras posteriores, espera a que `send()`
 
 Estos campos **no forman parte del contrato público** y pueden cambiar entre versiones.
 
+## Adjuntos (`attachments`)
+
+`sender.send({ attachments })` acepta imágenes en el núcleo (`kind: "image"`); documentos, audio y vídeo son módulos
+opcionales. Tres topes, en este orden:
+
+| Límite | Por defecto | Qué hace |
+|---|---|---|
+| `maxAttachmentBytes` | 20 MiB | Por adjunto. Superarlo lanza `INPUT_TOO_LARGE`. |
+| `maxAttachmentsPerMessage` | 8 | Cuántos adjuntos se procesan por mensaje. El resto se descarta **antes de decodificarlo**. |
+| `maxAttachmentBytesPerMessage` | 40 MiB | Suma de bytes por mensaje; también corta antes de decodificar el siguiente. |
+
+Si se recorta algo, el envelope trae **`ATTACHMENTS_TRUNCATED`** una sola vez con `details.kept`, `details.dropped` y
+los dos topes aplicados. El adaptador debería decirle al usuario cuántos adjuntos se ignoraron («máximo 8 imágenes por
+mensaje»), no fingir que se procesaron todos.
+
+El tope va **antes** de normalizar a propósito: cada adjunto se convierte en un `Buffer` en memoria, así que sin tope
+un mensaje con 50 imágenes materializa 50 × bytes antes de que nadie decida nada. El coste de esos bytes en el prompt
+tampoco entra en el presupuesto de contexto (`budget.js` cuenta caracteres de texto): con `num_ctx` pequeño, una
+imagen ocupa ventana sin avisar.
+
 ## Presupuesto de contexto (`context`)
 
 `createAgent({ context })` — y `createSession({ context })` por sesión — fijan la ventana con la que se calcula el

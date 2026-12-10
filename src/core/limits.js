@@ -16,6 +16,10 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxTurnToolChars: null,
   maxHistoryMessages: 60,
   maxAttachmentBytes: 20 * 1024 * 1024,
+  // Topes POR MENSAJE (no por adjunto): sin ellos un solo mensaje con N imágenes
+  // grandes materializa N × maxAttachmentBytes en memoria antes de decidir nada.
+  maxAttachmentsPerMessage: 8,
+  maxAttachmentBytesPerMessage: 40 * 1024 * 1024,
   artifacts: Object.freeze({
     inlineMaxBytes: 256 * 1024,
     chunkBytes: 512 * 1024,
@@ -52,6 +56,8 @@ const POSITIVE_INT_KEYS = [
   "maxTurnToolChars",
   "maxHistoryMessages",
   "maxAttachmentBytes",
+  "maxAttachmentsPerMessage",
+  "maxAttachmentBytesPerMessage",
   "compactAtMessages",
   "compactAtTokens",
   "maxTurnsPerSession",
