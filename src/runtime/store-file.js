@@ -146,5 +146,11 @@ export function createFileStore({ dir, mode = 0o600, durableWrites = false } = {
         file: `${hash}.json`,
       }));
     },
+
+    /** Reconstruye el índice desde el directorio (útil después de restaurar un backup). */
+    async rebuildIndex() {
+      await ensureDir();
+      return rebuildIndex();
+    },
   };
 }

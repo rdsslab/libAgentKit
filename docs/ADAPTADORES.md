@@ -49,6 +49,12 @@ El núcleo de `libAgentKit` es agnóstico de canal. Cada adaptador traduce un ca
 4. Renderizar `envelope.content` al canal.
 5. Si `status=needs_input`, mostrar pregunta/opciones y responder con el mismo `scopeId`.
 6. Si `error.recoverable=true` o `SESSION_BUSY`, ofrecer reintento/backoff.
+7. Revisar `envelope.warnings` y `envelope.status` para warnings conocidos:
+   - `RATE_LIMITED`: aplicar backoff y reintentar después de `envelope.retryAfterMs` ms.
+   - `SUMMARY_REDACTED`: el resumen fue redactado (solo una vez por turno).
+   - `AUDIT_TRUNCATED`: se purgaron entradas por límite de auditoría.
+   - `DUPLICATE_SUPPRESSED`: el mensaje fue un reintento duplicado sin nuevo trabajo.
+8. Si `envelope.replayable=true`, el mensaje puede reintentarse de forma segura.
 
 ## Ejemplo mínimo
 
@@ -58,7 +64,7 @@ import { createRuntime, createMemoryStore } from "@rdsslab/agentkit";
 const runtime = createRuntime({ provider, store: createMemoryStore() });
 
 export async function onChannelMessage(msg) {
-  const { envelope, deduped } = await runtime.send({
+  const { envelope, deduped, replayable } = await runtime.send({
     scopeId: `mychan:chat:${msg.chatId}`,
     messageId: `mychan:${msg.chatId}:${msg.id}`,
     actorId: `mychan:user:${msg.userId}`,
@@ -66,6 +72,7 @@ export async function onChannelMessage(msg) {
     quoted: msg.replyText ? { text: msg.replyText, from: msg.replyUserId } : undefined,
   });
   if (deduped) return;
+  if (replayable) /* mensaje idempotente: seguro reenviar */
   return renderEnvelopeToChannel(msg.chatId, envelope);
 }
 ```

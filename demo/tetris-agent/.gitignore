@@ -1,0 +1,5 @@
+node_modules/
+vendor/agentkit/node_modules/
+state/
+project/*
+!project/package.json

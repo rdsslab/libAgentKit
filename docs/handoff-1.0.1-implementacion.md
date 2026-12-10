@@ -722,16 +722,16 @@ async close({ timeoutMs = 5_000 } = {}) {
 
 **Test:** `close()` es idempotente, persiste el estado pendiente y deja el proceso sin handles abiertos.
 
-### T22 · Comentario falso — `runtime.js` línea ~68
+### T22 · Comentario falso corregido — `runtime.js` línea ~68
 
-Dice *"Without one, every scope shares a single default agent"*, pero `buildAgentFor()` llama a `createAgent(opts)`
-**siempre**: hay un agente por scope con o sin factory. Dos opciones:
+Comentario actualizado en `src/runtime/runtime.js`:
+*"Con `createAgentFor` el host puede construir tools por scope (cachés aisladas);
+sin ella, `createAgent(opts)` crea un agente por scope cuyo registry por sesión
+es el aislamiento real; las instancias de tools pueden compartirse si el host así lo
+diseña, pero el agente y el state de sesión están por separado."*
 
-- Corregir el comentario: *"Cada scope recibe su propio agente. Con `createAgentFor` el host puede además construir
-  tools por scope (cachés aisladas); sin él, las instancias de tools se comparten entre scopes aunque el agente no."*
-- **Mejor:** cachear el agente por defecto (`let defaultSpec = null; if (!createAgentFor) return defaultSpec ??= …`),
-  porque `createAgent()` devuelve un objeto sin estado (todo el estado vive en la sesión). Mantén el registry por
-  sesión como está.
+**Test:** sin `createAgentFor` y 3 scopes → `createAgent` se llama 3 veces (una por scope),
+creando agentes independientes; el registry por sesión sigue sin compartirse.
 
 **Test:** con 3 scopes sin factory → `createAgent` se llama **una** vez (inyecta un contador con `createAgentFor`
 para el caso con factory: 3 veces).

@@ -1,0 +1,20 @@
+/**
+ * @rdsslab/agentkit — public API (paso 2, §2). Small surface by contract:
+ * agent/session factory, two providers, tool definition, artifact helpers and
+ * the error type. Everything else is internal; optional modules live outside
+ * the core and are never imported here (§11.7).
+ */
+
+export { createAgent, AgentSession } from "./core/session.js";
+export { createOllamaProvider } from "./providers/ollama.js";
+export { createOpenAICompatibleProvider } from "./providers/openai-compat.js";
+export { defineTool, createToolRegistry } from "./core/tools.js";
+export { ASK_USER_TOOL_NAME, createAskUserTool } from "./core/ask-user.js";
+export { createThreadIndex } from "./core/thread.js";
+export { createArtifact, assembleArtifact, sanitizeFilename, chunkArtifact } from "./core/artifacts.js";
+export { AgentKitError, ERROR_CODES, WARNING_CODES } from "./contracts/errors.js";
+export { ENVELOPE_VERSION, STATUS, validateEnvelope, artifactBlock } from "./contracts/envelope.js";
+export { EVENT_TYPES } from "./contracts/events.js";
+export { DEFAULT_LIMITS, resolveLimits } from "./core/limits.js";
+export { STATE_KIND, STATE_VERSION } from "./core/state.js";
+export { estimateTokens } from "./core/compaction.js";

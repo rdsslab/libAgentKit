@@ -1,0 +1,105 @@
+/**
+ * OpenAI-compatible adapter (v2 §7): POST {baseUrl}/chat/completions.
+ * `baseUrl` must include the version path (e.g. "http://host/v1"); the
+ * adapter appends the resource path. Credentials go ONLY to the configured
+ * baseUrl — never to logs or events. No capability detection is assumed:
+ * an OpenAI-compatible endpoint has no standard capability introspection, so
+ * values stay `unknown` unless the host declares them.
+ */
+
+import { normalizeProviderToolCall, normalizeUsage, postJson } from "./provider.js";
+import { mergeCapabilities } from "./capabilities.js";
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+
+export function createOpenAICompatibleProvider({
+  baseUrl,
+  model,
+  apiKey = null,
+  headers = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  capabilities: hostOverride = null,
+  fetchImpl = fetch,
+} = {}) {
+  if (typeof baseUrl !== "string" || baseUrl.length === 0) {
+    throw new TypeError("createOpenAICompatibleProvider requires a baseUrl (including version path, e.g. .../v1)");
+  }
+  if (typeof model !== "string" || model.length === 0) {
+    throw new TypeError("createOpenAICompatibleProvider requires a model");
+  }
+  const declared = { vision: "unknown", toolCalling: "unknown", contextWindow: null };
+  const requestHeaders = { ...headers };
+  if (apiKey) requestHeaders.authorization = `Bearer ${apiKey}`;
+
+  return {
+    id: "openai-compatible",
+    model,
+    baseUrl,
+    capabilities() {
+      return mergeCapabilities({ declared, detected: null, hostOverride });
+    },
+    refreshCapabilities: async () => capabilities(),
+
+    async chat({ messages, tools, signal, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+      const body = {
+        model,
+        messages: messages.map(toWireMessage),
+        stream: false,
+      };
+      if (tools && tools.length > 0) body.tools = tools.map(toWireTool);
+      const data = await postJson({
+        url: `${String(baseUrl).replace(/\/+$/, "")}/chat/completions`,
+        body,
+        headers: requestHeaders,
+        signal,
+        timeoutMs,
+        fetchImpl,
+      });
+      const message = data?.choices?.[0]?.message ?? {};
+      const toolCalls = (message.tool_calls ?? [])
+        .map(normalizeProviderToolCall)
+        .filter(Boolean);
+      return {
+        text: typeof message.content === "string" ? message.content : "",
+        toolCalls,
+        usage: normalizeUsage({
+          inputTokens: data?.usage?.prompt_tokens ?? null,
+          outputTokens: data?.usage?.completion_tokens ?? null,
+          reportedBy: "openai-compatible",
+        }),
+      };
+    },
+  };
+}
+
+function toWireMessage(message) {
+  const wire = { role: message.role };
+  if (message.role === "tool") {
+    wire.content = message.text ?? "";
+    wire.tool_call_id = message.toolCallId;
+    return wire;
+  }
+  if (Array.isArray(message.images) && message.images.length > 0) {
+    wire.content = [
+      ...(message.text ? [{ type: "text", text: message.text }] : []),
+      ...message.images.map((image) => ({
+        type: "image_url",
+        image_url: { url: `data:${image.mimeType};base64,${image.dataBase64}` },
+      })),
+    ];
+  } else {
+    wire.content = message.text ?? "";
+  }
+  if (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) {
+    wire.tool_calls = message.toolCalls.map((call) => ({
+      id: call.id,
+      type: "function",
+      function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+    }));
+  }
+  return wire;
+}
+
+function toWireTool(spec) {
+  return { type: "function", function: { name: spec.name, description: spec.description, parameters: spec.parameters } };
+}

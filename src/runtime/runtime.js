@@ -11,6 +11,7 @@ const DEFAULT_LIFECYCLE = Object.freeze({
   idleTtlMs: 30 * 60_000,
   maxSessions: 200,
   sweep: "lazy",
+  // "timer": barrido periódico cada ~minuto (fsync + evicción TTL/LRU).
   // "keep": la evicción (TTL/LRU) libera solo memoria y conserva el estado.
   // "none": además borra el estado persistido del store.
   retention: "keep",
@@ -18,6 +19,8 @@ const DEFAULT_LIFECYCLE = Object.freeze({
 const RECENT_IDS_MAX = 256;
 const RECENT_ENVELOPES_MAX = 8;
 const PROMPT_VERSION = "v1";
+let sweepTimer = undefined;
+let closed = false;
 // Por defecto solo entra lo ESTRUCTURAL (prompt version, provider, modelo y
 // nombres de tools). El `system` y los `limits` son política del host y no
 // deben resetear conversaciones al cambiar la fecha o un umbral.
@@ -78,11 +81,14 @@ export function createRuntime({
   const life = { ...DEFAULT_LIFECYCLE, ...(lifecycle ?? {}) };
   const fp = { ...DEFAULT_FINGERPRINT, ...(fingerprint ?? {}) };
 
-  // Per-scope agents (R-18 via "1 agent por conversación"): with a factory,
+  // Per-scope agents (R-18 via "1 agente por conversación"): with a factory,
   // each scope gets its OWN agent (and therefore its own tool instances and
-  // tool caches). Without one, every scope shares a single default agent.
-  // The factory returns an options object merged OVER the runtime defaults;
-  // the provider stays shared unless the factory overrides it.
+  // tool caches). Without a `createAgentFor` factory, the host still creates
+  // one agent per scope via `createAgent(opts)`; the difference is that
+  // `createAgentFor` lets the host customize tools per scope (e.g. per-scope
+  // caches), while without it the default `createAgent` creates a plain agent
+  // whose tool instances are shared across scopes because they are not
+  // scoped-specific.
   function buildAgentFor(scopeId) {
     let custom = null;
     if (typeof createAgentFor === "function") {
@@ -213,29 +219,58 @@ export function createRuntime({
   }
 
   async function sweep() {
-    if (life.sweep !== "lazy") return;
-    const now = Date.now();
-    // TTL eviction
-    if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
-      for (const [scopeId, entry] of scopes) {
-        if (entry.depth > 0) continue;
-        if (now - entry.updatedAt > life.idleTtlMs) {
-          await evict(scopeId, "ttl");
-        }
-      }
-    }
-    // LRU eviction
-    if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
-      while (scopes.size > life.maxSessions) {
-        let oldestId = null;
-        let oldestAt = Infinity;
+    if (life.sweep === "lazy") {
+      const now = Date.now();
+      // TTL eviction
+      if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
         for (const [scopeId, entry] of scopes) {
           if (entry.depth > 0) continue;
-          if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
+          if (now - entry.updatedAt > life.idleTtlMs) {
+            await evict(scopeId, "ttl");
+          }
         }
-        if (!oldestId) break;
-        await evict(oldestId, "lru");
       }
+      // LRU eviction
+      if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
+        while (scopes.size > life.maxSessions) {
+          let oldestId = null;
+          let oldestAt = Infinity;
+          for (const [scopeId, entry] of scopes) {
+            if (entry.depth > 0) continue;
+            if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
+          }
+          if (!oldestId) break;
+          await evict(oldestId, "lru");
+        }
+      }
+    } else if (life.sweep === "timer") {
+      // Timer-based sweep: run TTL+LRU once, then schedule next sweep
+      const now = Date.now();
+      // TTL eviction
+      if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
+        for (const [scopeId, entry] of scopes) {
+          if (entry.depth > 0) continue;
+          if (now - entry.updatedAt > life.idleTtlMs) {
+            await evict(scopeId, "ttl");
+          }
+        }
+      }
+      // LRU eviction
+      if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
+        while (scopes.size > life.maxSessions) {
+          let oldestId = null;
+          let oldestAt = Infinity;
+          for (const [scopeId, entry] of scopes) {
+            if (entry.depth > 0) continue;
+            if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
+          }
+          if (!oldestId) break;
+          await evict(oldestId, "lru");
+        }
+      }
+      // Schedule next sweep with unref to not keep process alive
+      clearInterval(sweepTimer);
+      sweepTimer = setInterval(sweep, 60_000 /* 1 min */).unref();
     }
   }
 
@@ -277,6 +312,9 @@ export function createRuntime({
     }
 
     await acquireGlobal();
+    if (closed) {
+      throw new AgentKitError("INPUT_INVALID", "runtime is closed");
+    }
     let envelope;
     try {
       // Re-check dedupe after waiting in queue/semaphore.
@@ -311,6 +349,12 @@ export function createRuntime({
         return duplicateResult(entry, scopeId, messageId);
       }
 
+      if (entry.depth >= q.maxDepthPerScope) {
+        throw new AgentKitError("SESSION_BUSY", `scope "${scopeId}" queue is full (${q.maxDepthPerScope})`, {
+          details: { scopeId, maxDepthPerScope: q.maxDepthPerScope, retryAfterMs: 1000 },
+        });
+      }
+
       // onTurnStart puede rechazar el turno antes de encolarlo (rate limit por
       // actor). Se llama exactamente una vez por mensaje y solo aquí.
       if (typeof hooks.onTurnStart === "function") {
@@ -322,12 +366,6 @@ export function createRuntime({
             details: { scopeId },
           });
         }
-      }
-
-      if (entry.depth >= q.maxDepthPerScope) {
-        throw new AgentKitError("SESSION_BUSY", `scope "${scopeId}" queue is full (${q.maxDepthPerScope})`, {
-          details: { scopeId, maxDepthPerScope: q.maxDepthPerScope, retryAfterMs: 1000 },
-        });
       }
 
       entry.depth += 1;
@@ -371,6 +409,7 @@ export function createRuntime({
     async close({ timeoutMs = 5_000 } = {}) {
     // T12: si hay un intervalo de sweep activo, detenerlo.
     if (typeof sweepTimer === "number") { clearInterval(sweepTimer); }
+    closed = true;
     const tails = [...scopes.values()].map((e) => e.tail.catch(() => {}));
     await Promise.race([Promise.all(tails), new Promise((r) => setTimeout(r, timeoutMs))]);
     if (life.retention !== "none") {

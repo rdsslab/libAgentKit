@@ -421,3 +421,6 @@ test("runtime: close() idempotent clears scopes", async () => {
   await runtime.close();
   assert.equal((await runtime.stats()).scopes, 0);
 });
+
+
+

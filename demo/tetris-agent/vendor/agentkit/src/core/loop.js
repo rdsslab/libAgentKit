@@ -1,0 +1,269 @@
+/**
+ * The bounded turn loop (paso 2, §14; mejorado con los patrones de los
+ * harness de referencia): model → tool → model → result with round/call/size
+ * limits, cancellation, retry policy (D-09), permission rules (allow/deny/
+ * ask, last-match-wins) and — when EVERY call in a batch is readOnly —
+ * parallel execution with Promise.allSettled (the Claude Code pattern),
+ * preserving call order in the tool messages.
+ *
+ * Phase A resolves each call cheaply and deterministically (identity →
+ * allowedTools → permission rules → schema). Phase B executes: sequentially,
+ * or in parallel when safe.
+ */
+
+import { AgentKitError, boundText } from "../contracts/errors.js";
+import { EVENT_TYPES } from "../contracts/events.js";
+import { generateId } from "./ids.js";
+import { executeTool, runToolExecution, validateToolArguments } from "./tools.js";
+import { AskUserSignal } from "./ask-user.js";
+import { createArtifact } from "./artifacts.js";
+
+const RETRYABLE = new Set(["PROVIDER_UNAVAILABLE", "PROVIDER_TIMEOUT"]);
+
+/**
+ * Run one bounded turn.
+ *
+ * @returns {Promise<{
+ *   outcome: "response"|"rounds_exhausted"|"ask_user"|"cancelled"|"provider_error",
+ *   text: string, rounds: number, toolExecutions: Array, usage: object|null,
+ *   error: AgentKitError|null, askUser: object|null, messages: Array
+ * }>}
+ */
+export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null, session = null }) {
+  const toolExecutions = [];
+  let rounds = 0;
+  let calls = 0;
+  let lastUsage = null;
+  let askUser = null;
+  let error = null;
+  // Mutable session-level tool-call counter shared with AgentSession (ref { value }).
+  const sessionToolCalls = session && session.toolCalls ? session.toolCalls : { value: 0 };
+
+  while (true) {
+    if (signal?.aborted) {
+      return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages };
+    }
+    let response;
+    try {
+      response = await chatWithRetry({ provider, messages, registry, limits, signal, emit, round: rounds });
+    } catch (caught) {
+      if (caught instanceof AgentKitError && caught.code === "PROVIDER_CANCELLED") {
+        return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages };
+      }
+      return {
+        outcome: "provider_error",
+        text: "",
+        rounds,
+        toolExecutions,
+        usage: lastUsage,
+        error: caught instanceof AgentKitError
+          ? caught
+          : new AgentKitError("PROVIDER_UNAVAILABLE", boundText(caught?.message ?? "provider failure", 300)),
+        askUser: null,
+        messages,
+      };
+    }
+    lastUsage = response.usage ?? lastUsage;
+    const text = response.text ?? "";
+    const toolCalls = response.toolCalls ?? [];
+
+    if (toolCalls.length === 0) {
+      messages.push({ role: "assistant", text });
+      const outcome = rounds >= limits.maxToolRounds ? "rounds_exhausted" : "response";
+      return { outcome, text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages };
+    }
+
+    rounds += 1;
+    emit(EVENT_TYPES.MODEL_RESPONSE, { round: rounds, toolCallCount: toolCalls.length });
+
+    messages.push({
+      role: "assistant",
+      text,
+      toolCalls: toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
+    });
+
+    // ---- Phase A: resolve every call (cheap, sequential, deterministic) ----
+    const entries = [];
+    for (const call of toolCalls) {
+      const callId = typeof call.id === "string" && call.id.length > 0 ? call.id : generateId("call");
+      emit(EVENT_TYPES.TOOL_REQUESTED, { callId, tool: call.name, round: rounds });
+      // Session-level tool-call quota: refuse the extra call without executing it.
+      if (limits.maxToolCallsPerSession != null && sessionToolCalls.value + 1 > limits.maxToolCallsPerSession) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "SESSION_LIMIT_TOOL_CALLS", message: `session tool-call quota (${limits.maxToolCallsPerSession}) exhausted` });
+        continue;
+      }
+      calls += 1;
+      sessionToolCalls.value += 1;
+      if (calls > limits.maxToolCallsPerTurn) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_LIMIT_ROUNDS", message: `tool call limit (${limits.maxToolCallsPerTurn}) exceeded` });
+        continue;
+      }
+      const tool = registry.get(call.name);
+      if (!tool) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_UNKNOWN", message: `unknown tool "${boundText(call.name, 64)}"` });
+        continue;
+      }
+      if (!registry.isAuthorized(call.name)) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_NOT_AUTHORIZED", message: `tool "${call.name}" is registered but not authorized for this session` });
+        continue;
+      }
+      const permission = await registry.decide(tool, call.arguments ?? {}, { callId, signal });
+      if (permission.effect !== "allow") {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_NOT_AUTHORIZED", message: permission.reason ?? "denied by permission rules" });
+        continue;
+      }
+      const validation = validateToolArguments(tool, call.arguments ?? {}, limits);
+      if (!validation.ok) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: validation.error.code, message: validation.error.message });
+        continue;
+      }
+      entries.push({ kind: "execute", callId, tool, args: validation.args });
+    }
+
+    // ---- Phase B: execute — parallel when the whole batch is readOnly ----
+    const executable = entries.filter((entry) => entry.kind === "execute");
+    const parallel = executable.length > 1 && executable.every((entry) => entry.tool.annotations?.readOnly === true);
+    const outcomes = new Map(); // callId → { ok, format, ... } | { ok:false, error }
+
+    if (parallel) {
+      emit("tool.batch_parallel", { count: executable.length });
+      const settled = await Promise.allSettled(executable.map((entry) => runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal }, limits, { turnTimeoutMs: limits.timeoutMs })));
+      settled.forEach((result, index) => {
+        const entry = executable[index];
+        if (result.status === "fulfilled") {
+          outcomes.set(entry.callId, result.value);
+        } else {
+          const caught = result.reason;
+          outcomes.set(entry.callId, {
+            ok: false,
+            error: caught instanceof AgentKitError
+              ? caught
+              : new AgentKitError("TOOL_EXECUTION_ERROR", `${entry.tool.name}: ${boundText(caught?.message ?? "handler failure", 300)}`),
+            durationMs: 0,
+            resultBytes: 0,
+          });
+        }
+      });
+    }
+
+    let askedNow = false;
+    for (const entry of entries) {
+      if (entry.kind === "rejection") {
+        pushRejection(toolExecutions, messages, { callId: entry.callId, tool: entry.toolName, rounds, code: entry.code, message: entry.message, emit });
+        continue;
+      }
+      let execution;
+      if (parallel) {
+        execution = outcomes.get(entry.callId);
+      } else {
+        try {
+          execution = await runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal }, limits, { turnTimeoutMs: limits.timeoutMs });
+        } catch (caught) {
+          if (caught instanceof AskUserSignal) {
+            askUser = caught.args;
+            askedNow = true;
+            break;
+          }
+          const kitError = caught instanceof AgentKitError
+            ? caught
+            : new AgentKitError("TOOL_EXECUTION_ERROR", `${entry.tool.name}: ${boundText(caught?.message ?? "handler failure", 300)}`);
+          execution = { ok: false, error: kitError, durationMs: 0, resultBytes: 0 };
+        }
+      }
+
+      if (!execution.ok) {
+        toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: false, error: execution.error.toJSON(), durationMs: execution.durationMs ?? 0, resultBytes: 0 });
+        emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: false, code: execution.error.code });
+        messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: `Error ${execution.error.code}: ${execution.error.message}` });
+        continue;
+      }
+      if (execution.format === "artifact") {
+        // Tool produced bytes: register the artifact, confirm creation to the
+        // model in bounded text (the library informs creation, never delivery).
+        const descriptor = createArtifact({
+          filename: execution.value?.filename,
+          mimeType: execution.value?.mimeType,
+          data: execution.value?.bytes ?? execution.value?.data,
+        }, { limits });
+        artifactsOut?.push({ descriptor, bytes: execution.value?.bytes ?? execution.value?.data });
+        const confirmation = `artifact created (not delivered): id=${descriptor.id} filename=${descriptor.filename} mimeType=${descriptor.mimeType} sizeBytes=${descriptor.sizeBytes} sha256=${descriptor.checksum.value}`;
+        toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: true, error: null, durationMs: execution.durationMs, resultBytes: descriptor.sizeBytes });
+        emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs });
+        messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: confirmation });
+        continue;
+      }
+      toolExecutions.push({
+        callId: entry.callId,
+        tool: entry.tool.name,
+        round: rounds,
+        ok: true,
+        error: null,
+        durationMs: execution.durationMs,
+        resultBytes: execution.resultBytes,
+      });
+      if (execution.format === "json") {
+        // D-12: tool-declared structured output reaches the consumer as a real
+        // json block (and reaches the model as its serialized tool message).
+        jsonOut?.push({ tool: entry.tool.name, value: execution.value });
+      }
+      emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs, resultBytes: execution.resultBytes });
+      messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: execution.modelText });
+    }
+
+    if (askedNow) {
+      return { outcome: "ask_user", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser, messages };
+    }
+    if (rounds >= limits.maxToolRounds) {
+      // D-08: the model gets NO extra round after the limit — its last text
+      // stands and the session marks the partial result with a warning.
+      return { outcome: "rounds_exhausted", text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages };
+    }
+  }
+}
+
+/** Structured rejection: recorded, evented and fed back to the model. */
+function pushRejection(toolExecutions, messages, { callId, tool, rounds, code, message, emit = () => {} }) {
+  toolExecutions.push({ callId, tool, round: rounds, ok: false, error: { code, message: boundText(message, 300) }, durationMs: 0, resultBytes: 0 });
+  emit?.(EVENT_TYPES.TOOL_REJECTED, { callId, tool, code });
+  messages.push({ role: "tool", name: tool, toolCallId: callId, text: `Error ${code}: ${boundText(message, 300)}` });
+}
+
+/** Provider call with the D-09 retry policy: network-class failures only. */
+async function chatWithRetry({ provider, messages, registry, limits, signal, emit, round }) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= Math.max(0, limits.providerRetries); attempt += 1) {
+    if (signal?.aborted) throw new AgentKitError("PROVIDER_CANCELLED", "turn cancelled before provider call");
+    emit(EVENT_TYPES.MODEL_REQUEST, { round, attempt });
+    try {
+      const response = await provider.chat({
+        messages,
+        tools: registry.specs(),
+        signal,
+        timeoutMs: limits.providerTimeoutMs,
+      });
+      return {
+        text: typeof response?.text === "string" ? response.text : "",
+        toolCalls: Array.isArray(response?.toolCalls) ? response.toolCalls : [],
+        usage: response?.usage ?? null,
+      };
+    } catch (caught) {
+      const kitError = caught instanceof AgentKitError
+        ? caught
+        : new AgentKitError("PROVIDER_UNAVAILABLE", boundText(caught?.message ?? "provider failure", 300));
+      lastError = kitError;
+      if (!RETRYABLE.has(kitError.code) || attempt >= limits.providerRetries || signal?.aborted) throw kitError;
+      await sleep(Math.min(500, 250 * (attempt + 1)), signal);
+    }
+  }
+  throw lastError;
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}

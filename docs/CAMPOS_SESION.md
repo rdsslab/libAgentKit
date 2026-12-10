@@ -78,7 +78,7 @@ Campos eliminados en 1.0 del historial y del envelope: `replyToMessageId` y `thr
 ## Códigos relevantes
 
 - `SESSION_BUSY` (recoverable): cola del scope llena.
-- `INPUT_DUPLICATE_MESSAGE`: reintento con `messageId` ya procesado.
+- `INPUT_DUPLICATE_MESSAGE`: deprecated (ya no se lanza). Ahora devuelve `cancelled` + `DUPLICATE_SUPPRESSED` cuándo se detecta un mensaje duplicado.
 - `SESSION_QUEUED` (evento): turno encolado.
 - `SUMMARY_TRUNCATED` (warning): resumen recortado por presupuesto.
 - `SUMMARY_STALE_NOT_INJECTED` (warning): resumen invalidado por redacción y no inyectado.

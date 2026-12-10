@@ -1,0 +1,9 @@
+state
+project/js
+project/icons
+project/index.html
+project/styles.css
+project/manifest.webmanifest
+project/service-worker.js
+vendor/agentkit/node_modules
+tests

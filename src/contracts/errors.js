@@ -9,7 +9,6 @@
 export const ERROR_CODES = Object.freeze({
   // input / session
   INPUT_INVALID: { recoverable: false, source: "input" },
-  INPUT_DUPLICATE_MESSAGE: { recoverable: false, source: "input" },
   INPUT_TOO_LARGE: { recoverable: false, source: "input" },
   SESSION_CONCURRENT: { recoverable: true, source: "session" },
   SESSION_BUSY: { recoverable: true, source: "session" },
