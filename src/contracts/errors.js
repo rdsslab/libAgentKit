@@ -13,6 +13,7 @@ export const ERROR_CODES = Object.freeze({
   INPUT_TOO_LARGE: { recoverable: false, source: "input" },
   SESSION_CONCURRENT: { recoverable: true, source: "session" },
   SESSION_BUSY: { recoverable: true, source: "session" },
+  RATE_LIMITED: { recoverable: true, source: "session" },
   PROVIDER_BUSY: { recoverable: true, source: "session" },
   CONTEXT_OVERFLOW: { recoverable: true, source: "session" },
   HISTORY_INVALID: { recoverable: false, source: "input" },

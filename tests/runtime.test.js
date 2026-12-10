@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createRuntime } from "../src/runtime/runtime.js";
+import { AgentKitError } from "../src/contracts/errors.js";
 import { createMemoryStore } from "../src/runtime/store-memory.js";
 import { defineTool } from "../src/core/tools.js";
 import { createFakeProvider } from "./helpers.js";
@@ -227,6 +228,31 @@ test("runtime: onTurnStart receives the full v4 payload", async () => {
   assert.equal(payloads[0].actorId, "user:7");
   assert.equal(payloads[0].messageId, "m1");
   assert.equal(payloads[0].queueDepth, 0);
+});
+
+test("runtime: onTurnStart can reject before queueing and runs once per message", async () => {
+  const calls = [];
+  const provider = createFakeProvider({ script: [{ text: "ok" }] });
+  const runtime = createRuntime({
+    provider,
+    hooks: {
+      onTurnStart: ({ messageId }) => {
+        calls.push(messageId);
+        return messageId !== "blocked";
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => runtime.send({ scopeId: "s1", messageId: "blocked", text: "no" }),
+    (error) => error instanceof AgentKitError && error.code === "RATE_LIMITED",
+  );
+  assert.equal(provider.calls.length, 0, "rejected turn must not reach the provider");
+
+  const ok = await runtime.send({ scopeId: "s1", messageId: "m1", text: "sí" });
+  assert.equal(ok.envelope.status, "completed");
+  assert.deepEqual(calls, ["blocked", "m1"], "hook sees each message exactly once");
+  assert.equal(provider.calls.length, 1);
 });
 
 test("runtime: createAgentFor gives each scope its own tool instances and state", async () => {

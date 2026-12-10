@@ -276,10 +276,6 @@ export function createRuntime({
       return duplicateResult(entry, scopeId, messageId);
     }
 
-    if (typeof hooks.onTurnStart === "function") {
-      try { await hooks.onTurnStart({ scopeId, actorId: input.actorId ?? null, messageId, queueDepth: Math.max(0, entry.depth - 1) }); } catch { /* hook errors must not break the turn */ }
-    }
-
     await acquireGlobal();
     try {
       // Re-check dedupe after waiting in queue/semaphore.
@@ -310,6 +306,19 @@ export function createRuntime({
       // Fast-path dedupe before queueing.
       if (messageId && entry.recentIds.includes(messageId)) {
         return duplicateResult(entry, scopeId, messageId);
+      }
+
+      // onTurnStart puede rechazar el turno antes de encolarlo (rate limit por
+      // actor). Se llama exactamente una vez por mensaje y solo aquí.
+      if (typeof hooks.onTurnStart === "function") {
+        const decision = await Promise.resolve()
+          .then(() => hooks.onTurnStart({ scopeId, actorId: input.actorId ?? null, messageId, queueDepth: entry.depth }))
+          .catch(() => undefined);
+        if (decision === false) {
+          throw new AgentKitError("RATE_LIMITED", `turn rejected by onTurnStart for scope "${scopeId}"`, {
+            details: { scopeId },
+          });
+        }
       }
 
       if (entry.depth >= q.maxDepthPerScope) {
