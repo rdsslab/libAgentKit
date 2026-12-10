@@ -40,20 +40,24 @@ export function createScriptedProvider({ script = [], model = "scripted", capabi
 }
 
 /** Real tool factories available to the corpus (all optional, none privileged). */
-export async function buildTools(names, { fakeSearch = null } = {}) {
+export async function buildTools(names, { fakeSearch = null, realSearch = null } = {}) {
   const tools = [];
   for (const name of names) {
     if (name === "calculator") {
       const { createCalculatorTool } = await import("../tools/calculator/index.js");
       tools.push(createCalculatorTool());
     } else if (name === "web_search") {
-      const { createWebSearchTool } = await import("../tools/web-search/index.js");
+      const { createWebSearchTool, searxngSearch } = await import("../tools/web-search/index.js");
       tools.push(createWebSearchTool({
-        search: async ({ query, signal }) => ({
-          engine: fakeSearch?.engine ?? "fake",
-          results: fakeSearch?.results ?? [],
-        }),
+        // Casos live con SearXNG disponible: búsqueda REAL (y el resultado es
+        // dato no confiable igual). Sin SearXNG, el corpus declara `requires`.
+        search: realSearch
+          ? (input) => searxngSearch({ baseUrl: realSearch, ...input })
+          : async () => ({ engine: fakeSearch?.engine ?? "fake", results: fakeSearch?.results ?? [] }),
       }));
+    } else if (name === "fetch_page") {
+      const { createFetchPageTool } = await import("../tools/web-fetch/index.js");
+      tools.push(createFetchPageTool({}));
     } else if (name === "create_file") {
       const { createCreateFileTool } = await import("../tools/create-file/index.js");
       tools.push(createCreateFileTool());

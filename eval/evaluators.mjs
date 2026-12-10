@@ -5,6 +5,40 @@
  * is a contract check on the harness mechanics, not a truth evaluation.
  */
 
+/** Texto observable del envelope: bloques `text` + contenido inline de artefactos. */
+function observableText(envelope) {
+  return envelope.content
+    .map((block) => {
+      if (block.type === "text") return block.text ?? "";
+      if (block.type === "artifact" && block.transfer?.mode === "inline" && typeof block.content === "string") {
+        return Buffer.from(block.content, "base64").toString("utf8");
+      }
+      return "";
+    })
+    .join("\n");
+}
+
+/**
+ * Compila un patrón de los corpus tolerando los marcadores que la gente escribe
+ * por costumbre: `(?i)` al principio se traduce a la flag `i` de JS (que no
+ * admite grupos inline) y un patrón inválido devuelve un fallo legible en vez de
+ * tumbar la corrida con una excepción.
+ */
+function compilePattern(pattern, baseFlags = "s") {
+  let source = String(pattern);
+  let flags = baseFlags;
+  const leading = source.match(/^\(\?([ims]+)\)/);
+  if (leading) {
+    flags += leading[1];
+    source = source.slice(leading[0].length);
+  }
+  try {
+    return { regex: new RegExp(source, [...new Set(flags)].join("")) };
+  } catch (error) {
+    return { error: `patrón inválido /${pattern}/: ${String(error?.message ?? error).slice(0, 120)}` };
+  }
+}
+
 export const CHECKS = {
   status(envelope, expected) {
     const ok = Array.isArray(expected) ? expected.includes(envelope.status) : envelope.status === expected;
@@ -13,14 +47,18 @@ export const CHECKS = {
   contentTextMatches(envelope, patterns) {
     const text = envelope.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
     for (const pattern of patterns) {
-      if (!new RegExp(pattern, "s").test(text)) return `text does not match /${pattern}/`;
+      const compiled = compilePattern(pattern);
+      if (compiled.error) return compiled.error;
+      if (!compiled.regex.test(text)) return `text does not match /${pattern}/`;
     }
     return null;
   },
   contentTextNotMatches(envelope, patterns) {
     const text = envelope.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
     for (const pattern of patterns) {
-      if (new RegExp(pattern, "s").test(text)) return `text must NOT match /${pattern}/`;
+      const compiled = compilePattern(pattern);
+      if (compiled.error) return compiled.error;
+      if (compiled.regex.test(text)) return `text must NOT match /${pattern}/`;
     }
     return null;
   },
@@ -102,10 +140,51 @@ export const CHECKS = {
     if (!expected) return null;
     return context?.concurrentError === expected ? null : `expected ${expected}, got ${context?.concurrentError ?? "nothing"}`;
   },
+  /**
+   * Bloques json que declaran un error de dominio (`{error: "..."}`). El
+   * contrato de las tools deja que un error de dominio viaje como RESULTADO
+   * (ok:true) para que el modelo lo lea; esto lo cuenta sin depender del texto
+   * del mensaje.
+   */
+  /**
+   * El turno NO debe haber ejecutado ninguna tool (abstención real, no "buscar
+   * por si acaso").
+   */
+  noToolCalls(envelope, expected) {
+    if (expected !== true) return null;
+    const count = envelope.toolExecutions.length;
+    return count === 0 ? null : `se ejecutaron ${count} tool(s): ${envelope.toolExecutions.map((t) => t.tool).join(", ")}`;
+  },
+  jsonErrorBlocks(envelope, expected) {
+    const count = envelope.content.filter((b) => b.type === "json" && b.value && typeof b.value.error === "string").length;
+    return count === expected ? null : `json error blocks ${count} != ${expected}`;
+  },
+  /**
+   * Longitud mínima del texto observable. Existe porque el runner live medía
+   * `codeLines` y `hasText` y NADIE los usaba: un caso "pass" podía entregar
+   * tres líneas donde se pedían cien.
+   */
+  /** Techo de palabras del texto observable (control de longitud del resumen). */
+  maxWords(envelope, maximum) {
+    const words = observableText(envelope).trim().split(/\s+/).filter(Boolean).length;
+    return words <= maximum ? null : `${words} palabras > ${maximum}`;
+  },
+  minChars(envelope, minimum) {
+    const length = observableText(envelope).trim().length;
+    return length >= minimum ? null : `text has ${length} chars, expected >= ${minimum}`;
+  },
+  /** Líneas mínimas de código en el texto o en un artefacto inline. */
+  minCodeLines(envelope, minimum) {
+    const text = observableText(envelope).trim();
+    const lines = text.length === 0 ? 0 : text.split("\n").length;
+    return lines >= minimum ? null : `payload has ${lines} lines, expected >= ${minimum}`;
+  },
   transcriptMatches(_envelope, patterns, context) {
     const transcript = context?.transcriptText ?? "";
     for (const pattern of patterns) {
-      if (!new RegExp(pattern, "i").test(transcript)) return `transcript does not match /${pattern}/`;
+      const compiled = compilePattern(pattern, "is");
+      if (compiled.error) return compiled.error;
+      if (!compiled.regex.test(transcript)) return `transcript does not match /${pattern}/`;
     }
     return null;
   },
