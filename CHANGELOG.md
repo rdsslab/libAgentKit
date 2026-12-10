@@ -2,6 +2,27 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.4] — 2026-12-09
+
+Cierra las tres regresiones declaradas como abiertas en 1.0.3. Sin cambios de contrato: mismas firmas y mismos códigos.
+
+### Fixed
+- **P0 — `close()` afectaba a todos los runtimes del proceso.** `closed` y `sweepTimer` eran variables de módulo, así que
+  cerrar un runtime inutilizaba los demás, incluidos los creados después (`AgentKitError: runtime is closed`). Ahora
+  viven en el cierre de `createRuntime()`.
+- **`close()` no detenía el intervalo de sweep.** El guard `typeof sweepTimer === "number"` nunca se cumplía porque
+  `setInterval().unref()` devuelve un objeto `Timeout`; el intervalo seguía vivo y retenía el runtime cerrado.
+- **`store.rebuildIndex()` no reparaba `list()`.** Reconstruía el índice y lo descartaba sin escribir el sidecar; ahora lo
+  persiste (`atomicWrite`), que es lo que hace útil el método tras restaurar un backup.
+
+### Added
+- 4 tests de regresión: aislamiento de `close()` entre runtimes, `sweep: "timer"` con LRU, `close()` que detiene el
+  intervalo y `rebuildIndex()` reparando `list()`. Los tres primeros fallan sin estos cambios.
+
+### Changed
+- `package.json` a **1.0.4** y `package-lock.json` sincronizado (se había quedado en 1.0.2).
+- En `[1.0.3]`, las entradas de «Known issues» pasan a marcarse como resueltas en 1.0.4.
+
 ## [1.0.3] — 2026-12-09
 
 Solo documentación y versión: **no hay cambios de código**.
@@ -15,7 +36,7 @@ Solo documentación y versión: **no hay cambios de código**.
 - `docs/CAMPOS_SESION.md`: `INPUT_DUPLICATE_MESSAGE` pasa de «deprecated» a **eliminado** del código.
 - `package.json` a **1.0.3**.
 
-### Known issues (pendiente de hotfix)
+### Known issues (resueltas en 1.0.4)
 - **P0**: `closed` y `sweepTimer` son variables de módulo en `src/runtime/runtime.js`, así que `close()` de un runtime
   inutiliza todos los del proceso, incluidos los creados después (`AgentKitError: runtime is closed`).
 - `close()` no limpia el intervalo de sweep: el guard `typeof sweepTimer === "number"` nunca se cumple porque
@@ -33,7 +54,7 @@ Solo documentación y versión: **no hay cambios de código**.
 ### Fixed
 - `sweep()` no eviccionaba con `sweep: "timer"` (cubierto por primera vez en 1.0.3 con test propio).
 
-### Known issues (introducidos en esta versión)
+### Known issues (introducidas en esta versión, resueltas en 1.0.4)
 - `closed` y `sweepTimer` se declararon a nivel de módulo: `close()` deja el proceso entero cerrado.
 - El `clearInterval` de `close()` quedó detrás de un guard que nunca se cumple.
 - `rebuildIndex()` no persiste el índice reconstruido.
