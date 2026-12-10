@@ -50,7 +50,7 @@ El núcleo de `libAgentKit` es agnóstico de canal. Cada adaptador traduce un ca
 5. Si `status=needs_input`, mostrar pregunta/opciones y responder con el mismo `scopeId`.
 6. Si `error.recoverable=true` o `SESSION_BUSY`, ofrecer reintento/backoff.
 7. Revisar `envelope.warnings` y `envelope.status` para warnings conocidos:
-   - `RATE_LIMITED`: aplicar backoff y reintentar después de `envelope.retryAfterMs` ms.
+   - `RATE_LIMITED`: **se lanza como error** (no está en `warnings`). Aplicar backoff y reintentar en `hooks.onTurnStart`. El campo `retryAfterMs` no está en el envelope; usar `SESSION_BUSY.details.retryAfterMs` si está disponible.
    - `SUMMARY_REDACTED`: el resumen fue redactado (solo una vez por turno).
    - `AUDIT_TRUNCATED`: se purgaron entradas por límite de auditoría.
    - `DUPLICATE_SUPPRESSED`: el mensaje fue un reintento duplicado sin nuevo trabajo.
@@ -72,8 +72,11 @@ export async function onChannelMessage(msg) {
     quoted: msg.replyText ? { text: msg.replyText, from: msg.replyUserId } : undefined,
   });
   if (deduped) return;
-  if (replayable) /* mensaje idempotente: seguro reenviar */
-  return renderEnvelopeToChannel(msg.chatId, envelope);
+  if (replayable) {
+  // El mensaje es idempotente: seguro reenviar sin riesgo de efectos secundarios duplicados.
+  // Se puede renderizar directamente o acumular en cola de reintentos.
+}
+return renderEnvelopeToChannel(msg.chatId, envelope);
 }
 ```
 
