@@ -18,6 +18,61 @@
 import { defineTool } from "../../src/core/tools.js";
 import { guardedFetch } from "../shared/ssrf-guard.js";
 
+/**
+ * Bounds shared by the injectable providers below. `guardedFetch` already
+ * applies them to the scraping defaults; the host-configured providers talk to
+ * an arbitrary baseUrl, so they must bound themselves or a silent/slow/huge
+ * answer hangs or bloats the turn.
+ */
+export const SEARCH_TIMEOUT_MS = 10_000;
+export const SEARCH_MAX_BYTES = 1024 * 1024;
+
+const boundSignal = (signal, timeoutMs) => {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+};
+
+/** Read a JSON body WITHOUT trusting its size; throws past maxBytes. */
+async function readBoundedJson(response, maxBytes) {
+  const declared = Number(response?.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`search provider response is ${declared} bytes (limit ${maxBytes})`);
+  }
+  const stream = response?.body;
+  if (!stream || typeof stream.getReader !== "function") {
+    const text = String(await response.text());
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error(`search provider response exceeds ${maxBytes} bytes`);
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error("search provider returned a non-JSON body");
+    }
+  }
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error(`search provider response exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.cancel?.().catch?.(() => {});
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new Error("search provider returned a non-JSON body");
+  }
+}
+
 export const WEB_SEARCH_TOOL_NAME = "web_search";
 
 const REQUEST_HEADERS = {
@@ -168,17 +223,24 @@ export async function autoWebSearch({ query, maxResults = 5, signal, fetchImpl =
  * API key, no scraping — the engine does the anti-bot work for us.
  * Response shape: { results: [{ url, title, content, publishedDate? }] }.
  */
-export async function searxngSearch({ baseUrl, query, maxResults = 5, language = "es", signal, fetchImpl = fetch } = {}) {
+export async function searxngSearch({ baseUrl, query, maxResults = 5, language = "es", signal, fetchImpl = fetch, timeoutMs = SEARCH_TIMEOUT_MS, maxBytes = SEARCH_MAX_BYTES } = {}) {
   if (!baseUrl) throw new Error("searxngSearch requires baseUrl (e.g. http://127.0.0.1:8888)");
   const target = new URL(`${String(baseUrl).replace(/\/+$/, "")}/search`);
   target.searchParams.set("q", query);
   target.searchParams.set("format", "json");
   if (language) target.searchParams.set("language", language);
-  const response = await fetchImpl(target, { headers: { accept: "application/json" }, signal });
+  const response = await fetchImpl(target, {
+    headers: { accept: "application/json" },
+    signal: boundSignal(signal, timeoutMs),
+    redirect: "manual",
+  });
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error(`SearXNG answered a redirect (HTTP ${response.status}); point baseUrl at the final address`);
+  }
   if (!response.ok) {
     throw new Error(`SearXNG HTTP ${response.status} (¿format=json habilitado en settings.yml?)`);
   }
-  const payload = await response.json();
+  const payload = await readBoundedJson(response, maxBytes);
   return {
     engine: "searxng",
     results: (payload?.results ?? [])
@@ -194,7 +256,7 @@ export async function searxngSearch({ baseUrl, query, maxResults = 5, language =
 }
 
 /** Recommended provider shape: an HTTP-JSON search API the host configures. */
-export async function httpJsonSearch({ url, method = "GET", queryParam = "q", limitParam = "limit", queryField = "query", limitField = "max_results", apiKey = null, headers = {}, name = "http-json", query, maxResults = 5, signal, fetchImpl = fetch } = {}) {
+export async function httpJsonSearch({ url, method = "GET", queryParam = "q", limitParam = "limit", queryField = "query", limitField = "max_results", apiKey = null, headers = {}, name = "http-json", query, maxResults = 5, signal, fetchImpl = fetch, timeoutMs = SEARCH_TIMEOUT_MS, maxBytes = SEARCH_MAX_BYTES } = {}) {
   if (!url) throw new Error("http-json search provider requires a url");
   let target = String(url);
   let body;
@@ -209,9 +271,20 @@ export async function httpJsonSearch({ url, method = "GET", queryParam = "q", li
     body = JSON.stringify({ [queryField]: query, [limitField]: maxResults });
     requestHeaders["content-type"] = "application/json";
   }
-  const response = await fetchImpl(target, { method: String(method).toUpperCase(), headers: requestHeaders, body, signal });
+  const response = await fetchImpl(target, {
+    method: String(method).toUpperCase(),
+    headers: requestHeaders,
+    body,
+    signal: boundSignal(signal, timeoutMs),
+    // The bearer token belongs to the configured endpoint, not to whatever a
+    // redirect names: hops are reported, never followed.
+    redirect: "manual",
+  });
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error(`search provider answered a redirect (HTTP ${response.status}); point url at the final address`);
+  }
   if (!response.ok) throw new Error(`search provider HTTP ${response.status}`);
-  const payload = await response.json();
+  const payload = await readBoundedJson(response, maxBytes);
   const rows = Array.isArray(payload) ? payload : (payload?.results ?? payload?.data ?? []);
   return {
     engine: name,

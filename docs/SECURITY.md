@@ -29,15 +29,18 @@ verifica y lo que el host controla.
 | Tool | Riesgo | Mitigación integrada | Límite honesto |
 |---|---|---|---|
 | `run_command` | Ejecución arbitraria | Allowlist **vacía por defecto**, sin shell jamás, entorno restringido, aprobación/auditoría, scrubbing de secretos, sin reintentos | **Una allowlist NO es un sandbox** (§9): el aislamiento real es del host (contenedor/usuario sin privilegios) |
-| `web_search` | SSRF, contenido hostil | Guard con rechazo de loopback/privada/link-local/metadata/IPv6 mapeada/enteros; revalidación de cada redirección; tope de bytes; solo tipos textuales | La comprobación literal no evita DNS rebinding/TOCTOU: para garantías fuertes el host aporta `fetchImpl` que fije la IP |
+| `web_search` | SSRF, contenido hostil | Guard con rechazo de loopback/privada/link-local/metadata/enteros y de **todo IPv6 que lleve una IPv4 dentro** (mapeada, traducida, NAT64, compatible; en forma hexadecimal, que es como la deja `URL`) parseando el literal a 16 bytes y fallando cerrado; revalidación de cada redirección; tope de bytes; solo tipos textuales | La comprobación literal no evita DNS rebinding/TOCTOU: para garantías fuertes el host aporta `fetchImpl` que fije la IP |
 | `create_file` | Escritura | Filename saneado (sin traversal), MIME explícito, JSON validado, límites de tamaño | Crea artefactos en memoria; escribir a disco es del host |
-| `speech/*`, `media/frames` | Servicios externos locales | URL fija por configuración, timeouts propios, límites de tamaño, degradación con warnings | Las credenciales solo van al servicio configurado |
+| `speech/*`, `media/frames` | Servicios externos locales | URL fija por configuración, timeouts propios, límites de tamaño, degradación con warnings, **sin seguir redirects** (una 3xx es error: la clave no viaja a otro host) | Las credenciales solo van al servicio configurado — verificado por test |
 
 ## Hardening de red para producción (opt-in)
 
 El guard SSRF de `web_search`/`fetch_page` hace una comprobación literal del
 host en cada salto (loopback, privada, link-local, metadata, tricks
-decimal/hex/octal, IPv4-mapeado en IPv6) y revalida cada redirección. Esa
+decimal/hex/octal, y cualquier IPv6 que embeba una IPv4 —mapeada
+`::ffff:0:0/96`, traducida `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96`, compatible
+`::/96`—, parseado a bytes y no por texto: lo que no parsea se rechaza) y
+revalida cada redirección. Esa
 comprobación **no previene por sí sola DNS rebinding ni TOCTOU**: entre la
 validación y el conectado la DNS puede resolverse a otra IP.
 

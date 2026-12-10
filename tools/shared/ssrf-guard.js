@@ -3,10 +3,14 @@
  * `src/utils/network.js`, MIT, extended with a guarded fetch).
  *
  * Rejects non-http(s) schemes and hosts that are loopback, private,
- * link-local (incl. cloud metadata), multicast, reserved, IPv4-mapped IPv6,
- * or literal-host tricks (decimal/hex/octal forms of 127.0.0.1). The
- * guarded fetch re-validates EVERY redirect hop, caps the response size and
- * enforces http(s) content types only.
+ * link-local (incl. cloud metadata), multicast, reserved, IPv6 literals that
+ * CARRY an IPv4 address (mapped `::ffff:0:0/96`, translated
+ * `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96`, compatible `::/96` — in dotted or
+ * hexadecimal form, which is how URL keeps them), or literal-host tricks
+ * (decimal/hex/octal forms of 127.0.0.1). IPv6 literals are parsed to their
+ * 16 bytes, never matched as text: a literal the parser cannot read is
+ * refused (fail closed). The guarded fetch re-validates EVERY redirect hop,
+ * caps the response size and enforces http(s) content types only.
  *
  * Honest limit (documented in the original): the literal check is
  * synchronous and cannot prevent DNS rebinding/TOCTOU by itself. Hosts that
@@ -55,105 +59,75 @@ const isPrivateIPv4 = ([a, b]) => (
   || a >= 224
 );
 
-const normalizeIPv6 = (host) => String(host ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+const normalizeIPv6 = (host) => String(host ?? "").trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+
+/** Parse an IPv6 literal into its 16 bytes, or null when it is not IPv6. */
+export const parseIPv6Bytes = (host) => {
+  let text = normalizeIPv6(host);
+  if (!text.includes(":")) return null;
+  const zone = text.indexOf("%");
+  if (zone >= 0) text = text.slice(0, zone); // fe80::1%eth0
+  // A trailing dotted quad is two more groups: ::ffff:127.0.0.1 = ::ffff:7f00:1
+  const dotted = text.match(/(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (dotted) {
+    const quad = parseIPv4Loose(dotted[1]);
+    if (!quad) return null;
+    text = `${text.slice(0, dotted.index)}${((quad[0] << 8) | quad[1]).toString(16)}:${((quad[2] << 8) | quad[3]).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if (halves.length === 1 && head.length !== 8) return null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 0 || (halves.length === 2 && missing < 1)) return null;
+  const groups = [...head, ...Array(missing).fill("0"), ...tail];
+  const bytes = new Uint8Array(16);
+  for (let index = 0; index < 8; index += 1) {
+    if (!/^[0-9a-f]{1,4}$/.test(groups[index])) return null;
+    const value = parseInt(groups[index], 16);
+    bytes[index * 2] = (value >> 8) & 0xff;
+    bytes[index * 2 + 1] = value & 0xff;
+  }
+  return bytes;
+};
+
+const zeroPrefix = (bytes, length) => bytes.subarray(0, length).every((byte) => byte === 0);
+
+/**
+ * IPv4 address carried inside an IPv6 literal, or null. Covers the three
+ * embeddings that reach a real IPv4 destination:
+ *   ::ffff:0:0/96 (IPv4-mapped), 64:ff9b::/96 (NAT64) and ::/96 (IPv4-compatible).
+ */
+const embeddedIPv4 = (bytes) => {
+  if (zeroPrefix(bytes, 10) && bytes[10] === 0xff && bytes[11] === 0xff) return [...bytes.subarray(12)];
+  // ::ffff:0:0:0/96 (IPv4-translated, RFC 2765): the ffff sits one group earlier.
+  if (zeroPrefix(bytes, 8) && bytes[8] === 0xff && bytes[9] === 0xff && bytes[10] === 0x00 && bytes[11] === 0x00) {
+    return [...bytes.subarray(12)];
+  }
+  if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b && zeroPrefix(bytes.subarray(4), 8)) {
+    return [...bytes.subarray(12)];
+  }
+  if (zeroPrefix(bytes, 12)) return [...bytes.subarray(12)];
+  return null;
+};
 
 const isPrivateIPv6 = (host) => {
-  const v = normalizeIPv6(host);
-  if (!v.includes(":")) return false;
-  if (v === "::" || v === "::1") return true;
-  // Check for IPv4-mapped IPv6 addresses: ::ffff:a.b.c.d or ::ffff:a:b:c:d or ::ffff:a9fe:a9fe
-  const mapped = v.match(/^::ffff:/);
-  if (mapped) {
-    // Extract the IPv4-embedded part after ::ffff:
-    const suffix = v.slice(7); // remove ::ffff:
-    let ipv4Bytes;
-    // Try decimal dotted format: 127.0.0.1
-    const decimalMatch = suffix.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (decimalMatch) {
-      ipv4Bytes = parseIPv4Loose(suffix);
-    } else {
-      // Try hex groups: a9fe:a9fe or 0a00:0001
-      const groups = suffix.split(":");
-      if (groups.length === 4) {
-        // All groups are hex
-        ipv4Bytes = groups.map(g => parseInt(g, 16));
-        // Validate all are valid bytes
-        if (ipv4Bytes.some(n => !Number.isInteger(n) || n < 0 || n > 255)) ipv4Bytes = null;
-      } else if (groups.length === 2 && /^\d+\.\d+\.\d+\.$/.test(groups.join("."))) {
-        // Mixed: hex groups but joined as decimal dotted (unlikely but handle)
-        ipv4Bytes = parseIPv4Loose(groups.join("."));
-      } else {
-        ipv4Bytes = null;
-      }
-    }
-    if (ipv4Bytes) return isPrivateIPv4(ipv4Bytes);
-    // If we can't parse it, reject it (secure default)
-    return true;
-  }
-  if (/^f[cd][0-9a-f]{2}:/.test(v)) return true; // fc00::/7 unique-local
-  if (/^fe[89ab][0-9a-f]:/.test(v)) return true; // fe80::/10 link-local
-  if (/^ff[0-9a-f]{2}:/.test(v)) return true; // ff00::/8 multicast
-  // Check for NAT64 ranges: ::7f00::/16 and 64:ff9b::/16
-  if (/^::7f00:/.test(v) || /^64:ff9b::/.test(v)) return true;
+  const bytes = parseIPv6Bytes(host);
+  // Fail closed: a ": " inside a hostname means IPv6, and anything the parser
+  // cannot read must not be treated as public.
+  if (!bytes) return true;
+  const embedded = embeddedIPv4(bytes);
+  if (embedded) return isPrivateIPv4(embedded); // the literal IS that IPv4 address
+  if ((bytes[0] & 0xfe) === 0xfc) return true; // fc00::/7 unique-local
+  if (bytes[0] === 0xfe) return true; // fe80::/10 link-local (+ fec0::/10 site-local)
+  if (bytes[0] === 0xff) return true; // ff00::/8 multicast
   return false;
 };
 
 const PRIVATE_HOST_SUFFIXES = ["localhost", ".localhost", ".local", ".internal", ".home.arpa"];
 const PRIVATE_HOSTS = new Set(["metadata", "metadata.google.internal", "metadata.goog"]);
 
-
-
-/** Parse an IPv6 literal into a 16-byte array. Handles plain addresses,
- *  IPv4-mapped (`::ffff:a.b.c.d`, `::ffff:a:b:c:d`, `::ffff:a9fe:a9fe`),
- *  NAT64 (`::7f00:1`, `64:ff9b::7f00:1`), and compatible formats.
- *  Returns null when the address cannot be parsed. */
-export function parseIPv6Bytes(host) {
-  const text = String(host ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (!text) return null;
-  // IPv4-mapped or IPv4-compatible: ::ffff:a.b.c.d
-  const mapped = text.match(/^::ffff:([\d\.]+)$/);
-  if (mapped) {
-    const ipv4 = parseIPv4Loose(mapped[1]);
-    return ipv4 ? ipv4 : null;
-  }
-  // IPv4-compatible legacy: ::a.b.c.d
-  const compat = text.match(/^::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  if (compat) {
-    const ipv4 = parseIPv4Loose(compat[1]);
-    return ipv4 ? ipv4 : null;
-  }
-  // Full 128-bit IPv6 in hex groups (8 groups of 16 bits)
-  const groups = text.split(":");
-  if (groups.length === 8) {
-    const bytes = groups.map(g => parseInt(g, 16));
-    if (bytes.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-    return bytes;
-  }
-  // NAT64: ::7f00::/16 (e.g., ::7f00:1, ::7f00:0:1)
-  if (/^::7f00:/.test(text)) {
-    const after = text.slice(7);
-    const lastPart = after.split(":").pop();
-    if (lastPart) {
-      const byte = parseInt(lastPart, 16);
-      if (!isNaN(byte) && byte >= 0 && byte <= 255) {
-        return [127, 0, 0, byte];
-      }
-    }
-  }
-  // NAT64: 64:ff9b::/16 (e.g., 64:ff9b::7f00:1)
-  if (/^64:ff9b::/.test(text)) {
-    const after = text.slice(8);
-    const lastPart = after.split(":").pop();
-    if (lastPart) {
-      const byte = parseInt(lastPart, 16);
-      if (!isNaN(byte) && byte >= 0 && byte <= 255) {
-        return [0, 100, 64, byte];
-      }
-    }
-  }
-  // Mixed notation with :: shorthand is not supported (secure default)
-  return null;
-}
 /** True when the hostname is loopback/private/link-local/reserved. */
 export function isPrivateHost(hostname) {
   const host = String(hostname ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -162,33 +136,7 @@ export function isPrivateHost(hostname) {
   if (PRIVATE_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(suffix))) return true;
   const ipv4 = parseIPv4Loose(host);
   if (ipv4) return isPrivateIPv4(ipv4);
-  if (host.includes(":")) {
-    // Try parseIPv6Bytes first for consistent handling of all IPv6 formats
-    const bytes = parseIPv6Bytes(host);
-    if (bytes) return isPrivateIPv4(bytes);
-    // Fall back to isPrivateIPv6 for other checks
-    // Also handle normalized Node.js URL form ::ffff:808:808
-    const normalizedMatch = host.match(/^::ffff:(\d+):(\d+)$/);
-    if (normalizedMatch) {
-      // The Node.js URL parser normalizes ::ffff:8.8.8.8 to ::ffff:808:808
-      // Try to determine if the address is private by checking the decimal values
-      const a = parseInt(normalizedMatch[1]);
-      const b = parseInt(normalizedMatch[2]);
-      // If both values are > 255, they might be hex-like representations;
-      // for the normalized form, check if they represent private IPv4 ranges
-      if (a > 255 && b > 255) {
-        // Check if the address resembles known private ranges in normalized form
-        // ::ffff:808:808 = 8.8.8.8 (public)
-        // ::ffff:101:101 = 1.1.1.1 (public)
-        // ::ffff:7f00:1 = 127.0.0.1 (private, but already handled by NAT64 check)
-        // ::ffff:a00:1 = 10.0.0.1 (private)
-        // General rule: if the decimal values don't correspond to known private ranges,
-        // treat as public (secure default for unknown normalized forms)
-        return false; // Treat unknown normalized forms as public
-      }
-    }
-    return isPrivateIPv6(host);
-  }
+  if (host.includes(":")) return isPrivateIPv6(host);
   return false;
 }
 

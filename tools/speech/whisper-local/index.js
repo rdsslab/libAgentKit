@@ -70,7 +70,14 @@ export function createWhisperLocalTranscriber({
       headers,
       body: form,
       signal: composed,
+      // The API key goes ONLY to baseUrl: a redirect would hand the header (and
+      // the audio) to whatever host the answer names, so hops are not followed.
+      redirect: "manual",
     });
+    if (response.status >= 300 && response.status < 400) {
+      const target = response.headers?.get?.("location") ?? "unknown";
+      throw new Error(`transcription service redirected (HTTP ${response.status}) to ${String(target).slice(0, 120)}: refusing to forward the API key`);
+    }
     if (!response.ok) throw serviceError(response.status, await response.text().catch(() => ""));
     const payload = await response.json();
     const text = typeof payload?.text === "string" ? payload.text.trim() : "";

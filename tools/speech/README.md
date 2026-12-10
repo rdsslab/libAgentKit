@@ -7,6 +7,10 @@ Integraciones con dos proyectos de edwinspire:
 | `whisper-local/` | [rdsslab/whisper-local](https://github.com/rdsslab/whisper-local) (Docker: `edwinspire/whisper-local`) | `POST /v1/audio/transcriptions` (multipart) · `X-API-Key` opcional |
 | `supertonic-tts/` | [rdsslab/supertonic-tts-local](https://github.com/rdsslab/supertonic-tts-local) (Docker: `edwinspire/supertonic-tts`) | `POST /v1/audio/speech` (JSON) · `GET /v1/styles` · `GET /v1/health` |
 
+La `X-API-Key` se envía **solo** al `baseUrl` configurado: si el servicio responde
+un redirect, `transcribe()` falla en vez de seguir el salto (seguirlo entregaría
+la clave y el audio al host que nombre la respuesta).
+
 ## Patrones de uso
 
 **STT — preparación de adjuntos (recomendado para notas de voz):**

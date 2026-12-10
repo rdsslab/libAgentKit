@@ -26,6 +26,15 @@ const webSearch = createWebSearchTool({
 });
 ```
 
+## Límites de los proveedores (`searxngSearch` / `httpJsonSearch`)
+
+Ambos aceptan `timeoutMs` (por defecto `SEARCH_TIMEOUT_MS` = 10 s) y `maxBytes`
+(por defecto `SEARCH_MAX_BYTES` = 1 MiB), y cortan el cuerpo **mientras se lee**:
+un proveedor mudo o una respuesta gigante no cuelga ni infla el turno. Tampoco
+siguen redirects: la `Authorization` pertenece al endpoint configurado, así que
+un 3xx es un error explícito. Un cuerpo que no es JSON da un error legible en vez
+de un `SyntaxError`.
+
 ## Opción alternativa: API HTTP-JSON (Brave, Tavily, Exa…)
 
 Con clave de API, vía `httpJsonSearch` — Tavily encaja directo con su shape
