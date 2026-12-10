@@ -90,6 +90,35 @@ test("compaction: summary stays bounded across many compactions (keeps tail)", a
   assert.doesNotMatch(summary.text, /user-0/);
 });
 
+test("session: redacting a compacted message does not resurrect it on the next compaction (B5)", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok1" }, { text: "ok2" }, { text: "ok3" }, { text: "ok4" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 } });
+  const session = agent.createSession({ system: "sys" });
+  await session.send({ messageId: "m1", text: "DATO: clave abc123" });
+  await session.send({ messageId: "m2", text: "otra" });
+  await session.send({ messageId: "m3", text: "mas" });
+  await session.compact({ reason: "t" });
+
+  const before = session.exportState();
+  assert.ok(!before.session.history.some((m) => m.messageId === "m1"), "m1 ya fue compactado");
+  assert.match(before.session.summary.text, /abc123/);
+
+  assert.equal(session.markMessage("m1", { q: 1 }), true);
+  await session.compact({ reason: "tras-redaccion" });
+  const result = await session.send({ messageId: "m4", text: "sigue" });
+  assert.ok(result.warnings.some((w) => w.code === "SUMMARY_REDACTED"));
+
+  const sys = provider.calls.at(-1).messages.filter((m) => m.role === "system").map((m) => m.text).join("\n");
+  assert.ok(!sys.includes("abc123"), "el texto redactado no debe reaparecer");
+});
+
+test("session: markMessage on an unknown id without a summary returns false (B5)", () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }] });
+  const agent = createAgent({ provider });
+  const session = agent.createSession();
+  assert.equal(session.markMessage("ghost", { q: 1 }), false);
+});
+
 test("compaction: empty drop caps an oversized existing summary", async () => {
   const history = [{ role: "user", text: "hola", messageId: "m1" }];
   const r = await compactHistory({ history, summary: { text: "A".repeat(1000), from: 2, derived: true }, maxMessages: 10, summaryMaxChars: 200 });

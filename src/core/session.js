@@ -138,6 +138,7 @@ export class AgentSession {
   #toolCallsThisSession = { value: 0 };
   #wallClockStartedAt = Date.now();
   #summaryTruncated = false;
+  #summaryRedacted = false;
   #auditDroppedCount = 0;
 
   get id() { return this.#id; }
@@ -190,6 +191,12 @@ export class AgentSession {
     const quoted = normalizeQuoted(input.quoted);
     if (input.quoted && !quoted) {
       earlyWarnings.push({ code: "QUOTED_UNRESOLVED", message: "quoted context was provided but could not be used" });
+    }
+    // Redacción: el resumen derivado se descartó (stale) y el contexto previo
+    // ya no está disponible. Se avisa una vez en el siguiente turno.
+    if (this.#summary?.stale || this.#summaryRedacted) {
+      earlyWarnings.push({ code: "SUMMARY_REDACTED", message: "the derived summary was dropped because a message was redacted; earlier context is lost" });
+      this.#summaryRedacted = false;
     }
 
     // --- Session-level operational quotas (Paso 3) ---
@@ -388,9 +395,12 @@ export class AgentSession {
   /** Manual compaction (§13). Returns stats; emits derived-summary warnings. */
   async compact({ reason = "manual" } = {}) {
     this.#emit(EVENT_TYPES.COMPACTION_STARTED, { reason, before: this.#history.length });
+    // Un resumen marcado `stale` tras una redacción NO se reinyecta: si se
+    // pasara a compactHistory, su texto volvería a nacer como resumen fresco.
+    const previousSummary = this.#summary?.stale ? null : this.#summary;
     const result = await compactHistory({
       history: this.#history,
-      summary: this.#summary,
+      summary: previousSummary,
       maxMessages: this.#limits.compactAtMessages ?? this.#limits.maxHistoryMessages,
       maxTokens: this.#effectiveCompactAtTokens(),
       summarizer: this.#summarizer ?? null,
@@ -420,6 +430,7 @@ export class AgentSession {
       if (this.#summary && quality > 0) {
         this.#summary = { ...this.#summary, stale: true, redactionRequestedAt: new Date().toISOString() };
         this.#summaryTruncated = false;
+        this.#summaryRedacted = true;
         return true;
       }
       return false;
