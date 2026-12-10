@@ -94,6 +94,7 @@ export class AgentSession {
     this.#turnsThisSession = 0;
     this.#toolCallsThisSession = { value: 0 };
     this.#wallClockStartedAt = Date.now();
+    this.#turnBudget = null;
 
     if (state) {
       const parsed = parseSessionState(state);
@@ -147,6 +148,7 @@ export class AgentSession {
   #summaryRedacted = false;
   #auditDroppedCount = 0;
   #auditTruncatedThisTurn = 0;
+  #turnBudget = null;
 
   get id() { return this.#id; }
   get scopeId() { return this.#scopeId; }
@@ -385,6 +387,7 @@ export class AgentSession {
     if (typeof previous.invalidateCapabilities === "function") previous.invalidateCapabilities?.();
     this.#provider = next;
     this.#capabilitiesRefreshed = true;
+    this.#turnBudget = null;
     if (typeof next.refreshCapabilities === "function") {
       try { await next.refreshCapabilities(); } catch { /* unknown stays unknown */ }
     }
@@ -472,6 +475,7 @@ export class AgentSession {
   }
 
   #effectiveBudget() {
+    if (this.#turnBudget) return this.#turnBudget;
     const ctx = this.#context ?? {};
     const caps = typeof this.#providerOrAgent().capabilities === "function" ? this.#providerOrAgent().capabilities() : null;
     const numCtx = Number.isInteger(ctx.numCtx) ? ctx.numCtx : (caps?.contextWindow?.value ?? null);
@@ -479,7 +483,9 @@ export class AgentSession {
     const numPredict = Number.isInteger(ctx.numPredict) ? ctx.numPredict : 0;
     const systemChars = (this.#system ?? "").length;
     const toolSchemaBytes = JSON.stringify(this.#registry.specs()).length;
-    return resolveInputBudget({ numCtx, numPredict, systemChars, toolSchemaBytes, safetyRatio: ctx.safetyRatio ?? 0.15 });
+    const budget = resolveInputBudget({ numCtx, numPredict, systemChars, toolSchemaBytes, safetyRatio: ctx.safetyRatio ?? 0.15 });
+    this.#turnBudget = budget;
+    return budget;
   }
 
   #effectiveSummaryMaxChars() {
@@ -619,6 +625,7 @@ export class AgentSession {
   }
 
   #finishTurn({ envelope, startedAt }) {
+    this.#turnBudget = null; // el presupuesto se recalcula por turno
     this.#emit(EVENT_TYPES.TURN_COMPLETED, {
       scopeId: envelope.scopeId,
       messageId: envelope.messageId,

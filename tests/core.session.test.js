@@ -276,6 +276,35 @@ test("session: sessionUsage y auditDroppedCount sobreviven a export/import (B14)
   assert.equal(restored.exportState().session.sessionUsage.turns, 3);
 });
 
+test("session: #effectiveBudget serializa los esquemas una vez por turno (B15)", async () => {
+  let serializations = 0;
+  const parameters = {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+    toJSON() { serializations += 1; return { type: "object" }; },
+  };
+  const instrumented = defineTool({
+    name: "instrumented",
+    description: "cuenta serializaciones del esquema",
+    parameters,
+    handler: async () => "ok",
+  });
+  const provider = createFakeProvider({
+    script: [
+      { text: "", toolCalls: [{ id: "c1", name: "instrumented", arguments: {} }] },
+      { text: "r1" },
+      { text: "", toolCalls: [{ id: "c2", name: "instrumented", arguments: {} }] },
+      { text: "r2" },
+    ],
+  });
+  const agent = createAgent({ provider, tools: [instrumented], context: { numCtx: 4096, numPredict: 256 } });
+  const session = agent.createSession();
+  await session.send({ messageId: "u-1", text: "uno" });
+  await session.send({ messageId: "u-2", text: "dos" });
+  assert.equal(serializations, 2, "un esquema por turno, no uno por llamada a #effectiveBudget");
+});
+
 test("session: artifact response does not warn RESPONSE_TOO_SHORT even with short text", async () => {
   const artifactTool = defineTool({
     name: "make_file",
