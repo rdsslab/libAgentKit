@@ -61,6 +61,13 @@ pequeño en CPU, subirlo es lo único que reparte el tiempo entre usuarios, y el
 espera al primero. `queue.maxDepthPerScope` (8) es lo que produce `SESSION_BUSY` bajo ráfaga. Detalle en
 `CAMPOS_SESION.md` §Cola de turnos.
 
+### Ventana de contexto
+
+El presupuesto de entrada se calcula con el `num_ctx` del proveedor (`createOllamaProvider({ options: { num_ctx } })`)
+o con `context.numCtx`; si no hay ninguno, con el máximo del modelo. En hardware pequeño el `num_ctx` real es 4096–8192
+y el máximo del modelo suele ser mucho mayor: **configura `num_ctx` o `context.numCtx`**, o el primer envelope traerá
+`CONTEXT_UNKNOWN` y la compactación por tokens no se activará. Detalle en `CAMPOS_SESION.md` §Presupuesto de contexto.
+
 ## Flujo recomendado
 
 1. Normalizar update del canal -> `{ scopeId, messageId, text, quoted, actorId, attachments }`.

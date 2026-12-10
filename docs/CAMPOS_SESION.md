@@ -123,6 +123,29 @@ cierre. Si necesitas que no queden escrituras posteriores, espera a que `send()`
 
 Estos campos **no forman parte del contrato público** y pueden cambiar entre versiones.
 
+## Presupuesto de contexto (`context`)
+
+`createAgent({ context })` — y `createSession({ context })` por sesión — fijan la ventana con la que se calcula el
+presupuesto de entrada (compactación, recorte de resultados de tools, `num_ctx` que se le pasa al bucle).
+
+| Campo | Tipo | Por defecto | Para qué sirve |
+|------|------|-------------|----------------|
+| `numCtx` | entero > 0 | `null` | Ventana **efectiva** en tokens. Es lo que hace que la compactación se dispare a tiempo. |
+| `numPredict` | entero > 0 | `0` | Tokens que se reservan para la respuesta; se descuentan del presupuesto. |
+| `safetyRatio` | 0–1 | `0.15` | Colchón sobre la ventana para el error del estimador (chars/4). |
+
+**De dónde sale `numCtx`, en orden de precedencia:**
+
+1. `context.numCtx` explícito — el host sabe con qué se sirve su despliegue. Gana siempre.
+2. `provider.options.num_ctx` — lo que el proveedor va a enviar en la petición (el adaptador de Ollama lo expone).
+   Es el valor real cuando el host hace `createOllamaProvider({ options: { num_ctx: 4096 } })`.
+3. `capabilities().contextWindow` — la ventana **máxima del modelo** (`context_length` de `/api/show`). Último recurso:
+   en un modelo de 32k servido a 4096 esto es 8× de más.
+
+Si ninguna de las tres existe, la compactación por tokens no puede dispararse (solo queda `maxHistoryMessages`) y el
+primer envelope trae el warning **`CONTEXT_UNKNOWN`**. No es un fallo: es el aviso de que el recorte lo va a hacer el
+servidor sin contárselo a nadie.
+
 ## Cola de turnos (`queue`)
 
 `createRuntime({ queue })` decide cómo se encolan los mensajes. Hay dos niveles: una cola FIFO **por scope** y un

@@ -524,3 +524,87 @@ test("runtime: limits.recentMessageIdsMax controla el anillo de dedupe", async (
   if (retry) assert.equal(retry.deduped, false);
   await runtime.close();
 });
+
+test("runtime: close() rechaza los send() en cola y no filtra el slot global", async () => {
+  // Regresión: al cerrar, el waiter despertado lanzaba INPUT_INVALID FUERA del
+  // try/finally y se llevaba el slot heredado; el resto quedaba colgado para
+  // siempre y `active` se quedaba en 1.
+  const gate = deferred();
+  const provider = createFakeProvider({ script: [() => gate.promise] });
+  const runtime = createRuntime({ provider, store: createMemoryStore(), queue: { maxConcurrent: 1 } });
+  const track = (promise) => promise.then(() => ({ ok: true }), (error) => ({ ok: false, code: error.code }));
+
+  const sends = [
+    track(runtime.send({ scopeId: "a", messageId: "m1", text: "uno" })),
+    track(runtime.send({ scopeId: "b", messageId: "m1", text: "dos" })),
+    track(runtime.send({ scopeId: "c", messageId: "m1", text: "tres" })),
+  ];
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await runtime.stats()).waiting, 2, "dos send() deben estar esperando el semáforo");
+
+  await runtime.close({ timeoutMs: 50 });
+  gate.resolve({ text: "ok" });
+
+  // Con el bug, `Promise.all` no resuelve nunca: el guard convierte el cuelgue en
+  // un fallo legible en vez de dejar al runner esperando.
+  const settled = await Promise.race([
+    Promise.all(sends),
+    new Promise((resolve) => { setTimeout(() => resolve(null), 1_000); }),
+  ]);
+  assert.ok(settled, "algún send() quedó colgado: close() no drenó la cola");
+  assert.equal(settled.filter((r) => r.ok).length, 1, "solo el turno en vuelo termina");
+  assert.deepEqual(
+    settled.filter((r) => !r.ok).map((r) => r.code),
+    ["INPUT_INVALID", "INPUT_INVALID"],
+    "los encolados deben rechazar, no quedarse colgados",
+  );
+
+  const stats = await runtime.stats();
+  assert.equal(stats.active, 0, "el semáforo no debe quedar filtrado");
+  assert.equal(stats.waiting, 0);
+  await assert.rejects(runtime.send({ scopeId: "z", text: "tarde" }), (error) => error.code === "INPUT_INVALID");
+});
+
+test("runtime: deleteScope() durante un turno no resucita el estado", async () => {
+  const gate = deferred();
+  const provider = createFakeProvider({ script: [() => gate.promise] });
+  const store = createMemoryStore();
+  const runtime = createRuntime({ provider, store });
+
+  const inFlight = runtime.send({ scopeId: "z", messageId: "m1", text: "borra esto" });
+  await new Promise((r) => setTimeout(r, 10));
+  await runtime.deleteScope("z");
+  assert.deepEqual(await store.list(), [], "el scope se borra mientras el turno corre");
+
+  gate.resolve({ text: "ok" });
+  const out = await inFlight;
+  assert.equal(out.envelope.status, "completed", "el turno en vuelo termina igual");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(await store.list(), [], "el turno en vuelo no debe reescribir el estado borrado");
+  await runtime.close({ timeoutMs: 50 });
+});
+
+test("runtime: el modo timer crea un solo intervalo aunque haya muchos mensajes", async () => {
+  // Regresión: sweep() corre al inicio de cada turno y recreaba el intervalo en
+  // cada mensaje (clearInterval + setInterval por mensaje).
+  const realSet = globalThis.setInterval;
+  let created = 0;
+  globalThis.setInterval = (...args) => {
+    created += 1;
+    const handle = realSet(...args);
+    if (typeof handle.unref === "function") handle.unref();
+    return handle;
+  };
+  try {
+    const runtime = createRuntime({
+      provider: createFakeProvider({ script: [{ text: "ok" }] }),
+      lifecycle: { sweep: "timer", maxSessions: 10 },
+    });
+    for (let i = 1; i <= 5; i += 1) await runtime.send({ scopeId: "s1", messageId: `m${i}`, text: "x" });
+    await runtime.sweepNow();
+    assert.equal(created, 1, "un solo setInterval para todo el runtime");
+    await runtime.close();
+  } finally {
+    globalThis.setInterval = realSet;
+  }
+});

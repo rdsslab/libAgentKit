@@ -35,6 +35,48 @@ export function resolveInputBudget({
   });
 }
 
+/**
+ * Ventana de contexto EFECTIVA: la que el servidor va a usar de verdad.
+ *
+ * Hay tres fuentes y no coinciden. `capabilities().contextWindow` es el máximo
+ * del modelo (`*.context_length` de /api/show: 32 768 en un qwen3.5:0.8b), pero
+ * Ollama sirve cada petición con el `num_ctx` del request (a menudo 4096). Si el
+ * presupuesto se calcula con el máximo, se envían prompts de 12 000 tokens a un
+ * servidor que corta en 4096: el modelo trunca en silencio y se pierde el
+ * `system`. Por eso manda, de más a menos específico:
+ *
+ *   1. `context.numCtx` — lo que el host sabe de su despliegue (gana siempre).
+ *   2. `provider.options.num_ctx` — lo que el propio proveedor va a enviar.
+ *   3. `capabilities().contextWindow` — el máximo del modelo, como último recurso.
+ *
+ * Devuelve `numCtx: null` cuando no hay ninguna fuente: ahí la compactación por
+ * tokens no puede dispararse y la sesión lo avisa con CONTEXT_UNKNOWN en vez de
+ * callarse.
+ */
+export function resolveEffectiveContext({
+  contextNumCtx = null,
+  contextNumPredict = null,
+  providerOptions = null,
+  detectedContextWindow = null,
+} = {}) {
+  const pick = (candidates) => {
+    for (const candidate of candidates) {
+      if (Number.isInteger(candidate) && candidate > 0) return candidate;
+    }
+    return null;
+  };
+  const fromContext = pick([contextNumCtx]);
+  const fromProvider = pick([providerOptions?.num_ctx]);
+  const fromDetected = pick([detectedContextWindow]);
+  const numCtx = fromContext ?? fromProvider ?? fromDetected;
+  const source = fromContext != null ? "context" : fromProvider != null ? "provider" : fromDetected != null ? "detected" : null;
+  return Object.freeze({
+    numCtx,
+    numPredict: pick([contextNumPredict, providerOptions?.num_predict]) ?? 0,
+    source,
+  });
+}
+
 export function capTail(text, maxChars, marker = "…[resumen recortado: se descartó lo más antiguo]\n") {
   if (typeof text !== "string") text = String(text ?? "");
   if (!Number.isInteger(maxChars) || maxChars <= 0) return { text: "", truncated: false };

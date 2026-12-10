@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { resolveInputBudget, capTail, capHeadTail } from "../src/core/budget.js";
+import { resolveInputBudget, resolveEffectiveContext, capTail, capHeadTail } from "../src/core/budget.js";
 
 test("budget: derives usable budget from context window", () => {
   const b = resolveInputBudget({ numCtx: 4096, numPredict: 2048, systemChars: 566, toolSchemaBytes: 3638, safetyRatio: 0.15 });
@@ -47,4 +47,30 @@ test("capHeadTail: keeps head and tail", () => {
   assert.ok(r.text.startsWith("012345"));
   assert.ok(r.text.endsWith("ij"));
   assert.equal(r.text.length, 12);
+});
+
+test("budget: la ventana efectiva prefiere context.numCtx, después el num_ctx del provider y al final el detectado", () => {
+  // El máximo del modelo (context_length de /api/show) NO es lo que el servidor
+  // usa: Ollama sirve con el num_ctx del request. Si se usa el máximo, se mandan
+  // prompts de 12 000 tokens a un servidor que corta en 4096.
+  const conContexto = resolveEffectiveContext({ contextNumCtx: 8192, providerOptions: { num_ctx: 4096 }, detectedContextWindow: 32768 });
+  assert.equal(conContexto.numCtx, 8192);
+  assert.equal(conContexto.source, "context");
+
+  const soloProvider = resolveEffectiveContext({ providerOptions: { num_ctx: 4096 }, detectedContextWindow: 32768 });
+  assert.equal(soloProvider.numCtx, 4096);
+  assert.equal(soloProvider.source, "provider");
+
+  const soloDetectado = resolveEffectiveContext({ detectedContextWindow: 32768 });
+  assert.equal(soloDetectado.numCtx, 32768);
+  assert.equal(soloDetectado.source, "detected");
+
+  const nada = resolveEffectiveContext({});
+  assert.equal(nada.numCtx, null);
+  assert.equal(nada.source, null);
+
+  // Los valores no positivos no cuentan como fuente.
+  assert.equal(resolveEffectiveContext({ contextNumCtx: 0, providerOptions: { num_ctx: -1 }, detectedContextWindow: 4096 }).source, "detected");
+  // num_predict también sale del provider cuando el host no lo fija.
+  assert.equal(resolveEffectiveContext({ providerOptions: { num_ctx: 4096, num_predict: 1024 } }).numPredict, 1024);
 });

@@ -1,3 +1,7 @@
+> **Nota (1.0.6):** este informe describe el diseño tal como estaba en v4. La opción `queue.onBusy` que aparece
+> en §3 se retiró en 1.0.5: nunca se leyó y configurarla no cambiaba nada. El resto del documento se conserva
+> como registro histórico.
+
 # libAgentKit 1.0 — Harness agnóstico de canal, multiusuario y con presupuesto de contexto
 
 **Informe de arquitectura y plan de corrección — v4 (definitivo)**

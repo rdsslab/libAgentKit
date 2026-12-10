@@ -25,7 +25,7 @@ import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
 import { compactHistory, estimateMessagesTokens } from "./compaction.js";
-import { resolveInputBudget } from "./budget.js";
+import { resolveInputBudget, resolveEffectiveContext } from "./budget.js";
 import { buildSessionState, parseSessionState, validateHistoryEntries } from "./state.js";
 import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
@@ -147,6 +147,7 @@ export class AgentSession {
   #summaryTruncated = false;
   #summaryRedacted = false;
   #auditDroppedCount = 0;
+  #contextUnknownWarned = false;
   #auditTruncatedThisTurn = 0;
   #turnBudget = null;
 
@@ -246,6 +247,17 @@ export class AgentSession {
     const normalized = (input.attachments ?? []).map((a) => normalizeAttachment(a, this.#limits));
     const { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
     earlyWarnings.push(...gateWarnings);
+
+    // Presupuesto de contexto (§13): si no se conoce la ventana efectiva, la
+    // compactación por tokens no puede dispararse y todo lo que pase del límite
+    // lo recorta el servidor sin decírselo a nadie. Se avisa una vez.
+    if (!this.#effectiveBudget() && !this.#contextUnknownWarned) {
+      this.#contextUnknownWarned = true;
+      earlyWarnings.push({
+        code: "CONTEXT_UNKNOWN",
+        message: "no effective context window is known (pass context.numCtx or set the provider's num_ctx); automatic compaction by tokens is disabled",
+      });
+    }
 
     // Auto-compaction triggers (§13).
     await this.#autoCompact();
@@ -477,10 +489,15 @@ export class AgentSession {
   #effectiveBudget() {
     if (this.#turnBudget) return this.#turnBudget;
     const ctx = this.#context ?? {};
-    const caps = typeof this.#providerOrAgent().capabilities === "function" ? this.#providerOrAgent().capabilities() : null;
-    const numCtx = Number.isInteger(ctx.numCtx) ? ctx.numCtx : (caps?.contextWindow?.value ?? null);
+    const provider = this.#providerOrAgent();
+    const caps = typeof provider.capabilities === "function" ? provider.capabilities() : null;
+    const { numCtx, numPredict } = resolveEffectiveContext({
+      contextNumCtx: Number.isInteger(ctx.numCtx) ? ctx.numCtx : null,
+      contextNumPredict: Number.isInteger(ctx.numPredict) ? ctx.numPredict : null,
+      providerOptions: provider.options ?? null,
+      detectedContextWindow: caps?.contextWindow?.value ?? null,
+    });
     if (!Number.isInteger(numCtx) || numCtx <= 0) return null;
-    const numPredict = Number.isInteger(ctx.numPredict) ? ctx.numPredict : 0;
     const systemChars = (this.#system ?? "").length;
     const toolSchemaBytes = JSON.stringify(this.#registry.specs()).length;
     const budget = resolveInputBudget({ numCtx, numPredict, systemChars, toolSchemaBytes, safetyRatio: ctx.safetyRatio ?? 0.15 });

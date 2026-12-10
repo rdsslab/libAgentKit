@@ -2,6 +2,41 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.6] — 2026-12-09
+
+Cierra la auditoría de 1.0.5: un P1 de presupuesto de contexto y dos P2 de ciclo de vida del runtime. Ninguno lo
+detectaba la suite; los cinco tests nuevos fallan en `4e2e580`.
+
+### Fixed
+- **El presupuesto de contexto usa la ventana efectiva, no el máximo del modelo.** Se calculaba con
+  `capabilities().contextWindow` (`context_length` de `/api/show`), que es el máximo del modelo; el servidor sirve con
+  el `num_ctx` del request. Con `num_ctx: 4096` y un modelo de 32k se enviaban hasta 12 015 tokens sin compactar y sin
+  aviso: el servidor truncaba en silencio y el `system` era lo primero que se perdía. Ahora manda
+  `context.numCtx` → `provider.options.num_ctx` (expuesto por el adaptador de Ollama) → ventana detectada.
+- **`close()` ya no cuelga los `send()` en cola.** El waiter despertado lanzaba `INPUT_INVALID` fuera del
+  `try/finally` y se llevaba el slot global: el resto se quedaba pendiente para siempre y `active` no volvía a 0.
+  Ahora `close()` despierta a todos los waiters, el throw ocurre dentro del `try` y `send()` falla rápido si está
+  cerrado.
+- **`deleteScope()` durante un turno en vuelo ya no resucita el estado.** El turno tenía la entrada capturada y su
+  `persist()` posterior reescribía el fichero borrado. La entrada se marca como borrada y `persist()` la respeta.
+- **Modo `sweep: "timer"`: un solo intervalo por runtime.** `sweep()` corre al inicio de cada turno y recreaba el
+  intervalo en cada mensaje (6 `setInterval` para 5 mensajes).
+
+### Added
+- Warning **`CONTEXT_UNKNOWN`** en el primer envelope cuando no hay ninguna fuente de ventana: la compactación por
+  tokens no se puede disparar y antes eso ocurría en silencio.
+- `resolveEffectiveContext()` exportado desde `src/core/budget.js`.
+- 5 tests nuevos: precedencia de `numCtx`, presupuesto real con `num_ctx` 4096, `CONTEXT_UNKNOWN` (una vez y
+  silenciado por `context.numCtx`), `close()` con sends en cola, `deleteScope()` en vuelo, un único `setInterval`.
+
+### Docs
+- `README.md`: el inicio rápido configura `options.num_ctx`; 210 pruebas (decía 123, ~2 s); requisito real Node ≥ 20.11.
+- `CAMPOS_SESION.md` §Presupuesto de contexto: `numCtx` / `numPredict` / `safetyRatio`, el orden de precedencia y qué
+  significa `CONTEXT_UNKNOWN`. `ADAPTADORES.md` §Ventana de contexto.
+- Nota histórica en `informe-libAgentKit-v4-agnostico.md`: `onBusy` se retiró en 1.0.5.
+- `npm test` usa `node --test tests/` (el glob exigía Node 22 aunque el runtime no lo necesita); `engines` baja a
+  `>=20.11`.
+
 ## [1.0.5] — 2026-12-09
 
 Cierra las dos opciones muertas que quedaban y documenta la cola. Sin cambios de contrato salvo el retiro de una opción

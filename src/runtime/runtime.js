@@ -207,6 +207,10 @@ export function createRuntime({
   }
 
   async function persist(scopeId, entry) {
+    // Un turno en vuelo puede terminar después de deleteScope(): la entrada está
+    // capturada en su closure. Sin este guard el estado borrado reaparecía en el
+    // store al terminar el turno ("bórrame los datos" durante una generación).
+    if (entry.deleted) return;
     const state = entry.session.exportState();
     state.session.policyFingerprint = entry.fingerprint;
     state.session.recentMessageIds = entry.recentIds.slice(-entry.recentIdsMax);
@@ -262,9 +266,11 @@ export function createRuntime({
       }
     }
 
-    if (mode === "timer") {
+    if (mode === "timer" && !sweepTimer) {
       // `unref()`: el intervalo no debe mantener vivo el proceso por sí solo.
-      if (sweepTimer) clearInterval(sweepTimer);
+      // Solo se crea si no existe: `sweep()` corre al inicio de cada turno y antes
+      // se recreaba el intervalo en cada mensaje (clearInterval + setInterval por
+      // mensaje, y el barrido periódico nunca llegaba a dispararse solo).
       sweepTimer = setInterval(sweep, 60_000 /* 1 min */).unref();
     }
   }
@@ -297,6 +303,7 @@ export function createRuntime({
   }
 
   async function runSend(scopeId, input) {
+    if (closed) throw new AgentKitError("INPUT_INVALID", "runtime is closed");
     await sweep();
     const entry = await getEntry(scopeId);
     entry.updatedAt = Date.now();
@@ -307,11 +314,12 @@ export function createRuntime({
     }
 
     await acquireGlobal();
-    if (closed) {
-      throw new AgentKitError("INPUT_INVALID", "runtime is closed");
-    }
     let envelope;
     try {
+      // Dentro del try a propósito: al cerrar, el slot heredado se libera en el
+      // `finally` y despierta al siguiente waiter. Antes se lanzaba fuera y el
+      // slot se perdía: los demás `send()` en cola quedaban colgados para siempre.
+      if (closed) throw new AgentKitError("INPUT_INVALID", "runtime is closed");
       // Re-check dedupe after waiting in queue/semaphore.
       if (messageId && entry.recentIds.includes(messageId)) {
         return duplicateResult(entry, scopeId, messageId);
@@ -336,6 +344,9 @@ export function createRuntime({
   return {
     async send(input = {}) {
       const scopeId = assertScopeId(input.scopeId);
+      // Fallo rápido: un runtime cerrado no debe encolar nada (antes un send()
+      // posterior al close() esperaba al semáforo y quedaba colgado).
+      if (closed) throw new AgentKitError("INPUT_INVALID", "runtime is closed");
       const entry = await getEntry(scopeId);
       const messageId = normalizeMessageId(input.messageId ?? null);
 
@@ -387,6 +398,8 @@ export function createRuntime({
     async deleteScope(scopeId) {
       assertScopeId(scopeId);
       const entry = scopes.get(scopeId);
+      // Marca la entrada: si hay un turno en vuelo, su persist() posterior se salta.
+      if (entry) entry.deleted = true;
       scopes.delete(scopeId);
       pendingLoads.delete(scopeId);
       if (entry && typeof hooks.onEvict === "function") {
@@ -407,6 +420,9 @@ export function createRuntime({
     // nunca se cumplía y el intervalo sobrevivía al close().
     if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = undefined; }
     closed = true;
+    // Despierta a todo el que espera el semáforo: cada uno verá `closed`, lanzará
+    // INPUT_INVALID y devolverá el slot al siguiente, así la cola se drena entera.
+    while (waiters.length > 0) waiters.shift()();
     const tails = [...scopes.values()].map((e) => e.tail.catch(() => {}));
     await Promise.race([Promise.all(tails), new Promise((r) => setTimeout(r, timeoutMs))]);
     if (life.retention !== "none") {

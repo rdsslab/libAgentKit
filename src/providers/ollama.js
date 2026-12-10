@@ -48,6 +48,11 @@ export function createOllamaProvider({
     id: "ollama",
     model,
     baseUrl,
+    // Opciones con las que se sirve la petición (num_ctx incluido). El núcleo las
+    // lee para calcular el presupuesto de contexto: sin esto, el presupuesto se
+    // calculaba con la ventana máxima del modelo y se mandaban prompts que el
+    // servidor truncaba en silencio.
+    options: Object.freeze({ ...(options ?? {}) }),
     capabilities,
     refreshCapabilities,
     invalidateCapabilities: () => cache.invalidate(baseUrl, model),

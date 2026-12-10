@@ -1,6 +1,6 @@
 {
   "name": "@rdsslab/agentkit",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Minimalist agent harness core: versioned result envelope, bounded tool loop, artifacts, threads and local providers (Ollama, OpenAI-compatible).",
   "type": "module",
   "main": "src/index.js",
@@ -15,7 +15,7 @@
     "docs/"
   ],
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --test tests/"
   },
   "dependencies": {
     "ajv": "^8.20.0"
@@ -31,6 +31,6 @@
   "author": "rdsslab",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=20.11"
   }
 }

@@ -17,10 +17,11 @@ proyecto previo: <https://github.com/rdsslab/libAgentKit>.
 ```bash
 git clone https://github.com/rdsslab/libAgentKit.git
 cd libAgentKit && npm install        # 1 dependencia directa: ajv
-npm test                             # 123 pruebas offline (~2 s)
+npm test                             # 210 pruebas offline (~13 s)
 ```
 
-Requiere Node.js ≥ 22.
+Requiere Node.js ≥ 20.11 (el runtime no usa nada de Node 22; `import.meta.dirname`, que
+necesita 20.11, solo aparece en los tests).
 
 ## Inicio rápido
 
@@ -28,7 +29,11 @@ Requiere Node.js ≥ 22.
 import { createAgent, createOllamaProvider, createCalculatorTool } from "@rdsslab/agentkit";
 
 const agent = createAgent({
-  provider: createOllamaProvider({ baseUrl: "http://127.0.0.1:11434", model: "qwen3.5:4b" }),
+  provider: createOllamaProvider({
+    baseUrl: "http://127.0.0.1:11434",
+    model: "qwen3.5:4b",
+    options: { num_ctx: 4096 },   // la ventana con la que el servidor sirve de verdad
+  }),
   tools: [createCalculatorTool()],
   limits: { maxToolRounds: 4, timeoutMs: 60_000 },
 });
@@ -39,6 +44,7 @@ const result = await session.send({ messageId: "m-1", text: "¿Cuánto es 7*6?" 
 result.status;    // "completed" | "needs_input" | "failed" | "cancelled"
 result.content;   // bloques discriminados: text | json | artifact | question
 result.usage;     // solo lo que reportó el proveedor (o null)
+result.warnings;  // p. ej. CONTEXT_UNKNOWN si no se conoce la ventana efectiva
 ```
 
 ### API compatible con OpenAI
