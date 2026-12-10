@@ -8,6 +8,7 @@
  */
 
 import { normalizeProviderToolCall, normalizeUsage, postJson } from "./provider.js";
+import { AgentKitError } from "../contracts/errors.js";
 import { mergeCapabilities } from "./capabilities.js";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -60,7 +61,19 @@ export function createOpenAICompatibleProvider({
         timeoutMs,
         fetchImpl,
       });
-      const message = data?.choices?.[0]?.message ?? {};
+      // Un 200 con JSON válido pero sin `choices` no es una respuesta del
+      // modelo: antes se degradaba a {text:"", toolCalls:[]} y el turno se
+      // cerraba "bien" en silencio (un proxy devolviendo {"error": ...} con
+      // 200 se leía como "el modelo no dijo nada"). Mismo criterio que el
+      // cuerpo no-JSON: es una violación de protocolo.
+      if (!Array.isArray(data?.choices) || data.choices.length === 0) {
+        throw new AgentKitError("PROVIDER_PROTOCOL", "provider response has no choices[]");
+      }
+      const choice = data.choices[0];
+      if (!choice || typeof choice !== "object" || !choice.message || typeof choice.message !== "object") {
+        throw new AgentKitError("PROVIDER_PROTOCOL", "provider response has no choices[0].message");
+      }
+      const message = choice.message;
       const toolCalls = (message.tool_calls ?? [])
         .map(normalizeProviderToolCall)
         .filter(Boolean);
