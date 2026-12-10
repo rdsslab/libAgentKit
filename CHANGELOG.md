@@ -2,6 +2,34 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.8] — 2026-12-09
+
+Cierra la auditoría de 1.0.7: la clarificación era inutilizable a través del runtime y las imágenes no entraban en el
+presupuesto de contexto.
+
+### Fixed
+- **`ask_user` se puede responder a través de `createRuntime`.** El `send()` del runtime no reenviaba
+  `replyToMessageId`, así que toda respuesta a una pregunta acababa en `QUESTION_EXPIRED`: el modelo preguntaba, el
+  usuario contestaba y el sistema descartaba la respuesta como mensaje nuevo, sin error visible. La clarificación venía
+  activada por defecto y era inutilizable justo en la ruta multiusuario.
+- **El `questionId` del bloque `question` ahora reanuda.** El bloque publica `questionId`, pero la reanudación solo
+  comparaba con el `messageId` del envelope: el id que el adaptador tiene delante caducaba la pregunta. Se aceptan los
+  dos.
+- **Las imágenes descuentan presupuesto de contexto.** `limits.visionTokensPerImage` (576 por defecto) se resta del
+  espacio libre tras el historial; si no caben, viajan las que quepan y se avisa. Antes, 8 imágenes ≈ 4 608 tokens
+  pasaban por un `num_ctx` de 4 096 sin que nada lo notara: el estimador del turno seguía diciendo «10 tokens».
+
+### Added
+- Warning `CONTEXT_IMAGES_OVER_BUDGET` con `kept`/`dropped`/`usable`/`usedByHistoryAndText`/`numCtx`.
+- `limits.visionTokensPerImage` en `DEFAULT_LIMITS` (validado como entero positivo).
+- Tests: ida y vuelta de `ask_user` **por el runtime**, reanudación por `questionId`, recorte de imágenes por
+  presupuesto (recorta y avisa), con ventana amplia (no toca nada) y sin ventana conocida (no recorta).
+
+### Docs
+- `ADAPTADORES.md` §5: responder con `replyToMessageId` (questionId del bloque o messageId del envelope) y qué
+  significa `QUESTION_EXPIRED`.
+- `CAMPOS_SESION.md` §Adjuntos: `visionTokensPerImage` y `CONTEXT_IMAGES_OVER_BUDGET`.
+
 ## [1.0.7] — 2026-12-09
 
 Cierra la auditoría de 1.0.6: el paquete publicable, los topes por mensaje y el registro de códigos.

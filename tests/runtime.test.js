@@ -608,3 +608,32 @@ test("runtime: el modo timer crea un solo intervalo aunque haya muchos mensajes"
     globalThis.setInterval = realSet;
   }
 });
+
+test("runtime: una pregunta de ask_user se responde de ida y vuelta (replyToMessageId)", async () => {
+  // Regresión: `send()` del runtime no reenviaba `replyToMessageId`, así que toda
+  // respuesta a una pregunta acababa en QUESTION_EXPIRED y el clarificador era
+  // inutilizable justo en la ruta multiusuario.
+  const provider = createFakeProvider({
+    script: [
+      { text: "", toolCalls: [{ id: "c1", name: "ask_user", arguments: { text: "¿Cuál de los dos?", options: ["A", "B"] } }] },
+      { text: "elegiste A", toolCalls: [] },
+    ],
+    capabilities: { vision: false, toolCalling: true, contextWindow: 8192 },
+  });
+  const runtime = createRuntime({ provider, store: createMemoryStore(), limits: { maxToolRounds: 2 } });
+
+  const first = await runtime.send({ scopeId: "u1", messageId: "m1", text: "hazlo" });
+  assert.equal(first.envelope.status, "needs_input");
+  const question = first.envelope.content.find((block) => block.type === "question");
+  assert.ok(question?.questionId, "el envelope debe traer el bloque question");
+
+  const second = await runtime.send({
+    scopeId: "u1",
+    messageId: "m2",
+    text: "la A",
+    replyToMessageId: question.questionId,
+  });
+  assert.equal(second.envelope.status, "completed");
+  assert.deepEqual((second.envelope.warnings ?? []).map((w) => w.code), [], "la pregunta no debe caducar");
+  await runtime.close();
+});

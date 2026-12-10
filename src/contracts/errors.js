@@ -63,6 +63,7 @@ export const WARNING_CODES = Object.freeze([
   "CONTEXT_TRUNCATED_SUSPECTED",
   "CONTEXT_UNKNOWN",
   "ATTACHMENTS_TRUNCATED",
+  "CONTEXT_IMAGES_OVER_BUDGET",
 ]);
 
 export class AgentKitError extends Error {

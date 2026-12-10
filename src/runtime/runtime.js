@@ -330,6 +330,10 @@ export function createRuntime({
         attachments: input.attachments,
         quoted: input.quoted,
         signal: input.signal,
+        // Sin esto la sesión no puede reanudar una pregunta de `ask_user`: el
+        // campo se quedaba en el camino y toda respuesta acababa en
+        // QUESTION_EXPIRED, con el clarificador inutilizable desde el runtime.
+        replyToMessageId: input.replyToMessageId ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {

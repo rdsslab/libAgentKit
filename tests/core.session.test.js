@@ -364,3 +364,69 @@ test("session: por debajo de los topes no se recorta nada", async () => {
   });
   assert.equal(result.warnings.filter((w) => w.code === "ATTACHMENTS_TRUNCATED").length, 0);
 });
+
+test("session: responder al questionId del bloque reanuda la pregunta (no solo al messageId)", async () => {
+  // El adaptador renderiza el bloque `question` y guarda su `questionId`; es el id
+  // que tiene delante. Antes solo valía el `messageId` del envelope que lo
+  // contiene, así que responder al id publicado caducaba la pregunta.
+  const { agent } = buildAgent([
+    { text: "", toolCalls: [{ id: "c1", name: "ask_user", arguments: { text: "¿Cuál?", options: ["A", "B"] } }] },
+    { text: "elegido", toolCalls: [] },
+  ], { provider: { capabilities: { vision: false, toolCalling: true, contextWindow: 8192 } } });
+  const session = agent.createSession({ id: "q1" });
+  const first = await session.send({ messageId: "u-1", text: "hazlo" });
+  assert.equal(first.status, "needs_input");
+  const question = first.content.find((block) => block.type === "question");
+  assert.ok(question?.questionId);
+
+  const second = await session.send({ messageId: "u-2", text: "la A", replyToMessageId: question.questionId });
+  assert.equal(second.status, "completed");
+  assert.deepEqual((second.warnings ?? []).map((w) => w.code), [], "no debe caducar la pregunta");
+});
+
+test("session: las imágenes se recortan cuando no caben en la ventana y se avisa", async () => {
+  // 8 imágenes × visionTokensPerImage no caben en 4096 tokens de ventana.
+  const { agent, provider } = buildAgent([{ text: "veo algo", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+    agent: { context: { numCtx: 4096, numPredict: 512 } },
+  });
+  const images = Array.from({ length: 8 }, (_, i) => ({ data: tinyPng(), mimeType: "image/png", name: `f${i}.png` }));
+  const result = await agent.createSession().send({ text: "mira", attachments: images });
+
+  const warning = result.warnings.find((w) => w.code === "CONTEXT_IMAGES_OVER_BUDGET");
+  assert.ok(warning, "debe avisar del recorte por contexto");
+  assert.ok(warning.details.kept < 8);
+  assert.equal(warning.details.dropped, 8 - warning.details.kept);
+  assert.equal(warning.details.visionTokensPerImage, 576);
+  const userMessage = provider.calls.at(-1).messages.filter((m) => m.role === "user").at(-1);
+  assert.equal(userMessage.images.length, warning.details.kept, "solo viajan las que caben");
+});
+
+test("session: con ventana amplia o coste bajo las imágenes pasan enteras", async () => {
+  const withBigWindow = buildAgent([{ text: "ok", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+    agent: { context: { numCtx: 32768 } },
+  });
+  const many = Array.from({ length: 8 }, (_, i) => ({ data: tinyPng(), mimeType: "image/png", name: `f${i}.png` }));
+  const wide = await withBigWindow.agent.createSession().send({ text: "mira", attachments: many });
+  assert.equal(wide.warnings.filter((w) => w.code === "CONTEXT_IMAGES_OVER_BUDGET").length, 0);
+
+  // Coste por imagen barato: 8 × 40 tokens caben de sobra en 4096.
+  const cheap = buildAgent([{ text: "ok", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+    agent: { context: { numCtx: 4096 }, limits: { visionTokensPerImage: 40 } },
+  });
+  const out = await cheap.agent.createSession().send({ text: "mira", attachments: many });
+  assert.equal(out.warnings.filter((w) => w.code === "CONTEXT_IMAGES_OVER_BUDGET").length, 0);
+});
+
+test("session: sin ventana conocida no se recortan imágenes (no hay con qué calcularlo)", async () => {
+  const { agent, provider } = buildAgent([{ text: "ok", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+  });
+  const many = Array.from({ length: 8 }, (_, i) => ({ data: tinyPng(), mimeType: "image/png", name: `f${i}.png` }));
+  const result = await agent.createSession().send({ text: "mira", attachments: many });
+  assert.equal(result.warnings.filter((w) => w.code === "CONTEXT_IMAGES_OVER_BUDGET").length, 0);
+  const userMessage = provider.calls.at(-1).messages.filter((m) => m.role === "user").at(-1);
+  assert.equal(userMessage.images.length, 8);
+});

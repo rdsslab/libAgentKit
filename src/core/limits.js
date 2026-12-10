@@ -18,6 +18,9 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxAttachmentBytes: 20 * 1024 * 1024,
   // Topes POR MENSAJE (no por adjunto): sin ellos un solo mensaje con N imágenes
   // grandes materializa N × maxAttachmentBytes en memoria antes de decidir nada.
+  // Coste estimado de una imagen en tokens de contexto. Depende del modelo y del
+  // proyector (576 es un valor conservador habitual); el host puede ajustarlo.
+  visionTokensPerImage: 576,
   maxAttachmentsPerMessage: 8,
   maxAttachmentBytesPerMessage: 40 * 1024 * 1024,
   artifacts: Object.freeze({
@@ -56,6 +59,7 @@ const POSITIVE_INT_KEYS = [
   "maxTurnToolChars",
   "maxHistoryMessages",
   "maxAttachmentBytes",
+  "visionTokensPerImage",
   "maxAttachmentsPerMessage",
   "maxAttachmentBytesPerMessage",
   "compactAtMessages",

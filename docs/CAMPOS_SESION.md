@@ -133,10 +133,17 @@ opcionales. Tres topes, en este orden:
 | `maxAttachmentBytes` | 20 MiB | Por adjunto. Superarlo lanza `INPUT_TOO_LARGE`. |
 | `maxAttachmentsPerMessage` | 8 | Cuántos adjuntos se procesan por mensaje. El resto se descarta **antes de decodificarlo**. |
 | `maxAttachmentBytesPerMessage` | 40 MiB | Suma de bytes por mensaje; también corta antes de decodificar el siguiente. |
+| `visionTokensPerImage` | 576 | Tokens que se descuentan del presupuesto de contexto por imagen aceptada. Depende del modelo y del proyector: es una estimación conservadora y el host puede ajustarla. |
 
 Si se recorta algo, el envelope trae **`ATTACHMENTS_TRUNCATED`** una sola vez con `details.kept`, `details.dropped` y
 los dos topes aplicados. El adaptador debería decirle al usuario cuántos adjuntos se ignoraron («máximo 8 imágenes por
 mensaje»), no fingir que se procesaron todos.
+
+**Presupuesto de visión.** Una imagen ocupa ventana aunque no sea texto, y el estimador de contexto solo cuenta
+caracteres. Antes de enviar, la sesión descuenta `imágenes aceptadas × visionTokensPerImage` del espacio que queda tras
+el historial compactado y el propio mensaje. Si no caben, se envían las que quepan y el envelope trae
+**`CONTEXT_IMAGES_OVER_BUDGET`** con `details.kept`, `details.dropped`, `usable`, `usedByHistoryAndText` y `numCtx`. Sin
+ventana conocida (`numCtx` desconocido) no se recorta nada: sin dato, un recorte a ciegas sería peor.
 
 El tope va **antes** de normalizar a propósito: cada adjunto se convierte en un `Buffer` en memoria, así que sin tope
 un mensaje con 50 imágenes materializa 50 × bytes antes de que nadie decida nada. El coste de esos bytes en el prompt

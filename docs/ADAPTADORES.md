@@ -74,7 +74,11 @@ y el máximo del modelo suele ser mucho mayor: **configura `num_ctx` o `context.
 2. Llamar `runtime.send(...)`.
 3. Si `deduped=true`, no reenviar efectos secundarios ya aplicados.
 4. Renderizar `envelope.content` al canal.
-5. Si `status=needs_input`, mostrar pregunta/opciones y responder con el mismo `scopeId`.
+5. Si `status=needs_input`, mostrar el bloque `question` y responder **al `questionId` de ese bloque** (o al
+   `messageId` del envelope que lo contiene — se aceptan los dos) pasándolo como `replyToMessageId` en el siguiente
+   `send()`. Es el único mecanismo de reanudación: sin él la sesión emite `QUESTION_EXPIRED`, cierra la pregunta y
+   trata la respuesta como un mensaje nuevo. `QUESTION_EXPIRED` no es un fallo: es «el usuario contestó a otra cosa»,
+   y el adaptador debe seguir el turno con normalidad.
 6. Si `envelope.error.recoverable=true`, ofrecer reintento/backoff. Ojo: `SESSION_BUSY` y `RATE_LIMITED` **se lanzan**
    como excepción antes de producirse un envelope (ver paso 7), así que hay que capturarlas alrededor de `send()`.
 7. Revisar `envelope.warnings` y `envelope.status` para warnings conocidos:

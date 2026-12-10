@@ -24,7 +24,7 @@ import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
-import { compactHistory, estimateMessagesTokens } from "./compaction.js";
+import { compactHistory, estimateMessagesTokens, estimateTokens } from "./compaction.js";
 import { resolveInputBudget, resolveEffectiveContext } from "./budget.js";
 import { buildSessionState, parseSessionState, validateHistoryEntries } from "./state.js";
 import { validateEnvelope } from "../contracts/envelope.js";
@@ -236,7 +236,11 @@ export class AgentSession {
 
     // Pending question lifecycle (D-03): resume only via explicit reply to question.
     if (this.#pendingQuestion) {
-      if (replyToMessageId === this.#pendingQuestion.messageId) {
+      // Se acepta el id que el adaptador TIENE delante —el `questionId` del bloque,
+      // que es lo que renderiza y guarda— además del `messageId` del envelope que
+      // lo contiene. Antes solo valía el segundo: responder al `questionId`
+      // publicado caducaba la pregunta.
+      if (replyToMessageId === this.#pendingQuestion.messageId || replyToMessageId === this.#pendingQuestion.questionId) {
         this.#pendingQuestion = null; // resumed
       } else {
         earlyWarnings.push({ code: "QUESTION_EXPIRED", message: "a pending question was not answered by this message and is now closed" });
@@ -265,7 +269,7 @@ export class AgentSession {
       attachmentsBytes += attachment.sizeBytes;
       normalized.push(attachment);
     }
-    const { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
+    let { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
     earlyWarnings.push(...gateWarnings);
     if (droppedAttachments > 0) {
       earlyWarnings.push({
@@ -293,6 +297,37 @@ export class AgentSession {
 
     // Auto-compaction triggers (§13).
     await this.#autoCompact();
+
+    // Presupuesto de visión: una imagen ocupa ventana aunque no sea texto, y el
+    // estimador de contexto no la ve. Se descuentan del espacio que queda tras el
+    // historial (ya compactado) y el propio mensaje; si no caben, se envían las
+    // que quepan y se avisa. Sin ventana conocida no se toca nada: no hay con qué
+    // calcularlo y un recorte a ciegas sería peor.
+    if (accepted.length > 0) {
+      const budget = this.#effectiveBudget();
+      const perImage = this.#limits.visionTokensPerImage;
+      if (budget && Number.isInteger(perImage) && perImage > 0) {
+        const used = estimateMessagesTokens(this.#history) + estimateTokens(text || "[attachment without text]");
+        const remaining = Math.max(0, budget.usable - used);
+        const maxImages = Math.floor(remaining / perImage);
+        if (accepted.length > maxImages) {
+          const dropped = accepted.length - maxImages;
+          accepted = accepted.slice(0, maxImages);
+          earlyWarnings.push({
+            code: "CONTEXT_IMAGES_OVER_BUDGET",
+            message: `only ${maxImages} of ${maxImages + dropped} image(s) fit the context window`,
+            details: {
+              dropped,
+              kept: maxImages,
+              usable: budget.usable,
+              usedByHistoryAndText: used,
+              visionTokensPerImage: perImage,
+              numCtx: budget.numCtx,
+            },
+          });
+        }
+      }
+    }
 
     this.#emit(EVENT_TYPES.TURN_STARTED, { scopeId: this.#scopeId, messageId: userMessageId });
 
