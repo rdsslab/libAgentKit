@@ -184,6 +184,36 @@ function noteCodes(bucket, codes) {
   }
 }
 
+function safeJson(value) {
+  try { return JSON.stringify(value); } catch { return String(value); }
+}
+
+/** Texto COMPLETO de la respuesta del turno (sin el recorte de 300 chars). */
+function fullResponseText(envelope) {
+  if (!envelope?.content) return "";
+  return (envelope.content ?? [])
+    .map((b) => {
+      if (b.type === "text") return b.text;
+      if (b.type === "question") return `[pregunta] ${b.text}`;
+      if (b.type === "json") return `[json] ${safeJson(b.value)}`;
+      return `[${b.type}]`;
+    })
+    .join("\n\n");
+}
+
+/** Resumen compacto de cada ejecución de herramienta del turno. */
+function compactToolCalls(envelope) {
+  return (envelope?.toolExecutions ?? []).map((t) => ({
+    tool: t.tool,
+    round: t.round,
+    ok: t.ok,
+    durationMs: t.durationMs,
+    resultBytes: t.resultBytes,
+    truncated: t.truncated ?? false,
+    error: t.error ? { code: t.error.code, message: t.error.message ?? null } : null,
+  }));
+}
+
 function accumulateMetrics(metrics, envelope, turnMs) {
   metrics.turns += 1;
   metrics.latency.turnMs.push(turnMs);
@@ -396,11 +426,18 @@ async function runCase(casen, { createProvider, model }) {
     const failures = error
       ? [`turn ${index + 1} threw: ${error instanceof AgentKitError ? `${error.code}: ${error.message}` : String(error?.message ?? error)}`]
       : evaluateExpectations(envelope, turn.expect ?? {}, context);
+    // Log detallado: se guarda lo que se ENVIÓ (prompt del turno, adjuntos) y lo
+    // que el modelo DEVOLVIÓ (respuesta completa, llamadas a herramientas), para
+    // poder auditar la corrida después sin volver a gastar CPU.
     turnRecords.push({
       turn: index + 1,
       status: envelope?.status ?? (error instanceof AgentKitError ? error.code : "threw"),
       warnings: envelope?.warnings.map((w) => w.code) ?? [],
       textPreview: (envelope?.content.map((b) => (b.type === "text" ? b.text : b.type === "question" ? `[pregunta] ${b.text}` : `[${b.type}]`)).join(" ") ?? "").slice(0, 300),
+      prompt: input.text,
+      attachments: attachments.map((a) => ({ kind: a.kind, mimeType: a.mimeType, name: a.name ?? null, sizeBytes: a.sizeBytes ?? null })),
+      response: fullResponseText(envelope),
+      toolCalls: compactToolCalls(envelope),
       durationMs: Date.now() - turnStarted,
       failures,
     });
@@ -593,6 +630,92 @@ function writeInsights(runDir, { corpus, metricsDoc, baselinesDir, modelSlug }) 
   fs.writeFileSync(path.join(runDir, "insights.md"), lines.join("\n"), "utf8");
 }
 
+/**
+ * `transcript.md`: el log detallado de la corrida, turno a turno. Guarda lo que
+ * se envió (prompt y adjuntos), lo que devolvió el modelo (respuesta completa,
+ * no un recorte) y las herramientas que ejecutó, más métricas, avisos y fallos.
+ * Con --repeat > 1 volca cada pasada. Pensado para auditar una corrida después
+ * sin gastar CPU otra vez y para localizar si un fallo es del modelo, de la
+ * herramienta o del harness.
+ */
+function writeTranscript(runDir, { corpus, provider, model, digest, harness, runId, records, skipped }) {
+  const lines = [];
+  lines.push(`# Transcripción detallada — ${corpus.name} v${corpus.version}`);
+  lines.push("");
+  lines.push(`- Proveedor/modelo: **${provider}/${model}**${digest ? ` (digest ${digest.slice(0, 12)}…)` : ""}`);
+  lines.push(`- runId: \`${runId}\``);
+  lines.push(`- gitSha: ${harness?.gitSha ?? "?"} · node ${harness?.node ?? "?"} · ${harness?.platform ?? "?"} · repeat ${harness?.repeat ?? 1}${harness?.searxng ? " · SearXNG activo" : ""}`);
+  lines.push(`- Casos: ${records.length} ejecutados · ${skipped.length} omitidos`);
+  lines.push("");
+  lines.push("---");
+  lines.push("");
+
+  const caseHeader = (record, attemptLabel) => {
+    const state = record.ok ? "PASS" : `FAIL${record.failures?.length ? ` (${record.failures.length})` : ""}`;
+    lines.push(`## ${record.id} — ${state}${attemptLabel ? ` · ${attemptLabel}` : ""}`);
+    lines.push(`familia=${record.family} idioma=${record.language} modo=${record.mode} duración=${record.durationMs} ms`);
+  };
+
+  const turnBlock = (turn) => {
+    lines.push("");
+    lines.push(`### Turno ${turn.turn} — ${turn.status} (${turn.durationMs} ms)`);
+    if (turn.attachments?.length) {
+      lines.push(`Adjuntos: ${turn.attachments.map((a) => `${a.name ?? "?"} (${a.mimeType}${a.sizeBytes ? `, ${a.sizeBytes} B` : ""})`).join(", ")}`);
+    }
+    lines.push("");
+    lines.push("**Enviado:**");
+    lines.push("```");
+    lines.push(turn.prompt ?? "");
+    lines.push("```");
+    if (turn.toolCalls?.length) {
+      lines.push("");
+      lines.push("| # | Herramienta | ok | ms | bytes | error |");
+      lines.push("|---|---|---|---|---|---|");
+      turn.toolCalls.forEach((t, i) => {
+        lines.push(`| ${i + 1} | ${t.tool}${t.round != null ? ` (ronda ${t.round})` : ""} | ${t.ok ? "sí" : "no"} | ${t.durationMs ?? "-"} | ${t.resultBytes ?? "-"} | ${t.error ? `${t.error.code}${t.error.message ? `: ${t.error.message}` : ""}` : "-"} |`);
+      });
+    }
+    lines.push("");
+    lines.push("**Recibido:**");
+    lines.push("```");
+    lines.push(turn.response === "" ? "(sin contenido)" : turn.response);
+    lines.push("```");
+    const extras = [];
+    if (turn.warnings?.length) extras.push(`avisos: ${turn.warnings.join(", ")}`);
+    if (turn.failures?.length) extras.push(`fallos: ${turn.failures.join(" · ")}`);
+    if (extras.length) {
+      lines.push("");
+      lines.push(`> ${extras.join(" · ")}`);
+    }
+  };
+
+  for (const record of records) {
+    const attempts = Array.isArray(record.runs) && record.runs.length > 0 ? record.runs : [record];
+    attempts.forEach((attempt, index) => {
+      caseHeader(attempt, attempts.length > 1 ? `pasada ${index + 1}/${attempts.length}${attempt.attempt ? ` (attempt ${attempt.attempt})` : ""}` : "");
+      if (record.failures?.length && attempt === attempts[0]) {
+        lines.push("");
+        lines.push(`Fallos del caso: ${record.failures.join(" · ")}`);
+      }
+      for (const turn of attempt.turns ?? []) turnBlock(turn);
+      lines.push("");
+      lines.push("---");
+      lines.push("");
+    });
+  }
+
+  if (skipped.length > 0) {
+    lines.push("## Omitidos (con motivo)");
+    lines.push("");
+    for (const skip of skipped) {
+      lines.push(`- **${skip.id}**: ${skip.reason}`);
+    }
+    lines.push("");
+  }
+
+  fs.writeFileSync(path.join(runDir, "transcript.md"), lines.join("\n"), "utf8");
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -725,6 +848,7 @@ async function main() {
   const totals = writeSummary(runDir, { corpus, provider: values.provider, model: values.model, records, skipped, digest });
   const metricsDoc = writeMetrics(runDir, { corpus, provider: values.provider, model: values.model, digest, harness, records, skipped, runId });
   writeInsights(runDir, { corpus, metricsDoc, baselinesDir: values["baselines-dir"], modelSlug: slugify(values.model) });
+  writeTranscript(runDir, { corpus, provider: values.provider, model: values.model, digest, harness, runId, records, skipped });
   console.log(`\n[done] ${runDir}`);
   console.log(`[done] ${totals.passed} pass · ${totals.failed} fail · ${skipped.length} skipped → summary.md`);
   if (totals.failed > 0) process.exitCode = 1;
