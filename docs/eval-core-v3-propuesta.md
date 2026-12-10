@@ -41,6 +41,13 @@ es un estilo de modelo, no un fallo de herramienta.
 mitiga exigiendo que el valor llegue y manteniendo el caso `completed`-only de
 `core.v2` intacto (así el gate compara contra la restricción dura).
 
+**Actualizado con repeat 3** (`results/matrix/2026-12-10T20-18-57-452Z-6721027d`):
+calculator pasó 3/3, así que el `needs_input` es **intermitente** (observado 1
+de 3 corridas de exposición). El detalle que sí es estable: `live.conversation.es`
+y `live.conversation.en` ya aceptan `needs_input` en su expectativa, pero
+`live.tools.calculator.es` y `live.html.landing.es` no. El hallazgo real es la
+**inconsistencia del corpus**, no un fallo de modelo.
+
 ## Hallazgo 2 — `contentTextMatches` ignora las URLs que llegan en bloque json
 
 **Evidencia**: `results/ollama/qwen2.5-3b-instruct/2026-12-10T16-14-42-907Z-453455d0/`
@@ -104,6 +111,38 @@ hacen ffmpeg/SearXNG/STT.
 
 ---
 
+## Hallazgo 6 — una baseline a repeat 1 convierte el ruido del modelo en regresión
+
+**Evidencia**: `results/matrix/2026-12-10T20-18-57-452Z-6721027d` (qwen3.5:0.8b,
+repeat 3): los casos pasaron entre 0/3 y 3/3 — `live.conversation.es` falló una
+pasada respondiendo "0" a "¿cuánto es 2+2?" y `live.conversation.en` otra sin
+decir "blue"; `calculator` y `video.frames` pasaron 3/3 tras haber fallado a
+repeat 1. passRate agregado 36,4 % (repeat 3) frente al 88,9 % de la baseline
+(repeat 1).
+
+**Qué pasa**: la baseline de qwen3.5 se capturó con repeat 1. Con modelos
+pequeños la varianza por caso supera al efecto de cualquier cambio real, así que
+el gate marca "regresiones" que son ruido (calculator fue una de ellas y se
+desvaneció con repeat 3).
+
+**Propuesta (proceso)**: fijar baselines con **repeat ≥ 3** para modelos < 4B, o
+indicar en la propia baseline el `repeat` con el que se tomó y hacer que
+`compare.mjs` avise cuando el repeat de la corrida y de la baseline difieren
+(hoy compara sin mirar eso).
+
+## Hallazgo 7 — la pata de STT cuenta como fallo del modelo
+
+**Evidencia**: `live.video.frames+stt.es`, pasada 2: el fallo fue
+`transcriptMatches: transcript does not match /azul|blue/` — la transcripción de
+whisper, no la respuesta del chat. La expectativa mezcla dos componentes
+(transcripción y respuesta) en un único caso.
+
+**Propuesta (core.v3)**: que el caso registre y separe `transcript` (componente
+STT) de `content` (componente de charla): un fallo de transcripción debe
+omitirse o marcarse como `env`, no como fail del modelo.
+
+---
+
 ## Lo que se propone NO cambiar
 
 - `core.v2` se queda como está (es la referencia viva del gate).
@@ -115,7 +154,11 @@ hacen ffmpeg/SearXNG/STT.
 ## Para aprobar
 
 1. ¿Aprobado crear `eval/core.v3.json` con los casos de los hallazgos 1, 2 (las
-   dos variantes), 3 (las dos variantes) y 5 (`requires: vision`)?
-2. ¿Aprobado que el gate compare `core.v3` con baseline propia (los modelos se
-   miden en los dos corpus, no se mezclan)?
-3. ¿Corre la confirmación `--repeat 3` de qwen3.5:0.8b antes de tocar nada?
+   dos variantes), 3 (las dos variantes), 5 (`requires: vision`) y 7 (caso STT
+   separando transcripción de respuesta)?
+2. ¿Aprobado el cambio de proceso del hallazgo 6 (baselines con repeat ≥ 3 y
+   aviso en `compare.mjs` cuando el repeat difiere)?
+3. ¿Aprobado re-fijar la baseline de qwen3.5:0.8b con repeat 3 (hoy está sin
+   actualizar a propósito: el gate marcaba regresiones que el repeat 3 desmiente
+   en parte)? Las de lfm3-omni, lfm2.5 (y qwen2.5 si se aprueba) quedarían para
+   después.
