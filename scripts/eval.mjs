@@ -6,9 +6,16 @@
  * provider (mechanics); live runs are opt-in against a local Ollama, check
  * availability first, never download models, and record what was skipped.
  *
- *   node scripts/eval.mjs --provider scripted --suite core.v1 --output results/
- *   node scripts/eval.mjs --provider ollama --model qwen3.5:4b --suite core.v1 --output results/
+ *   node scripts/eval.mjs --provider scripted --suite core.v2 --output results/
+ *   node scripts/eval.mjs --provider ollama --model qwen3.5:4b --suite core.v2.live --output results/
+ *   node scripts/eval.mjs --provider ollama --model qwen3.5:4b --suite core.v2.live --repeat 3
  *   node scripts/eval.mjs --list-cases
+ *
+ * Además del manifest y el summary, cada corrida escribe `metrics.json` (el
+ * agregado numérico que leen `baseline.mjs` y `compare.mjs --fail-on-regression`)
+ * e `insights.md` (las novedades frente a la baseline commiteada, si existe).
+ * `--repeat k` repite cada caso k veces para estimar varianza: el caso pasa solo
+ * si pasan TODAS las repeticiones, y se registra `passRate`.
  */
 
 import fs from "node:fs";
@@ -27,6 +34,24 @@ import { evaluateExpectations } from "../eval/evaluators.mjs";
 import { buildImageFixture } from "../eval/fixtures.mjs";
 
 const FFMPEG_AVAILABLE = spawnSync("which", ["ffmpeg"]).status === 0 && spawnSync("which", ["ffprobe"]).status === 0;
+
+/** SearXNG para los casos live de búsqueda (opcional; el corpus declara `requires`). */
+let SEARXNG_URL = process.env.AGENTKIT_SEARXNG_URL ?? null;
+
+/**
+ * ¿Está disponible una dependencia declarada por el corpus? Un caso que la pide
+ * y no la tiene se OMITE con motivo, nunca falla: no es culpa del modelo.
+ */
+function hasRequirement(requirement) {
+  switch (requirement) {
+    case "ffmpeg": return FFMPEG_AVAILABLE;
+    case "searxng": return Boolean(SEARXNG_URL);
+    case "stt": return Boolean(process.env.AGENTKIT_WHISPER_URL);
+    case "tts": return Boolean(process.env.AGENTKIT_SUPERTONIC_URL);
+    case "ollama": return true; // el proveedor ya comprueba disponibilidad antes de correr
+    default: return true;
+  }
+}
 
 /** Deterministic two-tone video (blue 1s → yellow 1s); requires system ffmpeg. */
 function buildTwoToneVideo(workDir) {
@@ -124,6 +149,116 @@ function percentile(values, p) {
   return sorted[Math.max(0, index)];
 }
 
+/** SHA corto del checkout, o null (paquete instalado, tarball). */
+function gitSha() {
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Métricas por caso. Todo sale del envelope (usage, warnings, toolExecutions)
+ * más las duraciones que el runner ya medía: no se inventa nada que el
+ * contrato no exponga.
+ */
+function emptyMetrics() {
+  return {
+    turns: 0,
+    toolCalls: 0,
+    toolOk: 0,
+    toolErrors: [],
+    structuredErrors: 0,
+    tokens: { input: 0, output: 0, reportedBy: null },
+    warnings: [],
+    events: {},
+    latency: { turnMs: [], toolMs: [] },
+  };
+}
+
+function noteCodes(bucket, codes) {
+  for (const code of codes ?? []) {
+    if (!code) continue;
+    if (!bucket.includes(code)) bucket.push(code);
+  }
+}
+
+function accumulateMetrics(metrics, envelope, turnMs) {
+  metrics.turns += 1;
+  metrics.latency.turnMs.push(turnMs);
+  if (!envelope) return;
+  const usage = envelope.usage ?? null;
+  if (usage) {
+    metrics.tokens.input += Number.isInteger(usage.inputTokens) ? usage.inputTokens : 0;
+    metrics.tokens.output += Number.isInteger(usage.outputTokens) ? usage.outputTokens : 0;
+    if (usage.reportedBy) metrics.tokens.reportedBy = usage.reportedBy;
+  }
+  noteCodes(metrics.warnings, (envelope.warnings ?? []).map((w) => w.code));
+  for (const warning of envelope.warnings ?? []) {
+    metrics.events[warning.code] = (metrics.events[warning.code] ?? 0) + (warning.count ?? 1);
+  }
+  // Error de DOMINIO devuelto como resultado ({error}) ≠ tool que falla: se
+  // cuentan por separado para no inflar toolOk ni toolErrorRate.
+  for (const block of envelope.content ?? []) {
+    if (block.type === "json" && block.value && typeof block.value.error === "string") {
+      metrics.structuredErrors += 1;
+      metrics.events.STRUCTURED_TOOL_ERROR = (metrics.events.STRUCTURED_TOOL_ERROR ?? 0) + 1;
+    }
+  }
+  for (const execution of envelope.toolExecutions ?? []) {
+    metrics.toolCalls += 1;
+    if (execution.ok) metrics.toolOk += 1;
+    else noteCodes(metrics.toolErrors, [execution.error?.code ?? "TOOL_ERROR"]);
+    if (Number.isFinite(execution.durationMs)) metrics.latency.toolMs.push(execution.durationMs);
+  }
+}
+
+/** Suma las métricas de k repeticiones del mismo caso. */
+function sumMetrics(list) {
+  const out = emptyMetrics();
+  for (const metrics of list) {
+    if (!metrics) continue;
+    out.turns += metrics.turns;
+    out.toolCalls += metrics.toolCalls;
+    out.toolOk += metrics.toolOk;
+    out.structuredErrors += metrics.structuredErrors ?? 0;
+    out.tokens.input += metrics.tokens.input;
+    out.tokens.output += metrics.tokens.output;
+    out.tokens.reportedBy = out.tokens.reportedBy ?? metrics.tokens.reportedBy;
+    noteCodes(out.toolErrors, metrics.toolErrors);
+    noteCodes(out.warnings, metrics.warnings);
+    for (const [code, count] of Object.entries(metrics.events ?? {})) {
+      out.events[code] = (out.events[code] ?? 0) + count;
+    }
+    out.latency.turnMs.push(...metrics.latency.turnMs);
+    out.latency.toolMs.push(...metrics.latency.toolMs);
+  }
+  return out;
+}
+
+/** Vista serializable de las métricas (percentiles en vez de las muestras). */
+function summarizeMetrics(metrics) {
+  if (!metrics) return null;
+  return {
+    turns: metrics.turns,
+    toolCalls: metrics.toolCalls,
+    toolOk: metrics.toolOk,
+    toolErrors: metrics.toolErrors,
+    structuredErrors: metrics.structuredErrors ?? 0,
+    tokens: { ...metrics.tokens },
+    warnings: metrics.warnings,
+    events: { ...metrics.events },
+    latency: {
+      totalMs: metrics.latency.turnMs.reduce((a, b) => a + b, 0),
+      p50TurnMs: percentile(metrics.latency.turnMs, 50),
+      p95TurnMs: percentile(metrics.latency.turnMs, 95),
+      p50ToolMs: percentile(metrics.latency.toolMs, 50),
+      p95ToolMs: percentile(metrics.latency.toolMs, 95),
+    },
+  };
+}
+
 /** Probe a local Ollama: availability, requested model, digest. Never downloads. */
 async function probeOllama({ baseUrl, model }) {
   const base = String(baseUrl).replace(/\/+$/, "");
@@ -147,7 +282,11 @@ async function runCase(casen, { createProvider, model }) {
   const started = Date.now();
   const context = { pendingMessageId: null, firstAssistantMessageId: null, concurrentError: null };
   const turnRecords = [];
-  const tools = await buildTools(casen.tools ?? [], { fakeSearch: casen.fakeSearch });
+  const metrics = emptyMetrics();
+  const tools = await buildTools(casen.tools ?? [], {
+    fakeSearch: casen.fakeSearch,
+    realSearch: casen.mode === "live" ? SEARXNG_URL : null,
+  });
   const flatScript = (casen.turns ?? []).flatMap((turn) => turn.providerScript ?? []);
   const provider = createProvider(flatScript);
   const agent = createAgent({
@@ -245,12 +384,15 @@ async function runCase(casen, { createProvider, model }) {
       if (envelope.status === "needs_input") context.pendingMessageId = envelope.messageId;
     }
     // Record what the model actually received (for prompt-level checks).
-    const lastCall = provider.calls.at(-1);
+    // `calls` lo exponen los proveedores falsos; los reales (ollama/openai-compat)
+    // no lo tienen y el runner no debe caerse por eso.
+    const lastCall = provider.calls?.at(-1) ?? null;
     if (lastCall) {
       const userTexts = lastCall.messages.filter((m) => m.role === "user").map((m) => m.text);
       context.lastUserPromptText = userTexts.at(-1) ?? "";
       context.lastPromptAllText = lastCall.messages.map((m) => m.text ?? "").join("\n");
     }
+    if (envelope) accumulateMetrics(metrics, envelope, Date.now() - turnStarted);
     const failures = error
       ? [`turn ${index + 1} threw: ${error instanceof AgentKitError ? `${error.code}: ${error.message}` : String(error?.message ?? error)}`]
       : evaluateExpectations(envelope, turn.expect ?? {}, context);
@@ -275,6 +417,7 @@ async function runCase(casen, { createProvider, model }) {
     failures: allFailures,
     turns: turnRecords,
     durationMs: Date.now() - started,
+    metrics,
   };
 }
 
@@ -321,6 +464,135 @@ function writeSummary(runDir, { corpus, provider, model, records, skipped, diges
   return { passed: passed.length, failed: failed.length, byFamily, p50: percentile(durations, 50), p95: percentile(durations, 95) };
 }
 
+/**
+ * `metrics.json`: el agregado numérico de la corrida. Es lo que leen
+ * `baseline.mjs` (para escribir la baseline) y `compare.mjs
+ * --fail-on-regression` (para decidir si algo empeoró).
+ */
+function writeMetrics(runDir, { corpus, provider, model, digest, harness, records, skipped, runId }) {
+  const byFamily = {};
+  for (const record of records) {
+    const family = record.family ?? "unknown";
+    byFamily[family] ??= { cases: 0, pass: 0, fail: 0, tokens: { input: 0, output: 0 }, toolCalls: 0, toolOk: 0, durations: [] };
+    const bucket = byFamily[family];
+    bucket.cases += 1;
+    bucket[record.ok ? "pass" : "fail"] += 1;
+    bucket.tokens.input += record.metrics?.tokens?.input ?? 0;
+    bucket.tokens.output += record.metrics?.tokens?.output ?? 0;
+    bucket.toolCalls += record.metrics?.toolCalls ?? 0;
+    bucket.toolOk += record.metrics?.toolOk ?? 0;
+    bucket.durations.push(record.durationMs ?? 0);
+  }
+  for (const bucket of Object.values(byFamily)) {
+    bucket.passRate = bucket.cases === 0 ? null : Number((bucket.pass / bucket.cases).toFixed(4));
+    bucket.p50Ms = percentile(bucket.durations, 50);
+    bucket.p95Ms = percentile(bucket.durations, 95);
+    delete bucket.durations;
+  }
+  const durations = records.map((r) => r.durationMs ?? 0);
+  const tokens = records.reduce((acc, r) => ({
+    input: acc.input + (r.metrics?.tokens?.input ?? 0),
+    output: acc.output + (r.metrics?.tokens?.output ?? 0),
+  }), { input: 0, output: 0 });
+  const toolCalls = records.reduce((a, r) => a + (r.metrics?.toolCalls ?? 0), 0);
+  const toolOk = records.reduce((a, r) => a + (r.metrics?.toolOk ?? 0), 0);
+  const doc = {
+    kind: "agentkit.eval-metrics",
+    version: 1,
+    runId,
+    generatedAt: new Date().toISOString(),
+    harness,
+    runner: { suite: corpus.name, corpusVersion: corpus.version },
+    provider: { id: provider, model, ...(digest ? { digest } : {}) },
+    totals: {
+      cases: records.length,
+      pass: records.filter((r) => r.ok).length,
+      fail: records.filter((r) => !r.ok).length,
+      skipped: skipped.length,
+      passRate: records.length === 0 ? null : Number((records.filter((r) => r.ok).length / records.length).toFixed(4)),
+      p50Ms: percentile(durations, 50),
+      p95Ms: percentile(durations, 95),
+      tokens,
+      toolCalls,
+      toolOk,
+      toolErrorRate: toolCalls === 0 ? null : Number(((toolCalls - toolOk) / toolCalls).toFixed(4)),
+    },
+    byFamily,
+    cases: records.map((record) => ({
+      id: record.id,
+      family: record.family,
+      ok: record.ok,
+      passRate: record.passRate ?? (record.ok ? 1 : 0),
+      repeat: record.repeat ?? 1,
+      failures: record.failures ?? [],
+      metrics: summarizeMetrics(record.metrics),
+    })),
+    skipped,
+  };
+  fs.writeFileSync(path.join(runDir, "metrics.json"), JSON.stringify(doc, null, 2), "utf8");
+  return doc;
+}
+
+/**
+ * `insights.md`: las NOVEDADES frente a la baseline commiteada. Es el puente
+ * entre "el eval corrió" y "qué tocar del harness": warnings que antes no
+ * aparecían, tools que antes no fallaban, casos que cambiaron de estado.
+ */
+function writeInsights(runDir, { corpus, metricsDoc, baselinesDir, modelSlug }) {
+  const baselinePath = path.join(baselinesDir, modelSlug, `${corpus.name}.json`);
+  const lines = [`# Novedades — ${corpus.name} (${metricsDoc.provider.model})`, ""];
+  const current = new Map(metricsDoc.cases.map((c) => [c.id, c]));
+  const currentWarnings = new Set(metricsDoc.cases.flatMap((c) => c.metrics?.warnings ?? []));
+  const currentToolErrors = new Set(metricsDoc.cases.flatMap((c) => c.metrics?.toolErrors ?? []));
+
+  if (!fs.existsSync(baselinePath)) {
+    lines.push(`Sin baseline en \`${path.relative(ROOT, baselinePath)}\`: esta corrida es la referencia.`, "");
+    lines.push("## Fallos de esta corrida");
+    const failed = metricsDoc.cases.filter((c) => !c.ok);
+    lines.push(...(failed.length === 0 ? ["- ninguno"] : failed.map((c) => `- **${c.id}**: ${c.failures.join(" · ") || "passRate < 1"}`)));
+    lines.push("", "## Señales observadas");
+    lines.push(`- warnings: ${[...currentWarnings].join(", ") || "ninguno"}`);
+    lines.push(`- errores de tool: ${[...currentToolErrors].join(", ") || "ninguno"}`);
+    lines.push("", "_Para fijar esta corrida como baseline: `node scripts/baseline.mjs <runDir>`._");
+  } else {
+    const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+    const baseCases = new Map((baseline.cases ?? []).map((c) => [c.id, c]));
+    const baseWarnings = new Set(baseline.signals?.warnings ?? []);
+    const baseToolErrors = new Set(baseline.signals?.toolErrors ?? []);
+
+    const regressions = [];
+    const recoveries = [];
+    const appeared = [];
+    for (const [id, casen] of current) {
+      const base = baseCases.get(id);
+      if (!base) { appeared.push(id); continue; }
+      if (base.ok && !casen.ok) regressions.push(`${id} (pass → fail: ${casen.failures.join(" · ") || "passRate < 1"})`);
+      if (!base.ok && casen.ok) recoveries.push(id);
+    }
+    const newWarnings = [...currentWarnings].filter((code) => !baseWarnings.has(code));
+    const newToolErrors = [...currentToolErrors].filter((code) => !baseToolErrors.has(code));
+
+    lines.push(`Baseline: \`${path.relative(ROOT, baselinePath)}\` (${baseline.generatedAt ?? "sin fecha"}, gitSha ${baseline.harness?.gitSha ?? "?"}).`, "");
+    lines.push("## Regresiones");
+    lines.push(...(regressions.length === 0 ? ["- ninguna"] : regressions.map((r) => `- ${r}`)));
+    lines.push("", "## Recuperados");
+    lines.push(...(recoveries.length === 0 ? ["- ninguno"] : recoveries.map((r) => `- ${r}`)));
+    lines.push("", "## Señales nuevas (no estaban en la baseline)");
+    lines.push(`- warnings: ${newWarnings.join(", ") || "ninguno"}`);
+    lines.push(`- errores de tool: ${newToolErrors.join(", ") || "ninguno"}`);
+    if (appeared.length > 0) {
+      lines.push("", "## Casos sin baseline");
+      lines.push(...appeared.map((id) => `- ${id}`));
+    }
+    const basePassRate = baseline.totals?.passRate;
+    if (Number.isFinite(basePassRate) && Number.isFinite(metricsDoc.totals.passRate)) {
+      const delta = (metricsDoc.totals.passRate - basePassRate) * 100;
+      lines.push("", `## Delta global`, `- passRate ${(basePassRate * 100).toFixed(1)}% → ${(metricsDoc.totals.passRate * 100).toFixed(1)}% (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp)`);
+    }
+  }
+  fs.writeFileSync(path.join(runDir, "insights.md"), lines.join("\n"), "utf8");
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -330,10 +602,15 @@ async function main() {
       output: { type: "string", default: "results" },
       case: { type: "string" },
       "ollama-url": { type: "string", default: "http://127.0.0.1:11434" },
+      searxng: { type: "string" },
+      repeat: { type: "string", default: "1" },
+      "baselines-dir": { type: "string", default: path.join(ROOT, "eval", "baselines") },
       "list-cases": { type: "boolean", default: false },
     },
   });
 
+  if (values.searxng) SEARXNG_URL = values.searxng;
+  const repeat = Math.max(1, Math.min(20, Number.parseInt(values.repeat, 10) || 1));
   const corpus = loadCorpus(values.suite);
   if (values["list-cases"]) {
     for (const casen of corpus.cases) {
@@ -345,10 +622,20 @@ async function main() {
   let cases = corpus.cases;
   if (values.case) cases = cases.filter((c) => c.id === values.case || c.family === values.case);
   const wantedMode = values.provider === "scripted" ? "offline" : "live";
-  const runnable = cases.filter((c) => c.mode === wantedMode || c.mode === "both");
+  const candidates = cases.filter((c) => c.mode === wantedMode || c.mode === "both");
   const skipped = cases
-    .filter((c) => !runnable.includes(c))
+    .filter((c) => !candidates.includes(c))
     .map((c) => ({ id: c.id, reason: `case mode is "${c.mode}", runner provider is ${values.provider}` }));
+  // `requires` declarado en el corpus: se comprueba y se omite CON motivo.
+  const runnable = [];
+  for (const casen of candidates) {
+    const missing = (casen.requires ?? []).filter((requirement) => !hasRequirement(requirement));
+    if (missing.length > 0) {
+      skipped.push({ id: casen.id, reason: `missing requirement(s): ${missing.join(", ")}` });
+      continue;
+    }
+    runnable.push(casen);
+  }
 
   let createProvider;
   let digest = null;
@@ -376,34 +663,68 @@ async function main() {
 
   const records = [];
   for (const casen of runnable) {
-    process.stdout.write(`[run] ${casen.id} … `);
-    const record = await runCase(casen, { createProvider, model: values.model });
-    if (record.skipped) {
-      skipped.push({ id: casen.id, reason: record.reason });
-      console.log(`skipped (${record.reason})`);
+    process.stdout.write(`[run] ${casen.id}${repeat > 1 ? ` ×${repeat}` : ""} … `);
+    const runs = [];
+    let skipReason = null;
+    for (let pass = 0; pass < repeat; pass += 1) {
+      const attempt = await runCase(casen, { createProvider, model: values.model });
+      if (attempt.skipped) { skipReason = attempt.reason; break; }
+      attempt.attempt = pass + 1;
+      runs.push(attempt);
+    }
+    if (skipReason || runs.length === 0) {
+      skipped.push({ id: casen.id, reason: skipReason ?? "no repetition ran" });
+      console.log(`skipped (${skipReason})`);
       continue;
     }
+    // Con --repeat k el caso pasa solo si pasan TODAS: un passRate < 1 es una
+    // señal (varianza), no un aprobado con matrícula.
+    const record = {
+      ...runs[0],
+      ok: runs.every((run) => run.ok),
+      repeat: runs.length,
+      passRate: runs.filter((run) => run.ok).length / runs.length,
+      metrics: sumMetrics(runs.map((run) => run.metrics)),
+      ...(repeat > 1 ? { runs } : {}),
+    };
     record.manifestRef = { corpus: corpus.name, corpusVersion: corpus.version };
     records.push(record);
     fs.mkdirSync(path.join(runDir, "cases"), { recursive: true });
     fs.writeFileSync(path.join(runDir, "cases", `${slugify(casen.id)}.json`), JSON.stringify(record, null, 2), "utf8");
-    console.log(record.ok ? "pass" : `FAIL (${record.failures.length})`);
+    console.log(record.ok ? "pass" : `FAIL (${record.failures.length})${record.passRate < 1 ? ` · passRate ${(record.passRate * 100).toFixed(0)}%` : ""}`);
+    if (!record.ok && record.failures.length === 0) console.log(`      sin fallos registrados pero passRate ${record.passRate}`);
   }
 
+  // Bloque de atribución: sin esto una mejora no se puede achacar al harness ni
+  // descartar que venga de otra config.
+  const harness = {
+    name: packageJson.name,
+    version: packageJson.version,
+    gitSha: gitSha(),
+    node: process.version,
+    platform: `${process.platform}/${process.arch}`,
+    cpus: os.cpus()?.length ?? null,
+    repeat,
+    tools: [...new Set(runnable.flatMap((c) => c.tools ?? []))].sort(),
+    limits: runnable.reduce((acc, c) => ({ ...acc, ...(c.limits ?? {}) }), {}),
+    searxng: Boolean(SEARXNG_URL),
+  };
   const manifest = {
     kind: "agentkit.eval-run",
     version: 1,
     runId,
     startedAt: new Date().toISOString(),
-    harness: { name: packageJson.name, version: packageJson.version },
+    harness,
     runner: { suite: corpus.name, corpusVersion: corpus.version },
     provider: { id: values.provider, model: values.model, ...(digest ? { digest } : {}) },
-    configuration: { suite: values.suite, node: process.version },
-    cases: records.map((r) => ({ id: r.id, ok: r.ok, family: r.family })),
+    configuration: { suite: values.suite, node: process.version, repeat },
+    cases: records.map((r) => ({ id: r.id, ok: r.ok, family: r.family, passRate: r.passRate ?? (r.ok ? 1 : 0) })),
     skipped,
   };
   fs.writeFileSync(path.join(runDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
   const totals = writeSummary(runDir, { corpus, provider: values.provider, model: values.model, records, skipped, digest });
+  const metricsDoc = writeMetrics(runDir, { corpus, provider: values.provider, model: values.model, digest, harness, records, skipped, runId });
+  writeInsights(runDir, { corpus, metricsDoc, baselinesDir: values["baselines-dir"], modelSlug: slugify(values.model) });
   console.log(`\n[done] ${runDir}`);
   console.log(`[done] ${totals.passed} pass · ${totals.failed} fail · ${skipped.length} skipped → summary.md`);
   if (totals.failed > 0) process.exitCode = 1;

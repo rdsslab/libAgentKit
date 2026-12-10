@@ -21,11 +21,19 @@ const { values, positionals } = parseArgs({
   options: {
     output: { type: "string" },
     stdout: { type: "boolean", default: false },
+    // Gate de regresión: compara la corrida (primer argumento) contra una
+    // baseline y sale con código 1 si algo empeoró.
+    "fail-on-regression": { type: "string" },
+    "p95-tolerance": { type: "string", default: "25" },
+    "rate-drop-tolerance": { type: "string", default: "0" },
   },
 });
 
-if (positionals.length < 2) {
+// Dos o más corridas para comparar; UNA sola es válida cuando se usa el gate
+// contra una baseline (`--fail-on-regression`).
+if (positionals.length === 0 || (positionals.length < 2 && !values["fail-on-regression"])) {
   console.error("usage: node scripts/compare.mjs <run-dir-a> <run-dir-b> [more...] [--output results/]");
+  console.error("       node scripts/compare.mjs <run-dir> --fail-on-regression <baseline.json> [--stdout]");
   process.exit(1);
 }
 
@@ -110,4 +118,87 @@ if (values.output) {
   const file = path.join(dir, `compare-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}.md`);
   fs.writeFileSync(file, report, "utf8");
   console.error(`[done] ${file}`);
+}
+
+// --- Gate de regresión contra una baseline -----------------------------------
+// Se ejecuta DESPUÉS de escribir el reporte: el reporte siempre se guarda, y el
+// exit code es lo que rompe la CI.
+if (values["fail-on-regression"]) {
+  const baselinePath = path.resolve(values["fail-on-regression"]);
+  if (!fs.existsSync(baselinePath)) {
+    console.error(`[error] baseline no encontrada: ${baselinePath}`);
+    process.exit(2);
+  }
+  const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+  const current = runs[0];
+  const p95Tolerance = Number(values["p95-tolerance"]) || 0;
+  const rateTolerance = Math.max(0, Number(values["rate-drop-tolerance"]) || 0);
+
+  const gateLines = [];
+  gateLines.push("");
+  gateLines.push("## Gate de regresión");
+  gateLines.push("");
+
+  const configIssues = [];
+  if (baseline.runner?.suite && baseline.runner.suite !== (current.manifest.runner?.suite ?? baseline.runner.suite)) {
+    configIssues.push(`corpus ${baseline.runner.suite} → ${current.manifest.runner?.suite}`);
+  }
+  if (baseline.provider?.model && baseline.provider.model !== current.manifest.provider?.model) {
+    configIssues.push(`modelo ${baseline.provider.model} → ${current.manifest.provider?.model}`);
+  }
+  if (configIssues.length > 0) {
+    gateLines.push(`> **Gate no aplicable**: cambió la configuración (${configIssues.join("; ")}). Un delta así no se atribuye al harness.`);
+  }
+
+  const baselineCases = new Map((baseline.cases ?? []).map((c) => [c.id, c]));
+  const regressions = [];
+  const recoveries = [];
+  for (const [caseId, record] of Object.entries(current.cases)) {
+    const before = baselineCases.get(caseId);
+    if (!before) continue;
+    if (before.ok && !record.ok) regressions.push(`${caseId} (pass → fail)`);
+    if (!before.ok && record.ok) recoveries.push(caseId);
+  }
+
+  const currentDurations = Object.values(current.cases).map((c) => c.durationMs);
+  const currentPassRate = Object.values(current.cases).length === 0
+    ? null
+    : Object.values(current.cases).filter((c) => c.ok).length / Object.values(current.cases).length;
+  const basePassRate = baseline.totals?.passRate ?? null;
+  const currentP95 = percentile(currentDurations, 95);
+  const baseP95 = baseline.totals?.p95Ms ?? null;
+
+  const rateDrop = Number.isFinite(basePassRate) && Number.isFinite(currentPassRate)
+    ? (basePassRate - currentPassRate) * 100
+    : 0;
+  const p95Growth = Number.isFinite(baseP95) && Number.isFinite(currentP95) && baseP95 > 0
+    ? ((currentP95 - baseP95) / baseP95) * 100
+    : 0;
+
+  gateLines.push(`- Regresiones: ${regressions.length === 0 ? "ninguna" : `**${regressions.length}** — ${regressions.join(", ")}`}`);
+  if (recoveries.length > 0) gateLines.push(`- Recuperados: ${recoveries.join(", ")}`);
+  gateLines.push(`- passRate: ${Number.isFinite(basePassRate) ? (basePassRate * 100).toFixed(1) + "%" : "-"} → ${Number.isFinite(currentPassRate) ? (currentPassRate * 100).toFixed(1) + "%" : "-"} (caída máxima tolerada ${rateTolerance} pp)`);
+  gateLines.push(`- p95: ${baseP95 ?? "-"} ms → ${currentP95 ?? "-"} ms (crecimiento tolerado ${p95Tolerance}%)`);
+
+  const failures = [];
+  if (configIssues.length > 0) failures.push("configuración distinta");
+  if (regressions.length > 0) failures.push(`${regressions.length} regresión(es)`);
+  if (rateDrop > rateTolerance) failures.push(`passRate cae ${rateDrop.toFixed(1)} pp`);
+  if (p95Growth > p95Tolerance) failures.push(`p95 crece ${p95Growth.toFixed(1)}%`);
+
+  if (failures.length === 0) {
+    gateLines.push("", "**Gate: OK** (sin regresiones).");
+  } else {
+    gateLines.push("", `**Gate: FALLA** — ${failures.join("; ")}.`);
+  }
+  const gateText = gateLines.join("\n");
+  console.log(gateText);
+  if (values.output) {
+    const dir = path.resolve(values.output, "compare");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `gate-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}.md`);
+    fs.writeFileSync(file, gateText, "utf8");
+    console.error(`[done] ${file}`);
+  }
+  if (failures.length > 0) process.exitCode = 1;
 }
