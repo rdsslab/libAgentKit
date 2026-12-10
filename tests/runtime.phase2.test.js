@@ -47,6 +47,34 @@ test("runtime: TTL eviction calls onEvict and removes scope", async () => {
   assert.equal(stats.scopes, 1);
 });
 
+test("runtime: LRU eviction frees memory but keeps the persisted state (retention: keep)", async () => {
+  const store = createMemoryStore();
+  const runtime = createRuntime({
+    provider: createFakeProvider({ script: [{ text: "ok" }, { text: "hola" }, { text: "azul" }] }),
+    store,
+    lifecycle: { maxSessions: 1, idleTtlMs: 0 },
+  });
+  await runtime.send({ scopeId: "A", messageId: "a1", text: "mi color es azul" });
+  await runtime.send({ scopeId: "B", messageId: "b1", text: "hola" }); // dispara LRU sobre A
+  assert.notEqual(await store.load("A"), null, "A debe seguir en el store");
+  assert.equal((await runtime.stats()).scopes, 1, "en memoria solo debe quedar una");
+  await runtime.send({ scopeId: "A", messageId: "a2", text: "¿qué color?" }); // recarga desde disco
+  const history = (await runtime.getSession("A")).exportState().session.history;
+  assert.ok(history.length >= 2, "la conversación de A debe recuperarse");
+});
+
+test("runtime: retention: none deletes the persisted state on eviction", async () => {
+  const store = createMemoryStore();
+  const runtime = createRuntime({
+    provider: createFakeProvider({ script: [{ text: "ok" }, { text: "hola" }] }),
+    store,
+    lifecycle: { maxSessions: 1, idleTtlMs: 0, retention: "none" },
+  });
+  await runtime.send({ scopeId: "A", messageId: "a1", text: "recuerda azul" });
+  await runtime.send({ scopeId: "B", messageId: "b1", text: "hola" });
+  assert.equal(await store.load("A"), null, "retention=none debe borrar el estado de A");
+});
+
 test("runtime: LRU evicts least recently used scope", async () => {
   const evicted = [];
   const provider = createFakeProvider({ script: [{ text: "1" }, { text: "2" }, { text: "3" }] });

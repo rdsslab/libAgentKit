@@ -5,7 +5,14 @@ import { EVENT_TYPES } from "../contracts/events.js";
 import { createMemoryStore } from "./store-memory.js";
 
 const DEFAULT_QUEUE = Object.freeze({ maxConcurrent: 1, maxDepthPerScope: 8, onBusy: "queue" });
-const DEFAULT_LIFECYCLE = Object.freeze({ idleTtlMs: 30 * 60_000, maxSessions: 200, sweep: "lazy" });
+const DEFAULT_LIFECYCLE = Object.freeze({
+  idleTtlMs: 30 * 60_000,
+  maxSessions: 200,
+  sweep: "lazy",
+  // "keep": la evicción (TTL/LRU) libera solo memoria y conserva el estado.
+  // "none": además borra el estado persistido del store.
+  retention: "keep",
+});
 const RECENT_IDS_MAX = 256;
 const RECENT_ENVELOPES_MAX = 8;
 const PROMPT_VERSION = "v1";
@@ -191,9 +198,7 @@ export function createRuntime({
       try { await hooks.onEvict({ scopeId, state, reason }); } catch { /* hook errors ignored */ }
     }
     emit(EVENT_TYPES.SESSION_EVICTED, { scopeId, reason });
-    if (life.persistence !== "never") {
-      // keep persisted state by default? v4 says onEvict + store.delete for TTL
-      // for now delete on TTL eviction to free storage; keep on maxSessions/LRU? follow v4: delete
+    if (life.retention === "none") {
       try { await store.delete(scopeId); } catch { /* ignore */ }
     }
   }
