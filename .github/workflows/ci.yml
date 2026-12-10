@@ -56,8 +56,8 @@ jobs:
         # B1: docs/pendientes-* se publicaba dentro del paquete npm.
         run: |
           npm pack --dry-run --json > /tmp/pack.json
-          if node -e 'const p=require("/tmp/pack.json"); const files=p[0].files.map(f=>f.path); const bad=files.filter(x=>/^docs\/pendientes/.test(x)); console.log("ficheros:", files.length); if(bad.length){console.error("publica notas internas:", bad); process.exit(1);}'; then
-            echo "OK: sin docs/pendientes* en el tarball"
+          if node -e 'const p=require("/tmp/pack.json"); const files=p[0].files.map(f=>f.path); const bad=files.filter(x=>/^docs\/(pendientes|paquete)[-_]/i.test(x)); console.log("ficheros:", files.length); if(bad.length){console.error("publica artefactos de entrega:", bad); process.exit(1);}'; then
+            echo "OK: sin artefactos de entrega (docs/pendientes*, docs/paquete-*) en el tarball"
           else
             exit 1
           fi
