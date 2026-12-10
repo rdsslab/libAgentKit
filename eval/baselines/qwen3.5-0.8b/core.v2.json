@@ -1,0 +1,189 @@
+{
+  "kind": "agentkit.eval-baseline",
+  "version": 1,
+  "generatedAt": "2026-12-10T14:50:50.635Z",
+  "runId": "2026-12-10T14-23-07-591Z-ad4d9396",
+  "harness": {
+    "name": "@rdsslab/agentkit",
+    "version": "1.0.9",
+    "gitSha": "472a898",
+    "repeat": 1,
+    "tools": [
+      "calculator",
+      "create_file"
+    ],
+    "limits": {
+      "timeoutMs": 300000,
+      "providerTimeoutMs": 300000
+    }
+  },
+  "runner": {
+    "suite": "core.v2",
+    "corpusVersion": 2
+  },
+  "provider": {
+    "id": "ollama",
+    "model": "qwen3.5:0.8b",
+    "digest": "de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c"
+  },
+  "totals": {
+    "cases": 9,
+    "pass": 8,
+    "fail": 1,
+    "skipped": 21,
+    "passRate": 0.8889,
+    "p50Ms": 19363,
+    "p95Ms": 212616,
+    "tokens": {
+      "input": 4585,
+      "output": 6510
+    },
+    "toolCalls": 5,
+    "toolOk": 2,
+    "toolErrorRate": 0.6
+  },
+  "byFamily": {
+    "live": {
+      "cases": 9,
+      "pass": 8,
+      "fail": 1,
+      "tokens": {
+        "input": 4585,
+        "output": 6510
+      },
+      "toolCalls": 5,
+      "toolOk": 2,
+      "passRate": 0.8889,
+      "p50Ms": 19363,
+      "p95Ms": 212616
+    }
+  },
+  "cases": [
+    {
+      "id": "live.conversation.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 15238,
+      "tokens": {
+        "input": 360,
+        "output": 134,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 0
+    },
+    {
+      "id": "live.conversation.en",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 12271,
+      "tokens": {
+        "input": 353,
+        "output": 140,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 0
+    },
+    {
+      "id": "live.tools.calculator.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 19356,
+      "tokens": {
+        "input": 630,
+        "output": 30,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 1
+    },
+    {
+      "id": "live.abstention.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 50452,
+      "tokens": {
+        "input": 604,
+        "output": 84,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 3
+    },
+    {
+      "id": "live.vision.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 3093,
+      "tokens": {
+        "input": 363,
+        "output": 20,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 0
+    },
+    {
+      "id": "live.video.frames.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 14869,
+      "tokens": {
+        "input": 476,
+        "output": 195,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 0
+    },
+    {
+      "id": "live.math.thousand.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 25554,
+      "tokens": {
+        "input": 632,
+        "output": 72,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 1
+    },
+    {
+      "id": "live.code.100lines.es",
+      "family": "live",
+      "ok": true,
+      "passRate": 1,
+      "p50TurnMs": 171283,
+      "tokens": {
+        "input": 585,
+        "output": 2323,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 0
+    },
+    {
+      "id": "live.html.landing.es",
+      "family": "live",
+      "ok": false,
+      "passRate": 0,
+      "p50TurnMs": 212611,
+      "tokens": {
+        "input": 582,
+        "output": 3512,
+        "reportedBy": "ollama"
+      },
+      "toolCalls": 0
+    }
+  ],
+  "signals": {
+    "warnings": [
+      "EMPTY_RESPONSE",
+      "TOOL_LIMIT_ROUNDS"
+    ],
+    "toolErrors": [
+      "TOOL_SCHEMA_INVALID"
+    ]
+  }
+}
