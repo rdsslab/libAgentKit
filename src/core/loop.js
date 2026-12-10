@@ -51,7 +51,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       const msg = messages[idx];
       if (!msg || msg._prunedToolResult) continue;
       const originalLen = (msg.text ?? "").length;
-      const marker = `[resultado antiguo descargado — vuelve a llamar la tool si lo necesitas]`;
+      const marker = `[old tool result released — call the tool again if you need it]`;
       if (originalLen <= marker.length) continue;
       msg.text = marker;
       msg._prunedToolResult = true;

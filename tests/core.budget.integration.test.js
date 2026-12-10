@@ -53,7 +53,8 @@ test("budget: per-turn tool result total is capped", async () => {
   const toolMsgs = provider.calls[1].messages.filter((m) => m.role === "tool");
   const total = toolMsgs.reduce((n, m) => n + m.text.length, 0);
   assert.ok(total <= 1000);
-  assert.ok(toolMsgs.some((m) => m.text.includes("resultado antiguo descargado")));
+  assert.ok(toolMsgs.some((m) => m.text.includes("old tool result released")));
+  assert.ok(!toolMsgs.some((m) => m.text.includes("resultado antiguo")));
   assert.equal(out.status, "completed");
 });
 
