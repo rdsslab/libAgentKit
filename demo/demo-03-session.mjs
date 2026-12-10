@@ -13,10 +13,10 @@ const provider = createOllamaProvider({
 
 const agent = createAgent({ provider });
 
-// Primera sesión: conversación de dos turnos.
+// Primera sesión: conversación de dos turnos. En 1.0 el aislamiento es scopeId.
 const session = agent.createSession({
   id: "demo-session-1",
-  conversationId: "conv-demo",
+  scopeId: "demo:chat:conv-1",
   system: "Recuerda el nombre del usuario: se llama Ana.",
 });
 
@@ -24,6 +24,7 @@ await session.send({ messageId: "u-1", text: "Hola, mi nombre es Ana. ¿Recuerda
 const r2 = await session.send({ messageId: "u-2", text: "¿Cómo me llamo?" });
 
 console.log("Turno 2 — Estado:", r2.status);
+console.log("Envelope v2 — version:", r2.version, "| scopeId:", r2.scopeId, "| inReplyTo:", r2.inReplyTo);
 console.log("Respuesta:", r2.content.map((b) => b.text).join("\n"));
 
 // Exportar estado.

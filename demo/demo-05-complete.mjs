@@ -33,20 +33,20 @@ const agent = createAgent({
   },
 });
 
+const events = [];
+// onEvent va en el agent o en la sesión, NO en send() (send no lo acepta).
 const session = agent.createSession({
   id: "demo-complete-1",
+  scopeId: "demo:chat:complete-1",
   system: "Eres un asistente que puede calcular y crear archivos. Usa las herramientas cuando sea necesario.",
+  onEvent: (event) => events.push(event),
 });
-
-const events = [];
-const onEvent = (event) => events.push(event);
 
 const result = await session.send({
   messageId: "msg-1",
   text:
     "Calcula (2500 * 17) + 345 y crea un archivo resultado.txt con el resultado y un resumen breve. " +
     "Usa calculator para la operación y create_file para guardar el archivo.",
-  onEvent,
 });
 
 console.log("Estado:", result.status);
@@ -61,6 +61,7 @@ console.log("Warnings:", result.warnings.map((w) => w.code).join(", ") || "ningu
 const state = session.exportState();
 console.log("\n--- Uso de sesión (sessionUsage) ---");
 console.log(JSON.stringify(state.session.sessionUsage, null, 2));
+console.log("Eventos capturados (onEvent):", events.map((e) => e.type).join(", ") || "ninguno");
 
 // Guardar el envelope completo para inspección.
 const envelopePath = path.join(OUT_DIR, "envelope-demo-05.json");
