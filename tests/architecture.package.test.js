@@ -38,6 +38,24 @@ test("empaquetado: toda ruta de package.json#files existe", () => {
   assert.deepEqual(missing, [], `rutas declaradas en files/ que no existen: ${missing.join(", ")}`);
 });
 
+test("empaquetado: files/ solo declara rutas, no patrones", () => {
+  // `files` admitía negaciones (`!docs/paquete-*/`) para dejar fuera los paquetes
+  // de entrega, pero eso rompe la invariante de arriba (una negación no es una
+  // ruta) y su semántica depende de la versión de npm. La regla del proyecto es
+  // más simple: en `files` solo van rutas que existen, y lo que no debe viajar
+  // (paquetes de entrega, notas de trabajo) no vive bajo una ruta publicada.
+  const patterns = PKG.files.filter((entry) => /[*!?]/.test(entry));
+  assert.deepEqual(patterns, [], `files/ no admite patrones ni negaciones: ${patterns.join(", ")}`);
+});
+
+test("empaquetado: los paquetes de entrega no viven bajo docs/", () => {
+  // B1 (1.0.9) fue publicar docs/pendientes-*; volvió a pasar con docs/paquete-*.
+  // Esta comprobación cubre la CLASE de artefacto, no dos rutas concretas.
+  const internal = /^(pendientes|paquete)[-_]/i;
+  const offenders = fs.readdirSync(path.join(ROOT, "docs")).filter((name) => internal.test(name));
+  assert.deepEqual(offenders, [], `artefactos de entrega dentro de docs/ (se publicarían en el tarball): ${offenders.join(", ")}`);
+});
+
 test("empaquetado: los símbolos que importa el README existen donde dice", () => {
   const problems = [];
   for (const { symbols, subpath } of readmeImports()) {

@@ -13,9 +13,7 @@
     "eval/",
     "scripts/",
     "guide/",
-    "docs/",
-    "!docs/paquete-*/",
-    "!docs/paquete-*.zip"
+    "docs/"
   ],
   "scripts": {
     "test": "node --test"

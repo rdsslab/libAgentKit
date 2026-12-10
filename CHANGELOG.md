@@ -9,6 +9,13 @@ modelos reales (4 locales, 2026-12-10). No toca código de producción: `src/` y
 `tools/` quedan igual y `core.v2` sigue siendo la referencia del gate. Detalle en
 `docs/revision-r3.md`.
 
+### Fixed — empaquetado
+- **`files` no admite patrones.** Para excluir `docs/paquete-*` se añadieron negaciones (`!docs/paquete-*/`) al
+  array, lo que rompe la invariante «cada ruta de `files` existe» (test propio) y deja la suite en rojo; además su
+  semántica depende de la versión de npm. Se revierte a rutas reales: los artefactos de entrega simplemente no viven
+  bajo `docs/`, y ahora hay dos tests que lo impiden (nada de patrones en `files/`, nada que empiece por `pendientes-`
+  o `paquete-` dentro de `docs/`) más la comprobación del tarball en CI, que pasa de dos rutas concretas a la clase.
+
 ### Fixed — arnés de evaluación
 - **`requires: ["vision"]` se ignoraba.** El corpus ya marcaba los casos de visión, pero `hasRequirement` caía en el
   `default: true`, así que `live.vision.es` corría en modelos que no ven y se anotaba como fallo del modelo. Ahora la
