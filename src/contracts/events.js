@@ -23,6 +23,7 @@ export const EVENT_TYPES = Object.freeze({
   SESSION_QUEUED: "session.queued",
   SESSION_RESET: "session.reset",
   SESSION_EVICTED: "session.evicted",
+  WARNING: "warning",
 });
 
 /**

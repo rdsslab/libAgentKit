@@ -230,6 +230,28 @@ test("session: normal length text does not warn RESPONSE_TOO_SHORT", async () =>
   assert.ok(!result.warnings.some((w) => w.code === "RESPONSE_TOO_SHORT"), `unexpected RESPONSE_TOO_SHORT warning: ${JSON.stringify(result.warnings)}`);
 });
 
+test("session: audit pruning reports AUDIT_TRUNCATED instead of dropping silently (B11)", async () => {
+  const { agent } = buildAgent([
+    { text: "r1", toolCalls: [] },
+    { text: "r2", toolCalls: [] },
+    { text: "r3", toolCalls: [] },
+    { text: "r4", toolCalls: [] },
+    { text: "r5", toolCalls: [] },
+  ], { agent: { limits: { maxAuditMessages: 2 } } });
+  const session = agent.createSession();
+  for (let i = 1; i <= 4; i += 1) {
+    await session.send({ messageId: `u-${i}`, text: `pregunta ${i}` });
+  }
+  for (let i = 1; i <= 4; i += 1) {
+    assert.equal(session.markMessage(`u-${i}`, { q: 1 }), true);
+  }
+  const result = await session.send({ messageId: "u-5", text: "siguiente" });
+  const warning = result.warnings.find((w) => w.code === "AUDIT_TRUNCATED");
+  assert.ok(warning, `expected AUDIT_TRUNCATED, got ${JSON.stringify(result.warnings)}`);
+  assert.equal(warning.details.dropped, 2);
+  assert.equal(session.exportState().session.auditDroppedCount, 2);
+});
+
 test("session: artifact response does not warn RESPONSE_TOO_SHORT even with short text", async () => {
   const artifactTool = defineTool({
     name: "make_file",

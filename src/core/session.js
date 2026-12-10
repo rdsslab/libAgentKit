@@ -140,6 +140,7 @@ export class AgentSession {
   #summaryTruncated = false;
   #summaryRedacted = false;
   #auditDroppedCount = 0;
+  #auditTruncatedThisTurn = 0;
 
   get id() { return this.#id; }
   get scopeId() { return this.#scopeId; }
@@ -285,6 +286,12 @@ export class AgentSession {
       inReplyTo: userMessageId,
     });
     earlyWarnings.forEach((w) => addWarning(envelope, w.code, w.message, w.details));
+    if (this.#auditTruncatedThisTurn > 0) {
+      addWarning(envelope, "AUDIT_TRUNCATED",
+        `oldest ${this.#auditTruncatedThisTurn} audit entries were dropped (maxAuditMessages)`,
+        { dropped: this.#auditTruncatedThisTurn });
+      this.#auditTruncatedThisTurn = 0;
+    }
     (turn.warnings ?? []).forEach((w) => addWarning(envelope, w.code, w.message, w.details));
     envelope.toolExecutions = turn.toolExecutions;
     envelope.usage = turn.usage;
@@ -502,6 +509,8 @@ export class AgentSession {
     const toDrop = new Set(badIndexes.slice(0, excess));
     this.#history = this.#history.filter((_, i) => !toDrop.has(i));
     this.#auditDroppedCount += excess;
+    this.#auditTruncatedThisTurn += excess;
+    this.#emit(EVENT_TYPES.WARNING, { code: "AUDIT_TRUNCATED", count: excess });
   }
 
   #effectiveLimitsForTurn() {
