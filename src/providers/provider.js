@@ -12,21 +12,68 @@
 
 import { AgentKitError, boundText } from "../contracts/errors.js";
 
+const DEFAULT_HTTP_TIMEOUT_MS = 120_000;
+
+/**
+ * Deadline EFECTIVO de la petición.
+ *
+ * `AbortSignal.timeout()` reventaba con TypeError/RangeError de Node si el host
+ * pasaba `timeoutMs` nulo, indefinido o negativo, y esos errores crudos se
+ * escapaban del contrato (un `PROVIDER_*` tipado, no un `ERR_INVALID_ARG_TYPE`).
+ * Un valor no utilizable cae al default en vez de reventar.
+ */
+function effectiveTimeout(timeoutMs) {
+  return Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_HTTP_TIMEOUT_MS;
+}
+
+/**
+ * Un solo deadline para la petición: aborta el fetch Y rechaza la espera.
+ *
+ * Antes el timeout dependía de que `fetch` respetase el AbortSignal. Con el
+ * `fetchImpl` inyectado (tests, proxies, node-fetch v2) un fetch que ignore la
+ * señal colgaba el turno PARA SIEMPRE: la sesión se quedaba con `#inFlight` en
+ * true y todos los envíos siguientes recibían SESSION_CONCURRENT. El temporizador
+ * propio garantiza que la promesa se liquide aunque el fetch no colabore.
+ */
+async function fetchWithDeadline({ url, init, signal, timeoutMs, fetchImpl }) {
+  const ms = effectiveTimeout(timeoutMs);
+  const controller = new AbortController();
+  const composed = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  let timer;
+  const deadline = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const timedOut = new AgentKitError("PROVIDER_TIMEOUT", `provider did not answer within ${ms} ms`);
+      try { controller.abort(timedOut); } catch { /* el abort es best effort */ }
+      reject(timedOut);
+    }, ms);
+    // OJO: sin unref a propósito. Con unref, si el fetch colgado no deja
+    // ningún handle vivo, el bucle de eventos se vacía antes de que dispare el
+    // temporizador y el proceso muere con el turno a medias; el finally de
+    // abajo lo limpia en cuanto la petición se liquide.
+  });
+  try {
+    return await Promise.race([fetchImpl(url, { ...init, signal: composed }), deadline]);
+  } catch (error) {
+    if (error instanceof AgentKitError && error.code === "PROVIDER_TIMEOUT") throw error;
+    throw mapFetchError(error, signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** POST JSON with timeout+abort; maps failures to stable provider errors. */
 export async function postJson({ url, body, headers = {}, signal, timeoutMs, fetchImpl = fetch }) {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const composed = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  let response;
-  try {
-    response = await fetchImpl(url, {
+  const response = await fetchWithDeadline({
+    url,
+    init: {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
-      signal: composed,
-    });
-  } catch (error) {
-    throw mapFetchError(error, signal);
-  }
+    },
+    signal,
+    timeoutMs,
+    fetchImpl,
+  });
   if (!response.ok) {
     const detail = boundText(await response.text().catch(() => ""), 200);
     if (response.status >= 500 || response.status === 429) {
@@ -43,14 +90,7 @@ export async function postJson({ url, body, headers = {}, signal, timeoutMs, fet
 
 /** GET JSON with the same failure mapping. */
 export async function getJson({ url, headers = {}, signal, timeoutMs, fetchImpl = fetch }) {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const composed = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  let response;
-  try {
-    response = await fetchImpl(url, { method: "GET", headers, signal: composed });
-  } catch (error) {
-    throw mapFetchError(error, signal);
-  }
+  const response = await fetchWithDeadline({ url, init: { method: "GET", headers }, signal, timeoutMs, fetchImpl });
   if (!response.ok) {
     const detail = boundText(await response.text().catch(() => ""), 200);
     if (response.status >= 500 || response.status === 429) {
