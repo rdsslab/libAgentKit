@@ -277,12 +277,13 @@ export function createRuntime({
     }
 
     await acquireGlobal();
+    let envelope;
     try {
       // Re-check dedupe after waiting in queue/semaphore.
       if (messageId && entry.recentIds.includes(messageId)) {
         return duplicateResult(entry, scopeId, messageId);
       }
-      const envelope = await entry.session.send({
+      envelope = await entry.session.send({
         messageId: messageId ?? undefined,
         text: input.text,
         attachments: input.attachments,
@@ -290,11 +291,13 @@ export function createRuntime({
         signal: input.signal,
       });
       rememberEnvelope(entry, messageId, envelope);
-      await persist(scopeId, entry);
-      return { envelope, deduped: false, replayable: true, scopeId };
     } finally {
       releaseGlobal();
     }
+    // El persist ocurre FUERA del slot global: el I/O lento no bloquea la
+    // generación de otros scopes. El tail de este scope sí sigue esperando.
+    await persist(scopeId, entry);
+    return { envelope, deduped: false, replayable: true, scopeId };
   }
 
   return {

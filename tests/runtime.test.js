@@ -42,6 +42,42 @@ test("runtime: serializes concurrent sends for the same scope", async () => {
   assert.deepEqual(history.map((h) => h.text), ["uno", "first", "dos", "second"]);
 });
 
+test("runtime: slow store persistence does not hold the global slot", async () => {
+  let saving = false;
+  let overlappedWithSave = false;
+  let activeChats = 0;
+  let maxActiveChats = 0;
+  const base = createMemoryStore();
+  const store = {
+    ...base,
+    async save(scopeId, state) {
+      saving = true;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await base.save(scopeId, state);
+      saving = false;
+    },
+  };
+  const respond = (text) => async () => {
+    if (saving) overlappedWithSave = true;
+    activeChats += 1;
+    maxActiveChats = Math.max(maxActiveChats, activeChats);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    activeChats -= 1;
+    return { text };
+  };
+  const provider = createFakeProvider({ script: [respond("a"), respond("b")] });
+  const runtime = createRuntime({ provider, store, queue: { maxConcurrent: 1, maxDepthPerScope: 8 } });
+
+  const [a, b] = await Promise.all([
+    runtime.send({ scopeId: "scope-a", messageId: "a1", text: "uno" }),
+    runtime.send({ scopeId: "scope-b", messageId: "b1", text: "dos" }),
+  ]);
+  assert.equal(a.envelope.status, "completed");
+  assert.equal(b.envelope.status, "completed");
+  assert.equal(maxActiveChats, 1, "generations never overlap");
+  assert.equal(overlappedWithSave, true, "the next generation started while the previous scope persisted");
+});
+
 test("runtime: same messageId does not duplicate turn (hot dedupe)", async () => {
   let calls = 0;
   const provider = createFakeProvider({
