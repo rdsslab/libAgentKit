@@ -368,6 +368,17 @@ export function createRuntime({
       await sweep();
     },
 
+    async close({ timeoutMs = 5_000 } = {}) {
+    // T12: si hay un intervalo de sweep activo, detenerlo.
+    if (typeof sweepTimer === "number") { clearInterval(sweepTimer); }
+    const tails = [...scopes.values()].map((e) => e.tail.catch(() => {}));
+    await Promise.race([Promise.all(tails), new Promise((r) => setTimeout(r, timeoutMs))]);
+    if (life.retention !== "none") {
+      for (const [scopeId, entry] of scopes) { try { await persist(scopeId, entry); } catch {} }
+    }
+    scopes.clear();
+  },
+
     async stats() {
       return {
         scopes: scopes.size,

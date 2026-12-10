@@ -401,3 +401,23 @@ test("core R-18: tool handlers receive scopeId/sessionId/messageId in ctx", asyn
   assert.equal(seen[0].callId, "c1");
   assert.ok(typeof seen[0].sessionId === "string" && seen[0].sessionId.length > 0);
 });
+
+
+
+
+
+
+test("runtime: close() idempotent clears scopes", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }] });
+  const runtime = createRuntime({ provider, queue: { maxConcurrent: 1, maxDepthPerScope: 8 } });
+
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  assert.equal((await runtime.stats()).scopes, 1);
+
+  await runtime.close();
+  assert.equal((await runtime.stats()).scopes, 0);
+
+  // idempotent: second call must not throw and must keep scopes at 0
+  await runtime.close();
+  assert.equal((await runtime.stats()).scopes, 0);
+});

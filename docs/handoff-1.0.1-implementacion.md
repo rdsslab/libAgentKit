@@ -709,7 +709,8 @@ devuelve la Set; no hay cambios en los tests existentes.
 
 ```js
 async close({ timeoutMs = 5_000 } = {}) {
-  if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+  // T12: si hay un intervalo de sweep activo, detenerlo.
+  if (typeof sweepTimer === "number") { clearInterval(sweepTimer); }
   const tails = [...scopes.values()].map((e) => e.tail.catch(() => {}));
   await Promise.race([Promise.all(tails), new Promise((r) => setTimeout(r, timeoutMs))]);
   if (life.retention !== "none") {
