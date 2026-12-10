@@ -2,6 +2,60 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.9] — 2026-12-09
+
+Cierra la auditoría de 1.0.8 en la superficie de red de los módulos `tools/` y remata el arreglo del guard que había
+entrado como parche parcial en `5218d10`: el guard SSRF se saltaba con IPv6 y dos proveedores enviaban credenciales a
+donde un redirect dijera.
+
+### Security
+- **El guard SSRF ya no se salta con un IPv6 que lleva dentro una IPv4.** `http://[::ffff:127.0.0.1]/` (y sus formas
+  hex, NAT64, compatible y traducida) leía servicios locales y el endpoint de metadatos del cloud. La causa era doble:
+  el normalizador de URL convierte `[::ffff:127.0.0.1]` en `[::ffff:7f00:1]` **antes** de que el guard lo vea, y
+  `isPrivateIPv6` solo reconocía la forma con puntos. Ahora el literal se parsea a sus 16 bytes y, si lleva una IPv4
+  embebida (`::ffff:0:0/96`, `::ffff:0:0:0/96`, `64:ff9b::/96`, `::/96`), se clasifica ESA IPv4 con `isPrivateIPv4`.
+  Un literal IPv6 que no se puede parsear se rechaza (fail closed). Afectaba a las dos capas: `isPublicHttpUrl` /
+  `guardedFetch` de `tools/shared/ssrf-guard.js` y la comprobación previa de `tools/web-fetch/index.js`.
+- **El guard clasifica por bytes, no por prefijo de texto.** El parche de `5218d10` reconocía solo `::ffff:`: dejaba
+  pasar la forma compatible (`::7f00:1`) y la NAT64 (`64:ff9b::7f00:1`) —la que llega de verdad a una IPv4 en redes
+  IPv6-only con DNS64— y, en el otro sentido, rechazaba direcciones **públicas** escritas en hexadecimal
+  (`[::ffff:808:808]` = 8.8.8.8) porque no podía parsearlas. Peor: `isPrivateHost("::ffff:8.8.8.8")` decía «pública»
+  y la misma dirección vía `new URL()` decía «privada». Con el parseo a 16 bytes las cuatro formas de una misma
+  dirección dan la misma respuesta y lo público sigue siendo público.
+- **`whisper-local` no reenvía su API key a un redirect.** El módulo documentaba «`X-API-Key` solo a `baseUrl`», pero
+  `fetch` seguía los redirects y conservaba la cabecera: un 307 desde el servicio entregaba la clave (y el audio) a
+  cualquier host. Ahora se usa `redirect: "manual"` y una respuesta 3xx es un error explícito.
+- **`searxngSearch` / `httpJsonSearch` no siguen redirects** (el `Bearer` pertenece al endpoint configurado) y
+  **acotan** lo que leen: `timeoutMs` (10 s por defecto) y `maxBytes` (1 MiB por defecto) con corte durante el
+  streaming. Antes, un proveedor mudo colgaba el turno y una respuesta arbitrariamente grande se bufferizaba entera.
+
+### Fixed
+- **`refreshCapabilities()` del proveedor OpenAI-compatible lanzaba `ReferenceError`.** El método hacía
+  `capabilities()`, pero `capabilities` es la propiedad del objeto que se está construyendo, no una función del módulo:
+  toda llamada fallaba (desde v0.9.0). El runtime lo tapaba con un `try/catch` y las capacidades quedaban en `unknown`
+  en silencio; un host que refrescara capacidades recibía la excepción. Ahora resuelve con las mismas capacidades
+  (unknown salvo override del host).
+
+### Removed
+- **`docs/pendientes-1.0.9/`**, que había entrado en `5218d10` con dos artefactos inutilizables y viajaba en el
+  paquete (`files` incluye `docs/`): un «parche» de 42 líneas que `git am` rechaza con «Patch format detection
+  failed» y un `aplicar.sh` que moría en el paso 2 y además esperaba `3-verificacion/` y `2-plan/`, que no estaban.
+  La entrega real vive fuera del repositorio.
+
+### Added
+- `SEARCH_TIMEOUT_MS` / `SEARCH_MAX_BYTES` exportados; `searxngSearch`/`httpJsonSearch` aceptan `timeoutMs` y
+  `maxBytes`. Un cuerpo que no es JSON da un error claro en vez de un `SyntaxError` del parser.
+- Test de regresión de `refreshCapabilities` (resuelve, es igual a `capabilities()` y respeta el override del host).
+- Tests (`tests/tools.ssrf-guard.test.js`, 11): matriz de literales IPv6 a través de `new URL(...).hostname`
+  (mapeada/compatible/NAT64/traducida, públicas que deben seguir pasando y basura que debe fallar cerrada), lectura
+  real de un servidor local bloqueada en las seis formas, redirect a un literal IPv6 rechazado en el salto, `fetch_page`
+  rechazando antes de tocar la red, clave de Whisper que no llega al host del redirect, proveedores de búsqueda con
+  timeout, tope de bytes y cuerpo no-JSON.
+
+### Notas
+- Sigue sin cubrirse el **DNS rebinding/TOCTOU** (límite honesto documentado en la cabecera del guard): esto arregla
+  literales, no un dominio que cambia de IP entre la comprobación y la conexión.
+
 ## [1.0.8] — 2026-12-09
 
 Cierra la auditoría de 1.0.7: la clarificación era inutilizable a través del runtime y las imágenes no entraban en el
