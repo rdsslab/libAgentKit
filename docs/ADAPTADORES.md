@@ -54,6 +54,13 @@ adaptador:
 
 Estos campos no forman parte del contrato de `envelope`, pero son críticos para el correcto funcionamiento de un bot en producción, especialmente el modo `"timer"` y el `retention`.
 
+### Capacidad (`queue`)
+
+`queue.maxConcurrent` (por defecto **1**) decide cuántos turnos se generan a la vez en todo el proceso: con un modelo
+pequeño en CPU, subirlo es lo único que reparte el tiempo entre usuarios, y el default significa que el segundo usuario
+espera al primero. `queue.maxDepthPerScope` (8) es lo que produce `SESSION_BUSY` bajo ráfaga. Detalle en
+`CAMPOS_SESION.md` §Cola de turnos.
+
 ## Flujo recomendado
 
 1. Normalizar update del canal -> `{ scopeId, messageId, text, quoted, actorId, attachments }`.

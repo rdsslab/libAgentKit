@@ -5,8 +5,13 @@ import { EVENT_TYPES } from "../contracts/events.js";
 import { createEnvelope, addWarning, STATUS } from "../contracts/envelope.js";
 import { generateId } from "../core/ids.js";
 import { createMemoryStore } from "./store-memory.js";
+import { resolveLimits } from "../core/limits.js";
 
-const DEFAULT_QUEUE = Object.freeze({ maxConcurrent: 1, maxDepthPerScope: 8, onBusy: "queue" });
+// `onBusy` se eliminó en 1.0.5: estaba declarada aquí y no se leía en ningún sitio,
+// así que configurarla no cambiaba nada (el runtime siempre encola y lanza
+// SESSION_BUSY al pasar `maxDepthPerScope`). Exportado para el test de arquitectura
+// que detecta opciones muertas.
+export const DEFAULT_QUEUE = Object.freeze({ maxConcurrent: 1, maxDepthPerScope: 8 });
 const DEFAULT_LIFECYCLE = Object.freeze({
   idleTtlMs: 30 * 60_000,
   maxSessions: 200,
@@ -16,7 +21,7 @@ const DEFAULT_LIFECYCLE = Object.freeze({
   // "none": además borra el estado persistido del store.
   retention: "keep",
 });
-const RECENT_IDS_MAX = 256;
+const RECENT_IDS_MAX = 256; // default de limits.recentMessageIdsMax (ver src/core/limits.js)
 const RECENT_ENVELOPES_MAX = 8;
 const PROMPT_VERSION = "v1";
 // Por defecto solo entra lo ESTRUCTURAL (prompt version, provider, modelo y
@@ -104,7 +109,10 @@ export function createRuntime({
     const opts = { provider, tools, limits, ...agentOptions, ...(custom ?? {}) };
     const agent = createAgent(opts);
     const fingerprint = computePolicyFingerprint({ provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null }, fp);
-    return { agent, fingerprint, system: typeof opts.system === "string" ? opts.system : null };
+    // El tamaño del anillo de dedupe sale de `limits.recentMessageIdsMax`; antes se
+    // ignoraba y el runtime usaba una constante, así que subirlo no tenía efecto.
+    const recentIdsMax = resolveLimits(opts.limits ?? {}).recentMessageIdsMax;
+    return { agent, fingerprint, recentIdsMax, system: typeof opts.system === "string" ? opts.system : null };
   }
 
   const scopes = new Map(); // scopeId -> entry
@@ -138,7 +146,7 @@ export function createRuntime({
 
   function makeEntry(scopeId, loaded, { reset = false, spec = null } = {}) {
     const built = spec ?? buildAgentFor(scopeId); // never build twice: factories may be stateful
-    const { agent, fingerprint, system } = built;
+    const { agent, fingerprint, recentIdsMax = RECENT_IDS_MAX, system } = built;
     const sessionOpts = { scopeId, ...(system != null ? { system } : {}) };
     let session;
     if (!reset && loaded) {
@@ -162,7 +170,8 @@ export function createRuntime({
       session,
       tail: Promise.resolve(),
       depth: 0,
-      recentIds: (!reset && Array.isArray(loaded?.session?.recentMessageIds)) ? loaded.session.recentMessageIds.slice(-RECENT_IDS_MAX) : [],
+      recentIds: (!reset && Array.isArray(loaded?.session?.recentMessageIds)) ? loaded.session.recentMessageIds.slice(-recentIdsMax) : [],
+      recentIdsMax,
       recentEnvelopes: new Map(),
       updatedAt: Date.now(),
       fingerprint,
@@ -200,7 +209,7 @@ export function createRuntime({
   async function persist(scopeId, entry) {
     const state = entry.session.exportState();
     state.session.policyFingerprint = entry.fingerprint;
-    state.session.recentMessageIds = entry.recentIds.slice(-RECENT_IDS_MAX);
+    state.session.recentMessageIds = entry.recentIds.slice(-entry.recentIdsMax);
     state.updatedAt = new Date().toISOString();
     await store.save(scopeId, state);
     entry.updatedAt = Date.now();
@@ -280,7 +289,7 @@ export function createRuntime({
 
   function rememberEnvelope(entry, messageId, envelope) {
     if (!messageId) return;
-    pushBounded(entry.recentIds, messageId, RECENT_IDS_MAX);
+    pushBounded(entry.recentIds, messageId, entry.recentIdsMax);
     entry.recentEnvelopes.set(messageId, envelope);
     while (entry.recentEnvelopes.size > RECENT_ENVELOPES_MAX) {
       const oldest = entry.recentEnvelopes.keys().next().value;

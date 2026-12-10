@@ -506,3 +506,21 @@ test("runtime: store.rebuildIndex() repara el índice de list()", async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("runtime: limits.recentMessageIdsMax controla el anillo de dedupe", async () => {
+  const store = createMemoryStore();
+  const provider = createFakeProvider({ script: [{ text: "1" }, { text: "2" }, { text: "3" }] });
+  const runtime = createRuntime({ provider, store, limits: { recentMessageIdsMax: 2 } });
+
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "uno" });
+  await runtime.send({ scopeId: "s1", messageId: "m2", text: "dos" });
+  await runtime.send({ scopeId: "s1", messageId: "m3", text: "tres" });
+
+  const state = await store.load("s1");
+  assert.deepEqual(state.session.recentMessageIds, ["m2", "m3"], "el anillo debe respetar el límite configurado");
+
+  // m1 ya salió del anillo: se reprocesa (es el precio de un anillo pequeño)
+  const retry = await runtime.send({ scopeId: "s1", messageId: "m1", text: "uno" }).catch(() => null);
+  if (retry) assert.equal(retry.deduped, false);
+  await runtime.close();
+});

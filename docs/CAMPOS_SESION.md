@@ -123,6 +123,20 @@ cierre. Si necesitas que no queden escrituras posteriores, espera a que `send()`
 
 Estos campos **no forman parte del contrato público** y pueden cambiar entre versiones.
 
+## Cola de turnos (`queue`)
+
+`createRuntime({ queue })` decide cómo se encolan los mensajes. Hay dos niveles: una cola FIFO **por scope** y un
+semáforo **global** por encima.
+
+| Campo | Tipo | Por defecto | Comportamiento |
+|------|------|-------------|----------------|
+| `maxConcurrent` | entero > 0 | `1` | Turnos generándose a la vez en **todo el proceso**. Con el default, un usuario espera a que termine el turno de otro. Es la perilla de capacidad que más importa: súbela cuando el hardware lo permita (CPU para un modelo local, cuota del proveedor en la nube). |
+| `maxDepthPerScope` | entero > 0 | `8` | Mensajes esperando en un scope (el que se está procesando no cuenta). Al superarlo, `send()` lanza `SESSION_BUSY` (`recoverable: true`, `details.retryAfterMs: 1000`). |
+
+Los mensajes del **mismo** scope se procesan siempre en orden, con independencia de `maxConcurrent`: el semáforo solo
+decide cuántos scopes distintos avanzan en paralelo. `SESSION_BUSY` no es un fallo del modelo: el adaptador debe
+responder «ocupado, prueba en un momento» y reintentar.
+
 ## Store de ficheros (`createFileStore`)
 
 `createFileStore({ dir, mode?, durableWrites? })` guarda cada scope en `<sha256(scopeId)>.json` dentro de `dir` (el

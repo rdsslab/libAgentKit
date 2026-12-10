@@ -2,6 +2,34 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.5] — 2026-12-09
+
+Cierra las dos opciones muertas que quedaban y documenta la cola. Sin cambios de contrato salvo el retiro de una opción
+que nunca hizo nada.
+
+### Fixed
+- `limits.recentMessageIdsMax` ahora se aplica de verdad. Antes se validaba y se ignoraba: el anillo de dedupe estaba
+  fijado en 256 dentro del runtime, así que subirlo no tenía efecto — y es la única perilla que parece controlar el
+  dedupe persistente.
+
+### Removed
+- `queue.onBusy`: estaba declarada en `DEFAULT_QUEUE` y no se leía en ningún sitio. El runtime siempre encola y lanza
+  `SESSION_BUSY` al pasar `maxDepthPerScope`, que es lo que ya hacía. Configurarla no cambiaba nada.
+
+### Added
+- `tests/architecture.options.test.js`: falla si una clave de `DEFAULT_LIMITS` o `DEFAULT_QUEUE` no se lee fuera de su
+  declaración. Cierra la clase entera (cuatro casos acumulados: `life.persistence`, `durableWrites` en `lifecycle`,
+  `life` como nombre público, `onBusy` + `recentMessageIdsMax`).
+- Test de comportamiento del anillo de dedupe con `recentMessageIdsMax: 2`.
+- `DEFAULT_QUEUE` exportado.
+
+### Docs
+- `CAMPOS_SESION.md` §Cola de turnos: `maxConcurrent` (default **1**, la perilla de capacidad) y `maxDepthPerScope`
+  (default 8, origen de `SESSION_BUSY`), con la aclaración de que la cola es por scope y el semáforo global.
+- `ADAPTADORES.md` §Capacidad: qué significa `maxConcurrent` para un bot multi-usuario y por qué `SESSION_BUSY` no es un
+  fallo del modelo.
+- `package.json` y `package-lock.json` a **1.0.5**.
+
 ## [1.0.4] — 2026-12-09
 
 Cierra las tres regresiones declaradas como abiertas en 1.0.3. Sin cambios de contrato: mismas firmas y mismos códigos.
