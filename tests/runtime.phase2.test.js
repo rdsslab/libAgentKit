@@ -7,6 +7,7 @@ import path from "node:path";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { createFileStore } from "../src/runtime/store-file.js";
 import { createMemoryStore } from "../src/runtime/store-memory.js";
+import { defineTool } from "../src/core/tools.js";
 import { createFakeProvider } from "./helpers.js";
 
 test("file store: saves atomically, uses hash filename, no scopeId in filename", async () => {
@@ -73,6 +74,49 @@ test("runtime: retention: none deletes the persisted state on eviction", async (
   await runtime.send({ scopeId: "A", messageId: "a1", text: "recuerda azul" });
   await runtime.send({ scopeId: "B", messageId: "b1", text: "hola" });
   assert.equal(await store.load("A"), null, "retention=none debe borrar el estado de A");
+});
+
+test("runtime: changing the system prompt does not reset the conversation (B4)", async () => {
+  const store = createMemoryStore();
+  const events = [];
+  const mk = (system, provider) => createRuntime({ provider, store, system, hooks: { onEvent: (e) => events.push(e) } });
+  await mk("Eres un asistente. Hoy es 2026-12-09.", createFakeProvider({ script: [{ text: "ok" }] }))
+    .send({ scopeId: "A", messageId: "a1", text: "mi color es azul" });
+  await mk("Eres un asistente. Hoy es 2026-12-10.", createFakeProvider({ script: [{ text: "azul" }] }))
+    .send({ scopeId: "A", messageId: "a2", text: "¿qué color te dije?" });
+  assert.ok(!events.some((e) => e.type === "session.reset"), "editar el system no debe resetear");
+  const state = await store.load("A");
+  assert.equal(state.session.history.length, 4);
+});
+
+test("runtime: fingerprint.includeSystem opts back into resetting on system change", async () => {
+  const store = createMemoryStore();
+  const events = [];
+  const mk = (system, provider, fingerprint) => createRuntime({ provider, store, system, fingerprint, hooks: { onEvent: (e) => events.push(e) } });
+  await mk("sys A", createFakeProvider({ script: [{ text: "uno" }] })).send({ scopeId: "A", messageId: "a1", text: "hola" });
+  await mk("sys B", createFakeProvider({ script: [{ text: "dos" }] }), { includeSystem: true }).send({ scopeId: "A", messageId: "a2", text: "otra" });
+  assert.ok(events.some((e) => e.type === "session.reset" && e.reason === "policyFingerprint"));
+  const state = await store.load("A");
+  assert.equal(state.session.history.length, 2, "el reset descarta el historial anterior");
+});
+
+test("runtime: limits changes do not reset; tool name changes do (B4)", async () => {
+  const store = createMemoryStore();
+  const events = [];
+  const tool = defineTool({
+    name: "probe",
+    description: "probe",
+    parameters: { type: "object", properties: {} },
+    handler: async () => "ok",
+  });
+  await createRuntime({ provider: createFakeProvider({ script: [{ text: "uno" }] }), store, limits: { timeoutMs: 1000 }, hooks: { onEvent: (e) => events.push(e) } })
+    .send({ scopeId: "A", messageId: "a1", text: "hola" });
+  await createRuntime({ provider: createFakeProvider({ script: [{ text: "dos" }] }), store, limits: { timeoutMs: 2000 }, hooks: { onEvent: (e) => events.push(e) } })
+    .send({ scopeId: "A", messageId: "a2", text: "otra" });
+  assert.ok(!events.some((e) => e.type === "session.reset"), "cambiar limits no debe resetear");
+  await createRuntime({ provider: createFakeProvider({ script: [{ text: "tres" }] }), store, tools: [tool], hooks: { onEvent: (e) => events.push(e) } })
+    .send({ scopeId: "A", messageId: "a3", text: "más" });
+  assert.ok(events.some((e) => e.type === "session.reset"), "cambiar las tools sí debe resetear");
 });
 
 test("runtime: LRU evicts least recently used scope", async () => {

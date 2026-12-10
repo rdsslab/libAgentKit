@@ -18,6 +18,10 @@ const DEFAULT_LIFECYCLE = Object.freeze({
 const RECENT_IDS_MAX = 256;
 const RECENT_ENVELOPES_MAX = 8;
 const PROMPT_VERSION = "v1";
+// Por defecto solo entra lo ESTRUCTURAL (prompt version, provider, modelo y
+// nombres de tools). El `system` y los `limits` son política del host y no
+// deben resetear conversaciones al cambiar la fecha o un umbral.
+const DEFAULT_FINGERPRINT = Object.freeze({ includeSystem: false, includeLimits: false });
 
 function assertScopeId(scopeId) {
   if (typeof scopeId !== "string" || scopeId.length === 0 || scopeId.length > 256 || /[\x00-\x1f\x7f]/.test(scopeId)) {
@@ -44,15 +48,15 @@ function hash(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
-function computePolicyFingerprint({ provider, tools, limits, system }) {
+function computePolicyFingerprint({ provider, tools, limits, system }, fp = DEFAULT_FINGERPRINT) {
   const toolNames = (tools ?? []).map((t) => t?.name ?? t?.spec?.name).filter(Boolean).slice().sort();
   const payload = JSON.stringify({
     promptVersion: PROMPT_VERSION,
     providerId: provider?.id ?? null,
     model: provider?.model ?? null,
     toolNames,
-    limits: limits ?? null,
-    system: typeof system === "string" ? system : null,
+    ...(fp.includeLimits ? { limits: limits ?? null } : {}),
+    ...(fp.includeSystem ? { system: typeof system === "string" ? system : null } : {}),
   });
   return hash(payload);
 }
@@ -65,12 +69,14 @@ export function createRuntime({
   queue = {},
   lifecycle = {},
   hooks = {},
+  fingerprint = {},
   createAgentFor = null,
   ...agentOptions
 } = {}) {
   if (!provider) throw new AgentKitError("INPUT_INVALID", "createRuntime requires a provider");
   const q = { ...DEFAULT_QUEUE, ...(queue ?? {}) };
   const life = { ...DEFAULT_LIFECYCLE, ...(lifecycle ?? {}) };
+  const fp = { ...DEFAULT_FINGERPRINT, ...(fingerprint ?? {}) };
 
   // Per-scope agents (R-18 via "1 agent por conversación"): with a factory,
   // each scope gets its OWN agent (and therefore its own tool instances and
@@ -87,7 +93,7 @@ export function createRuntime({
     }
     const opts = { provider, tools, limits, ...agentOptions, ...(custom ?? {}) };
     const agent = createAgent(opts);
-    const fingerprint = computePolicyFingerprint({ provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null });
+    const fingerprint = computePolicyFingerprint({ provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null }, fp);
     return { agent, fingerprint, system: typeof opts.system === "string" ? opts.system : null };
   }
 
