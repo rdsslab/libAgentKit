@@ -147,10 +147,12 @@ export function createFileStore({ dir, mode = 0o600, durableWrites = false } = {
       }));
     },
 
-    /** Reconstruye el índice desde el directorio (útil después de restaurar un backup). */
+    /** Reconstruye el índice desde el directorio y lo PERSISTE (útil tras restaurar un backup). */
     async rebuildIndex() {
       await ensureDir();
-      return rebuildIndex();
+      const fresh = await rebuildIndex();
+      await atomicWrite(indexPath, JSON.stringify(fresh), mode, durableWrites);
+      return fresh;
     },
   };
 }

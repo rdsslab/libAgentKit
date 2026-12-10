@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { createRuntime } from "../src/runtime/runtime.js";
 import { AgentKitError } from "../src/contracts/errors.js";
 import { createMemoryStore } from "../src/runtime/store-memory.js";
+import { createFileStore } from "../src/runtime/store-file.js";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { defineTool } from "../src/core/tools.js";
 import { createFakeProvider } from "./helpers.js";
 
@@ -422,5 +426,83 @@ test("runtime: close() idempotent clears scopes", async () => {
   assert.equal((await runtime.stats()).scopes, 0);
 });
 
+test("runtime: close() de un runtime no afecta a otros del mismo proceso", async () => {
+  // Regresión: `closed` y `sweepTimer` vivían a nivel de módulo, así que el
+  // close() de un runtime mataba a todos los del proceso (incluidos los futuros).
+  const provider = createFakeProvider({ script: Array.from({ length: 6 }, () => ({ text: "ok" })) });
+  const a = createRuntime({ provider, store: createMemoryStore() });
+  const b = createRuntime({ provider, store: createMemoryStore() });
 
+  const first = await a.send({ scopeId: "sa", text: "uno" });
+  assert.equal(first.envelope.status, "completed");
 
+  await a.close();
+
+  const second = await b.send({ scopeId: "sb", text: "dos" });
+  assert.equal(second.envelope.status, "completed", "cerrar A no debe cerrar B");
+
+  const c = createRuntime({ provider, store: createMemoryStore() });
+  const third = await c.send({ scopeId: "sc", text: "tres" });
+  assert.equal(third.envelope.status, "completed", "un runtime nuevo no debe nacer cerrado");
+
+  await Promise.all([b.close(), c.close()]);
+});
+
+test("runtime: lifecycle.sweep 'timer' evicciona por LRU", async () => {
+  const provider = createFakeProvider({ script: Array.from({ length: 4 }, () => ({ text: "ok" })) });
+  const runtime = createRuntime({ provider, lifecycle: { sweep: "timer", maxSessions: 1, idleTtlMs: 0 } });
+
+  await runtime.send({ scopeId: "s1", text: "uno" });
+  await runtime.send({ scopeId: "s2", text: "dos" });
+  await runtime.send({ scopeId: "s3", text: "tres" });
+
+  const { scopes } = await runtime.stats();
+  assert.ok(scopes <= 1, `con maxSessions=1 quedan ${scopes} scopes`);
+  await runtime.close();
+});
+
+test("runtime: close() detiene el intervalo del sweep", async () => {
+  // Regresión: el guard `typeof sweepTimer === "number"` nunca se cumplía
+  // (unref() devuelve un objeto Timeout), así que el intervalo sobrevivía.
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  let created = null;
+  let cleared = 0;
+  globalThis.setInterval = (fn, ms) => {
+    created = realSet(fn, ms);
+    if (typeof created.unref === "function") created.unref();
+    return created;
+  };
+  globalThis.clearInterval = (handle) => { if (handle === created) cleared += 1; return realClear(handle); };
+  try {
+    const runtime = createRuntime({
+      provider: createFakeProvider({ script: [{ text: "ok" }] }),
+      lifecycle: { sweep: "timer", maxSessions: 10 },
+    });
+    await runtime.send({ scopeId: "s1", text: "uno" });
+    assert.ok(created, "el modo timer debe programar un intervalo");
+    await runtime.close();
+    assert.equal(cleared, 1, "close() debe limpiar el intervalo de sweep");
+  } finally {
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+  }
+});
+
+test("runtime: store.rebuildIndex() repara el índice de list()", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-index-"));
+  try {
+    const store = createFileStore({ dir });
+    await store.save("sa", { session: { scopeId: "sa" }, updatedAt: "2026-01-01T00:00:00.000Z" });
+    assert.deepEqual((await store.list()).map((e) => e.scopeId), ["sa"]);
+
+    // Archivo restaurado de un backup / escrito por otro proceso: el sidecar no lo conoce.
+    await fs.writeFile(path.join(dir, "externo.json"), JSON.stringify({ session: { scopeId: "externo" } }), "utf8");
+    assert.deepEqual((await store.list()).map((e) => e.scopeId), ["sa"], "list() no debe inventar entradas");
+
+    await store.rebuildIndex();
+    assert.deepEqual((await store.list()).map((e) => e.scopeId).sort(), ["externo", "sa"]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

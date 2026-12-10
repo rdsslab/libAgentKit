@@ -19,8 +19,6 @@ const DEFAULT_LIFECYCLE = Object.freeze({
 const RECENT_IDS_MAX = 256;
 const RECENT_ENVELOPES_MAX = 8;
 const PROMPT_VERSION = "v1";
-let sweepTimer = undefined;
-let closed = false;
 // Por defecto solo entra lo ESTRUCTURAL (prompt version, provider, modelo y
 // nombres de tools). El `system` y los `limits` son política del host y no
 // deben resetear conversaciones al cambiar la fecha o un umbral.
@@ -80,6 +78,12 @@ export function createRuntime({
   const q = { ...DEFAULT_QUEUE, ...(queue ?? {}) };
   const life = { ...DEFAULT_LIFECYCLE, ...(lifecycle ?? {}) };
   const fp = { ...DEFAULT_FINGERPRINT, ...(fingerprint ?? {}) };
+
+  // Estado de ESTE runtime. No puede vivir a nivel de módulo: dos runtimes en el
+  // mismo proceso (tests, recarga de config, un bot con varios tenants) quedarían
+  // acoplados — `close()` de uno cerraría el otro y se pisarían el timer de sweep.
+  let sweepTimer = undefined;
+  let closed = false;
 
   // Per-scope agents (R-18 via "1 agente por conversación"): with a factory,
   // each scope gets its OWN agent (and therefore its own tool instances and
@@ -269,7 +273,7 @@ export function createRuntime({
         }
       }
       // Schedule next sweep with unref to not keep process alive
-      clearInterval(sweepTimer);
+      if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = setInterval(sweep, 60_000 /* 1 min */).unref();
     }
   }
@@ -407,8 +411,10 @@ export function createRuntime({
     },
 
     async close({ timeoutMs = 5_000 } = {}) {
-    // T12: si hay un intervalo de sweep activo, detenerlo.
-    if (typeof sweepTimer === "number") { clearInterval(sweepTimer); }
+    // T12: si hay un intervalo de sweep activo, detenerlo. `setInterval().unref()`
+    // devuelve un objeto Timeout, no un número: el guard `typeof === "number"`
+    // nunca se cumplía y el intervalo sobrevivía al close().
+    if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = undefined; }
     closed = true;
     const tails = [...scopes.values()].map((e) => e.tail.catch(() => {}));
     await Promise.race([Promise.all(tails), new Promise((r) => setTimeout(r, timeoutMs))]);
