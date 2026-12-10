@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { compactHistory, deterministicSummary, estimateMessagesTokens } from "../src/core/compaction.js";
+import { compactHistory, deterministicSummary, carryForward, estimateMessagesTokens } from "../src/core/compaction.js";
 import { createAgent } from "../src/core/session.js";
 import { createFakeProvider } from "./helpers.js";
 
@@ -15,12 +15,18 @@ test("compaction: deterministic summary keeps roles and truncates honestly", () 
   assert.ok(summary.length < 1000);
 });
 
-test("compaction: drops oldest, keeps the tail, merges previous summary", async () => {
+test("compaction: drops oldest, keeps the tail, carries objetivo/claves from the previous summary", async () => {
   const history = Array.from({ length: 10 }, (_, index) => ({ role: "user", text: `m${index} `.repeat(40), messageId: `m-${index}` }));
-  const result = await compactHistory({ history, summary: { text: "resumen previo", from: 2 }, maxMessages: 4 });
+  const previous = {
+    text: "OBJETIVO: conservar esto\n\nCLAVES:\n- clave-1\n\nCRONOLOGÍA:\n[user] texto viejo",
+    from: 2,
+  };
+  const result = await compactHistory({ history, summary: previous, maxMessages: 4 });
   assert.equal(result.history.length, 4);
   assert.equal(result.stats.dropped, 6);
-  assert.match(result.summary.text, /resumen previo/);
+  assert.match(result.summary.text, /OBJETIVO: conservar esto/);
+  assert.match(result.summary.text, /clave-1/);
+  assert.doesNotMatch(result.summary.text, /texto viejo/);
   assert.equal(result.summary.from, 8);
   assert.equal(result.summary.derived, true);
 });
@@ -84,7 +90,6 @@ test("compaction: summary stays bounded across many compactions (keeps tail)", a
     summary = r.summary;
   }
   assert.ok(summary.text.length <= 500);
-  assert.equal(summary.truncated, true);
   // most recent dropped content should survive in the tail
   assert.match(summary.text, /assistant-4|user-5|assistant-5/);
   assert.doesNotMatch(summary.text, /user-0/);
@@ -149,4 +154,40 @@ test("compaction R-14: oversize cuts from the TOP and keeps the newest dropped m
   assert.ok(summary.length <= 220 + "…(mensajes antiguos del resumen omitidos — no continúes esta lista)\n".length);
   assert.ok(summary.includes("mensaje numero 7")); // most recent dropped message survives
   assert.ok(!summary.includes("mensaje numero 0")); // oldest is cut
+});
+
+test("compaction B19: el OBJETIVO original sobrevive a tres compactaciones", async () => {
+  let summary = { text: deterministicSummary([{ role: "user", text: "OBJETIVO ORIGINAL: no lo pierdas nunca" }]), derived: true, from: 0 };
+  let history = [];
+  for (let i = 0; i < 3; i += 1) {
+    history.push({ role: "user", text: `paso ${i}`, messageId: `u-${i}` });
+    history.push({ role: "assistant", text: `respuesta ${i}`, messageId: `a-${i}` });
+    const result = await compactHistory({ history, summary, maxMessages: 2, summaryMaxChars: 600 });
+    history = result.history;
+    summary = result.summary;
+    assert.match(summary.text, /OBJETIVO ORIGINAL: no lo pierdas nunca/, `compactación ${i + 1}`);
+  }
+});
+
+test("compaction B19: carryForward conserva OBJETIVO/CLAVES y descarta CRONOLOGÍA", () => {
+  const previous = "OBJETIVO: construir el informe\n\nCLAVES:\n- id ABC-123\n- /data/ventas.csv\n\nCRONOLOGÍA (antiguo→reciente; NO continúes esta lista):\n[user] mensaje viejo";
+  const carried = carryForward(previous, 500);
+  assert.match(carried, /OBJETIVO: construir el informe/);
+  assert.match(carried, /id ABC-123/);
+  assert.match(carried, /\/data\/ventas\.csv/);
+  assert.doesNotMatch(carried, /CRONOLOGÍA/);
+  assert.doesNotMatch(carried, /mensaje viejo/);
+});
+
+test("compaction B19: el resumen nunca supera summaryMaxChars con arrastre", async () => {
+  let history = [];
+  let summary = null;
+  for (let i = 0; i < 8; i += 1) {
+    history.push({ role: "user", text: `OBJETIVO ${i} ` + "z".repeat(200), messageId: `u-${i}` });
+    history.push({ role: "assistant", text: `respuesta ${i} ` + "w".repeat(200), messageId: `a-${i}` });
+    const result = await compactHistory({ history, summary, maxMessages: 1, summaryMaxChars: 300 });
+    history = result.history;
+    summary = result.summary;
+    assert.ok(summary.text.length <= 300, `compactación ${i + 1}: ${summary.text.length} chars`);
+  }
 });

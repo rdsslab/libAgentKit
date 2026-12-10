@@ -63,6 +63,21 @@ export function extractClaves(texts, { maxKeys = 12, maxKeyChars = 120 } = {}) {
   return keys;
 }
 
+/**
+ * Conserva OBJETIVO y CLAVES del resumen anterior; descarta su CRONOLOGÍA.
+ * Evita que el objetivo original desaparezca cuando capTail recorta el
+ * resumen viejo por el principio en compactaciones sucesivas.
+ */
+export function carryForward(previousText, maxChars) {
+  if (!previousText) return "";
+  const out = [];
+  const objetivo = previousText.match(/^OBJETIVO:.*$/m);
+  const claves = previousText.match(/^CLAVES:\n(?:- .*\n?)*/m);
+  if (objetivo) out.push(objetivo[0]);
+  if (claves) out.push(claves[0].trimEnd());
+  return capTail(out.join("\n\n"), maxChars).text;
+}
+
 export function deterministicSummary(droppedMessages, { maxChars = SUMMARY_MAX_CHARS } = {}) {
   if (droppedMessages.length === 0) return null;
 
@@ -154,8 +169,10 @@ export async function compactHistory({ history, summary = null, maxMessages = nu
     summaryText = capped.text || null;
     summaryTruncated = capped.truncated;
   } else {
-    const flat = deterministicSummary(dropped, { maxChars: summaryMaxChars });
-    const combined = [currentSummary, flat].filter(Boolean).join("\n") || null;
+    const carryBudget = Math.floor(summaryMaxChars * 0.4);
+    const carry = carryForward(currentSummary, carryBudget);
+    const flat = deterministicSummary(dropped, { maxChars: Math.max(0, summaryMaxChars - carry.length - 2) });
+    const combined = [carry, flat].filter(Boolean).join("\n\n") || null;
     const capped = capTail(combined ?? "", summaryMaxChars);
     summaryText = capped.text || null;
     summaryTruncated = capped.truncated;
