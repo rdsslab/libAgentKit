@@ -156,6 +156,7 @@ test("gate: conjunto ejecutado distinto se declara NO CONCLUYENTE; --strict sí 
   assert.equal(lenient.status, 0, "una configuración distinta no debe inventar regresiones");
   assert.match(lenient.stdout, /NO CONCLUYENTE/);
   assert.match(lenient.stdout, /conjunto ejecutado distinto/);
+  assert.match(lenient.stdout, /Agregados no comparables/);
   assert.match(lenient.stdout, /entorno distinto/);
 
   const strict = await node([COMPARE, runDir, "--fail-on-regression", baselinePath, "--strict", "--stdout"], { timeout: 60_000 });

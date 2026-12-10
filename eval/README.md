@@ -102,9 +102,13 @@ cosas la invalidan, y el arnés las declara en vez de esconderlas:
 
 | Qué cambia | Se guarda en | Qué hace el gate |
 |---|---|---|
-| El conjunto de casos ejecutados (p. ej. SearXNG apagado → `live.web.cite.es` se omite) | `executed`, `skipped[]` | **NO CONCLUYENTE** |
-| El entorno (ffmpeg, SearXNG, STT, TTS, visión del modelo) | `environment` | **NO CONCLUYENTE** |
+| El conjunto de casos ejecutados (p. ej. SearXNG apagado → `live.web.cite.es` se omite) | `executed`, `skipped[]` | no se comparan `passRate` ni `p95` |
+| El entorno (ffmpeg, SearXNG, STT, TTS, visión del modelo) | `environment` | no se comparan `passRate` ni `p95` |
 | El `repeat` (varianza del modelo) | `harness.repeat`, `noisy` | aviso; `--require-same-repeat` falla |
+
+El gate lo imprime como «agregados no comparables». Las regresiones **por caso**
+de la intersección sí cuentan siempre (mismo id, misma expectativa): un caso que
+pasaba y ahora falla es un dato duro aunque el denominador haya cambiado.
 
 `--strict` convierte «no concluyente» en fallo (para CI), y `--fail-on-signals`
 hace bloqueantes los códigos de warning nuevos (`TOOL_LIMIT_ROUNDS`,

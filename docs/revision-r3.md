@@ -47,9 +47,12 @@ cualquier corrida hecha con SearXNG encendido contra la baseline de `qwen3.5`.
 
 **Arreglado**: `metrics.json` y la baseline declaran `environment` (ffmpeg,
 searxng, stt, tts, vision) y `executed` (ids). El gate compara primero la
-configuración y, si difiere, responde *NO CONCLUYENTE* en vez de inventar
-regresiones (`--strict` para forzar el fallo). El reporte de matriz avisa cuando
-los modelos ejecutaron distinto número de casos y deja de rankear por `passRate`.
+configuración y, si difiere, deja de comparar los **agregados** (`passRate` y
+`p95`) y lo dice: «agregados no comparables». Las regresiones **por caso** de la
+intersección sí cuentan, porque miden el mismo id con la misma expectativa; y
+`--strict` convierte la diferencia de configuración en fallo para CI. El reporte
+de matriz avisa cuando los modelos ejecutaron distinto número de casos y deja de
+rankear por `passRate`.
 
 ### 2.2 El `p95` de todas las baselines es el timeout
 

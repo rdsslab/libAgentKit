@@ -235,9 +235,10 @@ if (values["fail-on-regression"]) {
 
   if (incompatibilities.length > 0) {
     gateLines.push("");
-    gateLines.push(`> **Gate no concluyente**: ${incompatibilities.join("; ")}.`);
-    gateLines.push("> Un delta así no se atribuye al harness ni al modelo (§11.6). Vuelve a correr con el mismo");
-    gateLines.push("> entorno y el mismo `repeat`, o fija una baseline nueva a propósito.");
+    gateLines.push(`> **Agregados no comparables**: ${incompatibilities.join("; ")}.`);
+    gateLines.push("> `passRate` y `p95` no se comparan en esta corrida: el denominador o la latencia de partida cambiaron.");
+    gateLines.push("> Las regresiones por caso de la intersección sí cuentan (mismo id, misma expectativa), salvo que el");
+    gateLines.push("> entorno que cambió sea justo el que ese caso necesita. Para CI que exija configuración idéntica: `--strict`.");
   }
 
   const failures = [];
@@ -249,7 +250,7 @@ if (values["fail-on-regression"]) {
   if (values["fail-on-signals"] && newSignals.length > 0) failures.push(`${newSignals.length} señal(es) nueva(s)`);
 
   const verdict = failures.length === 0
-    ? (incompatibilities.length > 0 ? "**Gate: NO CONCLUYENTE** (configuración distinta)." : "**Gate: OK** (sin regresiones).")
+    ? (incompatibilities.length > 0 ? "**Gate: NO CONCLUYENTE** (agregados no comparables, sin regresiones por caso)." : "**Gate: OK** (sin regresiones).")
     : `**Gate: FALLA** — ${failures.join("; ")}.`;
   gateLines.push("", verdict);
 
