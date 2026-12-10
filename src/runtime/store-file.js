@@ -98,15 +98,35 @@ export function createFileStore({ dir, mode = 0o600, durableWrites = false } = {
   }
 
   return {
+    /**
+     * Carga el estado de un scope.
+     *
+     * Un JSON corrupto (corte a mitad de escritura, disco lleno, edición a
+     * mano) lanzaba el `SyntaxError` crudo de `JSON.parse`, sin `code`, y
+     * atravesaba el runtime entero: el scope quedaba inutilizable para
+     * siempre y cada reintento fallaba igual, aunque el índice sí toleraba la
+     * corrupción (readIndex/rebuildIndex la ignoran). Ahora el fichero roto se
+     * aparta a `<hash>.json.corrupt-<ts>` (se conserva como evidencia, no se
+     * borra), se quita del índice y el scope arranca de cero.
+     */
     async load(scopeId) {
       await ensureDir();
       const file = scopeFile(root, scopeId);
+      let raw;
       try {
-        const raw = await fs.readFile(file, "utf8");
-        return JSON.parse(raw);
+        raw = await fs.readFile(file, "utf8");
       } catch (err) {
         if (err && err.code === "ENOENT") return null;
         throw err;
+      }
+      try {
+        return JSON.parse(raw);
+      } catch {
+        const quarantine = `${file}.corrupt-${Date.now()}`;
+        try { await fs.rename(file, quarantine); } catch { /* si no se puede apartar, igualmente no rompemos el turno */ }
+        const hash = scopeHash(scopeId);
+        try { await updateIndex((index) => { delete index[hash]; }); } catch { /* el índice se reconstruye solo */ }
+        return null;
       }
     },
     async save(scopeId, state) {
