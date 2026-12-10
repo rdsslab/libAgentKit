@@ -12,14 +12,55 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Node 22 is the declared floor (package.json engines).
-        node: ["22", "24"]
+        # 20.11 es el suelo real que anuncia engines en package.json: si solo se
+        # prueba 22/24, una API de Node 22 se cuela sin que nadie lo note.
+        node: ["20.11", "22", "24"]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Install
-        run: npm install --no-audit --no-fund
+      - name: Install (lockfile exacto)
+        run: npm ci --no-audit --no-fund
       - name: Test
         run: npm test
+      - name: Eval offline (mecánica del harness, sin modelos)
+        # core.v2 en modo scripted: 19 casos, 11 live omitidos con motivo.
+        run: node scripts/eval.mjs --provider scripted --suite core.v2 --output results/
+      - name: Gate de regresión (si hay baseline del corpus)
+        if: hashFiles('eval/baselines/**/*.json') != ''
+        run: |
+          RUN=$(ls -dt results/scripted/scripted-v1/*/ | head -1)
+          for baseline in $(find eval/baselines -name 'core.v2.json' | head -1); do
+            node scripts/compare.mjs "$RUN" --fail-on-regression "$baseline" --stdout
+          done
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Versión coherente con el CHANGELOG
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          # La primera sección del CHANGELOG debe ser la versión publicada.
+          FIRST=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "package.json=$VERSION changelog=$FIRST"
+          test "$VERSION" = "$FIRST" || { echo "package.json y CHANGELOG no coinciden"; exit 1; }
+      - name: El tarball no publica notas internas
+        # B1: docs/pendientes-* se publicaba dentro del paquete npm.
+        run: |
+          npm pack --dry-run --json > /tmp/pack.json
+          if node -e 'const p=require("/tmp/pack.json"); const files=p[0].files.map(f=>f.path); const bad=files.filter(x=>/^docs\/pendientes/.test(x)); console.log("ficheros:", files.length); if(bad.length){console.error("publica notas internas:", bad); process.exit(1);}'; then
+            echo "OK: sin docs/pendientes* en el tarball"
+          else
+            exit 1
+          fi
+      - name: Documentación esperada en el tarball
+        run: |
+          node -e 'const p=require("/tmp/pack.json"); const files=new Set(p[0].files.map(f=>f.path)); const want=["README.md","CHANGELOG.md","docs/SECURITY.md","package.json"]; const missing=want.filter(w=>!files.has(w)); console.log("faltan:",missing); if(missing.length) process.exit(1);'
