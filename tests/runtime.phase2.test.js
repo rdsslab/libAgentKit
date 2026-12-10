@@ -17,9 +17,11 @@ test("file store: saves atomically, uses hash filename, no scopeId in filename",
   const state = { version: 1, kind: "agentkit.session-state", session: { id: "s1", scopeId: "wa:+593999999999" } };
   await store.save("wa:+593999999999", state);
   const names = await fs.readdir(dir);
-  assert.equal(names.length, 1);
-  assert.match(names[0], /^[a-f0-9]{64}\.json$/);
-  assert.ok(!names[0].includes("593999999999"));
+  const stateFiles = names.filter((name) => name !== "_index.json");
+  assert.equal(stateFiles.length, 1);
+  assert.match(stateFiles[0], /^[a-f0-9]{64}\.json$/);
+  assert.ok(!names.join(",").includes("593999999999"));
+  assert.ok(names.includes("_index.json"), "sidecar index is written on save");
   const loaded = await store.load("wa:+593999999999");
   assert.equal(loaded.session.scopeId, "wa:+593999999999");
 });
@@ -29,6 +31,29 @@ test("file store: load missing returns null, delete is idempotent", async () => 
   const store = createFileStore({ dir });
   assert.equal(await store.load("missing"), null);
   await store.delete("missing");
+});
+
+test("file store: list() lee solo el sidecar (una lectura), no cada archivo", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-store-"));
+  const store = createFileStore({ dir });
+  await store.save("scope-a", { session: { scopeId: "scope-a" } });
+  await store.save("scope-b", { session: { scopeId: "scope-b" } });
+  await store.save("scope-c", { session: { scopeId: "scope-c" } });
+
+  let reads = 0;
+  const origReadFile = fs.readFile;
+  fs.readFile = async (...args) => { reads += 1; return origReadFile(...args); };
+  try {
+    const listed = await store.list();
+    assert.equal(listed.length, 3);
+    const scopeIds = listed.map((e) => e.scopeId).sort();
+    assert.deepEqual(scopeIds, ["scope-a", "scope-b", "scope-c"]);
+    assert.equal(reads, 1, "list() reads only the sidecar index");
+    const listedAgain = await store.list();
+    assert.equal(listedAgain.length, 3);
+  } finally {
+    fs.readFile = origReadFile;
+  }
 });
 
 test("runtime: TTL eviction calls onEvict and removes scope", async () => {

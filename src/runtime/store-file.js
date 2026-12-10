@@ -2,9 +2,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 
+const INDEX_FILE = "_index.json";
+
+function scopeHash(scopeId) {
+  return crypto.createHash("sha256").update(String(scopeId)).digest("hex");
+}
+
 function scopeFile(dir, scopeId) {
-  const hash = crypto.createHash("sha256").update(String(scopeId)).digest("hex");
-  return path.join(dir, `${hash}.json`);
+  return path.join(dir, `${scopeHash(scopeId)}.json`);
 }
 
 async function atomicWrite(file, data, mode) {
@@ -19,9 +24,55 @@ export function createFileStore({ dir, mode = 0o600 } = {}) {
     throw new TypeError("createFileStore requires a dir");
   }
   const root = path.resolve(dir);
+  const indexPath = path.join(root, INDEX_FILE);
+  let indexLock = Promise.resolve();
 
   async function ensureDir() {
     await fs.mkdir(root, { recursive: true, mode: 0o700 });
+  }
+
+  async function readIndex() {
+    try {
+      const raw = await fs.readFile(indexPath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch { /* missing or corrupt: rebuilt below */ }
+    return null;
+  }
+
+  /** Reconstruye el índice recorriendo los archivos una sola vez. */
+  async function rebuildIndex() {
+    const index = {};
+    let names = [];
+    try { names = await fs.readdir(root); } catch { return index; }
+    for (const name of names) {
+      if (!name.endsWith(".json") || name === INDEX_FILE) continue;
+      const file = path.join(root, name);
+      try {
+        const st = await fs.stat(file);
+        const state = JSON.parse(await fs.readFile(file, "utf8"));
+        index[name.slice(0, -".json".length)] = {
+          scopeId: state?.session?.scopeId ?? state?.session?.id ?? null,
+          updatedAt: state?.updatedAt ?? state?.exportedAt ?? null,
+          bytes: st.size,
+        };
+      } catch {
+        // ignore broken files
+      }
+    }
+    return index;
+  }
+
+  /** Serializa las actualizaciones del sidecar para no perder entradas. */
+  function updateIndex(mutate) {
+    const run = indexLock.then(async () => {
+      let index = await readIndex();
+      if (!index) index = await rebuildIndex();
+      mutate(index);
+      await atomicWrite(indexPath, JSON.stringify(index), mode);
+    });
+    indexLock = run.catch(() => {});
+    return run;
   }
 
   return {
@@ -38,36 +89,40 @@ export function createFileStore({ dir, mode = 0o600 } = {}) {
     },
     async save(scopeId, state) {
       await ensureDir();
-      const file = scopeFile(root, scopeId);
-      await atomicWrite(file, JSON.stringify(state), mode);
+      const hash = scopeHash(scopeId);
+      const file = path.join(root, `${hash}.json`);
+      const data = JSON.stringify(state);
+      await atomicWrite(file, data, mode);
+      await updateIndex((index) => {
+        index[hash] = {
+          scopeId,
+          updatedAt: state?.updatedAt ?? state?.exportedAt ?? null,
+          bytes: Buffer.byteLength(data, "utf8"),
+        };
+      });
     },
     async delete(scopeId) {
       await ensureDir();
-      const file = scopeFile(root, scopeId);
+      const hash = scopeHash(scopeId);
+      const file = path.join(root, `${hash}.json`);
       try { await fs.unlink(file); } catch (err) { if (err?.code !== "ENOENT") throw err; }
+      await updateIndex((index) => { delete index[hash]; });
     },
     async list() {
       await ensureDir();
-      const names = await fs.readdir(root);
-      const out = [];
-      for (const name of names) {
-        if (!name.endsWith(".json")) continue;
-        const file = path.join(root, name);
-        try {
-          const st = await fs.stat(file);
-          const raw = await fs.readFile(file, "utf8");
-          const state = JSON.parse(raw);
-          out.push({
-            scopeId: state?.session?.scopeId ?? state?.session?.id ?? null,
-            updatedAt: state?.updatedAt ?? state?.exportedAt ?? null,
-            bytes: st.size,
-            file: name,
-          });
-        } catch {
-          // ignore broken files
-        }
+      // Ruta rápida: un solo readFile del sidecar. Si falta o está corrupto,
+      // se reconstruye recorriendo los archivos una vez.
+      let index = await readIndex();
+      if (!index) {
+        index = await rebuildIndex();
+        try { await atomicWrite(indexPath, JSON.stringify(index), mode); } catch { /* best effort */ }
       }
-      return out;
+      return Object.entries(index).map(([hash, entry]) => ({
+        scopeId: entry?.scopeId ?? null,
+        updatedAt: entry?.updatedAt ?? null,
+        bytes: entry?.bytes ?? 0,
+        file: `${hash}.json`,
+      }));
     },
   };
 }
