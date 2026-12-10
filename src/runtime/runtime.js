@@ -152,7 +152,7 @@ export function createRuntime({
       session,
       tail: Promise.resolve(),
       depth: 0,
-      recentIds: (!reset && Array.isArray(loaded?.__runtime?.recentMessageIds)) ? loaded.__runtime.recentMessageIds.slice(-RECENT_IDS_MAX) : [],
+      recentIds: (!reset && Array.isArray(loaded?.session?.recentMessageIds)) ? loaded.session.recentMessageIds.slice(-RECENT_IDS_MAX) : [],
       recentEnvelopes: new Map(),
       updatedAt: Date.now(),
       fingerprint,
@@ -167,7 +167,7 @@ export function createRuntime({
       const loaded = await store.load(scopeId);
       const spec = buildAgentFor(scopeId);
       let reset = false;
-      const storedFp = loaded?.__runtime?.policyFingerprint ?? null;
+      const storedFp = loaded?.session?.policyFingerprint ?? null;
       if (loaded && storedFp && storedFp !== spec.fingerprint) {
         reset = true;
         emit(EVENT_TYPES.SESSION_RESET, { scopeId, reason: "policyFingerprint" });
@@ -189,10 +189,8 @@ export function createRuntime({
 
   async function persist(scopeId, entry) {
     const state = entry.session.exportState();
-    state.__runtime = {
-      recentMessageIds: entry.recentIds.slice(-RECENT_IDS_MAX),
-      policyFingerprint: entry.fingerprint,
-    };
+    state.session.policyFingerprint = entry.fingerprint;
+    state.session.recentMessageIds = entry.recentIds.slice(-RECENT_IDS_MAX);
     state.updatedAt = new Date().toISOString();
     await store.save(scopeId, state);
     entry.updatedAt = Date.now();

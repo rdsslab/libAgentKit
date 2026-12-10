@@ -8,6 +8,7 @@ import { createRuntime } from "../src/runtime/runtime.js";
 import { createFileStore } from "../src/runtime/store-file.js";
 import { createMemoryStore } from "../src/runtime/store-memory.js";
 import { defineTool } from "../src/core/tools.js";
+import { parseSessionState } from "../src/core/state.js";
 import { createFakeProvider } from "./helpers.js";
 
 test("file store: saves atomically, uses hash filename, no scopeId in filename", async () => {
@@ -74,6 +75,19 @@ test("runtime: retention: none deletes the persisted state on eviction", async (
   await runtime.send({ scopeId: "A", messageId: "a1", text: "recuerda azul" });
   await runtime.send({ scopeId: "B", messageId: "b1", text: "hola" });
   assert.equal(await store.load("A"), null, "retention=none debe borrar el estado de A");
+});
+
+test("runtime: persisted contract carries fingerprint and recent ids without __runtime (B8)", async () => {
+  const store = createMemoryStore();
+  const runtime = createRuntime({ provider: createFakeProvider({ script: [{ text: "ok" }] }), store });
+  await runtime.send({ scopeId: "s1", messageId: "m1", text: "hola" });
+  const saved = await store.load("s1");
+  assert.equal(saved.__runtime, undefined, "no debe existir la clave fuera de contrato");
+  assert.equal(typeof saved.session.policyFingerprint, "string");
+  assert.deepEqual(saved.session.recentMessageIds, ["m1"]);
+  const parsed = parseSessionState(saved);
+  assert.equal(parsed.policyFingerprint, saved.session.policyFingerprint);
+  assert.deepEqual(parsed.recentMessageIds, ["m1"]);
 });
 
 test("runtime: changing the system prompt does not reset the conversation (B4)", async () => {
