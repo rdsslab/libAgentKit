@@ -12,14 +12,36 @@ function scopeFile(dir, scopeId) {
   return path.join(dir, `${scopeHash(scopeId)}.json`);
 }
 
-async function atomicWrite(file, data, mode) {
+/**
+ * Escritura atómica tmp+rename. Con durableWrites hace fsync del archivo
+ * antes del rename y fsync del directorio después, para sobrevivir a un
+ * corte de energía. Por defecto (rápido) no hay fsync: atómico ante
+ * crashes del proceso, no ante pérdida de energía.
+ */
+async function atomicWrite(file, data, mode, durableWrites = false) {
   const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(16).slice(2)}`;
-  await fs.writeFile(tmp, data, { mode });
+  if (durableWrites) {
+    const fh = await fs.open(tmp, "w", mode);
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  } else {
+    await fs.writeFile(tmp, data, { mode });
+  }
   await fs.rename(tmp, file);
   try { await fs.chmod(file, mode); } catch { /* best effort on platforms/filesystems that ignore mode */ }
+  if (durableWrites) {
+    try {
+      const dh = await fs.open(path.dirname(file), "r");
+      try { await dh.sync(); } finally { await dh.close(); }
+    } catch { /* some filesystems/platforms do not allow directory fsync */ }
+  }
 }
 
-export function createFileStore({ dir, mode = 0o600 } = {}) {
+export function createFileStore({ dir, mode = 0o600, durableWrites = false } = {}) {
   if (typeof dir !== "string" || dir.length === 0) {
     throw new TypeError("createFileStore requires a dir");
   }
@@ -69,7 +91,7 @@ export function createFileStore({ dir, mode = 0o600 } = {}) {
       let index = await readIndex();
       if (!index) index = await rebuildIndex();
       mutate(index);
-      await atomicWrite(indexPath, JSON.stringify(index), mode);
+      await atomicWrite(indexPath, JSON.stringify(index), mode, durableWrites);
     });
     indexLock = run.catch(() => {});
     return run;
@@ -92,7 +114,7 @@ export function createFileStore({ dir, mode = 0o600 } = {}) {
       const hash = scopeHash(scopeId);
       const file = path.join(root, `${hash}.json`);
       const data = JSON.stringify(state);
-      await atomicWrite(file, data, mode);
+      await atomicWrite(file, data, mode, durableWrites);
       await updateIndex((index) => {
         index[hash] = {
           scopeId,
@@ -115,7 +137,7 @@ export function createFileStore({ dir, mode = 0o600 } = {}) {
       let index = await readIndex();
       if (!index) {
         index = await rebuildIndex();
-        try { await atomicWrite(indexPath, JSON.stringify(index), mode); } catch { /* best effort */ }
+        try { await atomicWrite(indexPath, JSON.stringify(index), mode, durableWrites); } catch { /* best effort */ }
       }
       return Object.entries(index).map(([hash, entry]) => ({
         scopeId: entry?.scopeId ?? null,

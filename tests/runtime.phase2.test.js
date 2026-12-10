@@ -26,6 +26,32 @@ test("file store: saves atomically, uses hash filename, no scopeId in filename",
   assert.equal(loaded.session.scopeId, "wa:+593999999999");
 });
 
+test("file store: durableWrites hace fsync de archivo y directorio; por defecto no", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-store-"));
+  const origOpen = fs.open;
+  let syncs = 0;
+  fs.open = async (...args) => {
+    const fh = await origOpen(...args);
+    const origSync = fh.sync.bind(fh);
+    fh.sync = async (...syncArgs) => { syncs += 1; return origSync(...syncArgs); };
+    return fh;
+  };
+  try {
+    const fast = createFileStore({ dir });
+    await fast.save("scope-fast", { session: { scopeId: "scope-fast" } });
+    assert.equal(syncs, 0, "sin durableWrites no hay fsync");
+    const durable = createFileStore({ dir, durableWrites: true });
+    await durable.save("scope-durable", { session: { scopeId: "scope-durable" } });
+    assert.ok(syncs >= 1, "con durableWrites el archivo se sincroniza (fh.sync)");
+    const loaded = await durable.load("scope-durable");
+    assert.equal(loaded.session.scopeId, "scope-durable");
+    const listed = await durable.list();
+    assert.ok(listed.some((e) => e.scopeId === "scope-durable"));
+  } finally {
+    fs.open = origOpen;
+  }
+});
+
 test("file store: load missing returns null, delete is idempotent", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-store-"));
   const store = createFileStore({ dir });
