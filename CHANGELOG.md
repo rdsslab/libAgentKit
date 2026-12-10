@@ -2,6 +2,43 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.0.10] — 2026-12-09
+
+Segunda pasada del arnés de evaluación, motivada por la primera corrida con
+modelos reales (4 locales, 2026-12-10). No toca código de producción: `src/` y
+`tools/` quedan igual y `core.v2` sigue siendo la referencia del gate. Detalle en
+`docs/revision-r3.md`.
+
+### Fixed — arnés de evaluación
+- **`requires: ["vision"]` se ignoraba.** El corpus ya marcaba los casos de visión, pero `hasRequirement` caía en el
+  `default: true`, así que `live.vision.es` corría en modelos que no ven y se anotaba como fallo del modelo. Ahora la
+  capacidad se pregunta al proveedor (`refreshCapabilities`) y, si es `unsupported`, el caso se omite con motivo. Las
+  capacidades llegan envueltas como `{value, source}`: se desenvuelven antes de comparar (comparar con cadenas da
+  siempre falso).
+- **El `p95` de todas las baselines era el timeout** (300 000 ms): los turnos cortados por `TURN_TIMEOUT` entraban en
+  los percentiles de latencia. Ahora se cuentan en `timeouts` / `timedOutCases` y se publican aparte
+  (`p95WithTimeoutsMs`); el p50/p95 mide generación real.
+- **Dos corridas con distinto denominador se comparaban como si fueran lo mismo.** Las baselines de `core.v2`
+  quedaron con 9 casos (sin SearXNG/STT) y 11 (con ellos), y el gate las trataba como comparables. `metrics.json` y la
+  baseline declaran ahora `environment` y `executed`; el gate compara primero la configuración y responde **NO
+  CONCLUYENTE** si cambia (`--strict` para forzar el fallo). El reporte de matriz deja de rankear por `passRate` cuando
+  los modelos ejecutaron distinto número de casos.
+- **El gate no miraba el `repeat`**: con modelos pequeños la varianza por caso supera al efecto de cualquier cambio
+  real. Ahora avisa si baseline y corrida difieren, `--require-same-repeat` lo convierte en fallo, y `baseline.mjs`
+  marca `noisy: true` al fijar baselines con `repeat < 3`.
+
+### Added — arnés de evaluación
+- **Check `contentOrJsonMatches`**: busca el patrón en el texto **o** en los bloques json del turno. Distingue «no
+  citó» de «citó donde el harness no miraba» (`live.web.cite.es` fallaba con la URL dentro del envelope).
+- **`metrics.cases[].metrics.components`**: cada fallo se atribuye a `chat`, `tools` o `stt`, para no leer un fallo de
+  transcripción de whisper como fallo del modelo.
+- **`skippedReasons` en `metrics.json`** y `skipped[]` en la baseline: las omisiones viajan con su motivo.
+- **Gate**: sección de señales (códigos de warning nuevos y desaparecidos) y `--fail-on-signals` para hacerlas
+  bloqueantes.
+- **`docs/revision-r3.md`**: revisión de la corrida real, veredicto de los 7 hallazgos propuestos para `core.v3`, los
+  tres problemas que no se habían detectado y el orden propuesto para re-fijar baselines.
+- **6 tests nuevos** (`tests/eval.harness.test.js`) con un Ollama falso que declara capacidades.
+
 ## [1.0.9] — 2026-12-09
 
 Cierra la auditoría de 1.0.8 en la superficie de red de los módulos `tools/` y remata el arreglo del guard que había
