@@ -29,6 +29,33 @@ donde un redirect dijera.
   **acotan** lo que leen: `timeoutMs` (10 s por defecto) y `maxBytes` (1 MiB por defecto) con corte durante el
   streaming. Antes, un proveedor mudo colgaba el turno y una respuesta arbitrariamente grande se bufferizaba entera.
 
+### Added — arnés de evaluación
+- **Corpus `eval/core.v2.json`** (30 casos: 19 offline y 11 live, 12 familias) con `requires` por caso (`ollama`,
+  `searxng`, `ffmpeg`, `stt`, `tts`, `vision`): un caso que no se puede ejecutar se **omite con motivo** en vez de
+  contarse como fallo, y los ids live ya coinciden con los que produce el runner (antes se emparejaban 0 de 7).
+  Se añade `eval/holdout.v1.json` (6 casos de retención) para distinguir mejora real de sobreajuste al corpus.
+- **Checks nuevos**: `minChars`, `maxWords`, `minCodeLines`, `jsonErrorBlocks` y `noToolCalls`; `pass` deja de ser
+  «status completed» a secas. Los patrones toleran el prefijo `(?i)` y un regex inválido falla el caso con un mensaje
+  legible en vez de tumbar la corrida.
+- **`metrics.json` por corrida**: tokens del proveedor, toolCalls/toolOk/`toolErrorRate`, `structuredErrors`
+  (errores de dominio devueltos como resultado, que no son tools rotas), rondas, truncamientos, warnings y latencias;
+  `insights.md` con el delta frente a la baseline y `--repeat N` (un caso pasa solo si pasan todas las repeticiones).
+- **Baseline versionable y gate de regresión**: `scripts/baseline.mjs` guarda solo agregados (~2 kB por modelo y
+  corpus) y `scripts/compare.mjs --fail-on-regression` falla si un caso que pasaba ahora falla, si el passRate cae o si
+  el p95 crece más de lo tolerado, sin atribuir el delta al harness cuando cambió el modelo o el corpus.
+- **`scripts/eval-matrix.mjs`**: corre la suite contra **al menos 3 modelos locales** auto-detectados (ordenados por
+  tamaño, sin modelos de embeddings), aborta con un mensaje claro si hay menos y **nunca descarga nada**; deja
+  `report.md` + `matrix.json` con la tabla caso × modelo.
+- **CI**: Node 20.11/22/24 (engines anuncia 20.11 y solo se probaba 22/24), `npm ci`, eval offline como gate y control
+  del tarball (que no publique `docs/pendientes*` y que no pierda documentación).
+- **`GUIA-AGENTE.md`**: instrucciones para el agente que aplica el paquete y ejecuta las pruebas, con qué hacer ante
+  cada fallo y qué commitear (solo `eval/baselines`).
+
+### Fixed (arnés)
+- **`scripts/eval.mjs` se caía con cualquier proveedor real**: leía `provider.calls.at(-1)`, que solo existe en los
+  proveedores falsos (`TypeError: Cannot read properties of undefined`). Cualquier corrida `--provider ollama` moría
+  antes de escribir la primera corrida.
+
 ### Fixed
 - **`refreshCapabilities()` del proveedor OpenAI-compatible lanzaba `ReferenceError`.** El método hacía
   `capabilities()`, pero `capabilities` es la propiedad del objeto que se está construyendo, no una función del módulo:
