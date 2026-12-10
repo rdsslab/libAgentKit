@@ -1,5 +1,92 @@
 # Changelog
 
+Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
+
+## [1.0.3] — 2026-12-09
+
+Solo documentación y versión: **no hay cambios de código**.
+
+### Changed
+- `docs/ADAPTADORES.md`: `RATE_LIMITED` documentado como **error lanzado** por `runtime.send()`, no como warning del
+  envelope; se aclara que `retryAfterMs` solo existe en `SESSION_BUSY.details` y que el backoff va en el adaptador
+  (`try`/`catch` alrededor de `send`), nunca dentro de `hooks.onTurnStart`, que es quien rechaza.
+- `docs/ADAPTADORES.md`: el ejemplo mínimo ya no tiene un `if (replayable) { }` vacío; `send()` va en `try`/`catch` y el
+  `replayable` se explica sin rama falsa.
+- `docs/CAMPOS_SESION.md`: `INPUT_DUPLICATE_MESSAGE` pasa de «deprecated» a **eliminado** del código.
+- `package.json` a **1.0.3**.
+
+### Known issues (pendiente de hotfix)
+- **P0**: `closed` y `sweepTimer` son variables de módulo en `src/runtime/runtime.js`, así que `close()` de un runtime
+  inutiliza todos los del proceso, incluidos los creados después (`AgentKitError: runtime is closed`).
+- `close()` no limpia el intervalo de sweep: el guard `typeof sweepTimer === "number"` nunca se cumple porque
+  `setInterval().unref()` devuelve un objeto `Timeout`.
+- `store.rebuildIndex()` calcula el índice y lo descarta, así que no repara `list()` tras restaurar un backup.
+
+## [1.0.2] — 2026-12-09
+
+### Added
+- `lifecycle.sweep: "timer"`: barrido periódico real con `setInterval(...).unref()` cada 60 s. Antes la opción existía
+  en `DEFAULT_LIFECYCLE` pero `sweep()` retornaba sin barrer, así que quien la configurase no tenía TTL ni LRU.
+- `store.rebuildIndex()` expuesto en el API del store de ficheros.
+- `CHANGELOG`: entradas de 1.0.0 y 1.0.1 (faltaban desde el release).
+
+### Fixed
+- `sweep()` no eviccionaba con `sweep: "timer"` (cubierto por primera vez en 1.0.3 con test propio).
+
+### Known issues (introducidos en esta versión)
+- `closed` y `sweepTimer` se declararon a nivel de módulo: `close()` deja el proceso entero cerrado.
+- El `clearInterval` de `close()` quedó detrás de un guard que nunca se cumple.
+- `rebuildIndex()` no persiste el índice reconstruido.
+
+## [1.0.1] — 2026-12-10
+
+### Added
+- `onTurnStart` puede devolver `false` para rechazar el turno (antes de encolarlo) o `{ retryAfterMs }`.
+- `RATE_LIMITED` en `ERROR_CODES` (`{ recoverable: true, source: "session" }`), lanzado cuando `onTurnStart` rechaza.
+- `compactHistory` arrastra `OBJETIVO` y `CLAVES` del resumen anterior y descarta `CRONOLOGÍA` (`carryForward`), para que
+  el objetivo original sobreviva a compactaciones encadenadas.
+- `list()` lee un único sidecar `_index.json` en vez de parsear cada `.json`.
+- `createFileStore({ durableWrites: true })`: fsync de fichero y de directorio.
+- `runtime.close({ timeoutMs })`: espera los turnos en vuelo, persiste los scopes pendientes y es idempotente.
+- Warnings `SUMMARY_REDACTED` y `AUDIT_TRUNCATED` en el envelope.
+- `sessionUsage` y `auditDroppedCount` se restauran al importar estado (las cuotas sobreviven a export/import).
+
+### Changed
+- `runtime._scopes` → `__debug: { scopes(), pendingLoads() }`.
+- `lifecycle.retention: "keep" | "none"`: por defecto la evicción TTL/LRU libera solo memoria y **conserva** el estado
+  persistido; antes lo borraba.
+- `policyFingerprint` pasa a `state.session` (ya no en `state.__runtime`) y solo hashea lo estructural
+  (`promptVersion`, provider, modelo y nombres de tools): cambiar el `system` o los `limits` ya no resetea conversaciones.
+- `#effectiveBudget()` memoiza el presupuesto una vez por turno.
+- `maxToolResultChars` y `maxToolResultBytes` se aplican cada uno en su unidad; el recorte por bytes no parte caracteres.
+- `package.json`, `package-lock.json` y docs (`README`, `CAMPOS_SESION`, `ADAPTADORES`, `DECISIONS`) a 1.0.1.
+
+### Fixed
+- Un resumen marcado `stale` por redacción no se reinyecta en la siguiente compactación (el texto redactado no vuelve).
+- La poda de auditoría avisa con `AUDIT_TRUNCATED` en vez de descartar entradas en silencio.
+- El dupeo devuelve `cancelled` + `DUPLICATE_SUPPRESSED` con `replayable: false`, en vez de un `failed` que el adaptador
+  no sabía distinguir.
+- Un fallo transitorio de `store.load` ya no envenena el scope (`pendingLoads` se limpia en `.finally()`).
+- El semáforo global transfiere el slot al waiter: no se admite `maxConcurrent + 1`.
+
+## [1.0.0] — 2026-12-09
+
+### Removed
+- `threadId` del envelope y del historial (usar `scopeId` + `quoted` efímero): los hilos no eran fiables en los canales
+  de destino y obligaban a mantener un índice paralelo.
+- `conversationId`: el estado v2 solo tiene `scopeId` como frontera de aislamiento.
+- Inyección automática de `system` en el envelope y de `limits` en `state.session`: son política del host, se reevalúan
+  por turno.
+- `sweep: "timer"` como opción funcional: la evicción queda en modo `lazy` (se reintroducirá de verdad en 1.0.2).
+
+### Changed
+- `envelope` v2: `scopeId` sustituye a `conversationId`, `inReplyTo` sustituye a `inReplyToMessageId`.
+- `retention: "keep"` por defecto: la evicción libera memoria, no datos.
+- `_scopes` deja de ser API pública.
+
+### Fixed
+- Recorte por bytes sin romper caracteres multibyte (`truncateToBytes`).
+
 ## [0.11.0] — 2026-12-09
 
 ### Added (núcleo)
@@ -82,154 +169,3 @@ El código de v0.8.3 permanece en el historial de git (análisis en
 ### Security
 - Ver `docs/SECURITY.md`: superficie de red mínima, fail-closed, datos no
   confiables delimitados, secretos fuera de logs/eventos/errores.
-
-## [0.11.0] — 2026-12-09
-
-### Added (núcleo)
-- **Calidad de mensaje `q` (0..255, host-controlled)**: `session.markMessage(messageId, { q })` marca mensajes como malos/ignorados (`q>0`, default `0`). Se conservan en historial/export para auditoría, pero se excluyen del contexto enviado al modelo y de la compactación (no se resumen ni cuentan para el presupuesto; no se sueltan al compactar).
-- **`threadId` opcional por mensaje** (provisto por el consumidor en `send()`, heredado del `replyTo` si aplica): permite separar hilos dentro de la misma sesión. El prompt filtra al hilo activo (+ mensajes legacy sin `threadId`); default sin `threadId` mantiene el comportamiento lineal actual.
-- **Índice de hilos configurable**: `createThreadIndex({ snippetChars, maxEntries })` y opciones de sesión `thread.snippetChars` / `thread.maxIndexEntries` (defaults: 2000 / 500).
-
-### Changed
-- `compactHistory` / auto-compactación: el presupuesto (mensajes/tokens) y el resumen consideran solo mensajes efectivos (`q==0`); los mensajes `q>0` permanecen en historial (auditoría).
-- La recuperación por `replyToMessageId` no reinyecta mensajes marcados `q>0`.
-- Estado de sesión (`state`) valida/persiste `q` y `threadId` (compatibles hacia atrás; `q` ausente = 0).
-
-### Removed (respecto a v0.8.3)
-- Routers léxicos, memoria con embeddings, post-proceso silencioso de salidas, tablas estáticas de modelos, config global, interceptores de matemática en prosa — ver `docs/MIGRATION_FROM_V0.md`.
-
-### Security
-- Ver `docs/SECURITY.md`: superficie de red mínima, fail-closed, datos no confiables delimitados, secretos fuera de logs/eventos/errores.
-
-## [0.9.0] — 2026-12-06
-
-Reconstrucción desde cero siguiendo `guide/instrucciones_agente_libAgentKit_desde_cero_v2.md`.
-El código v0.8.3 permanece en el historial de git (análisis en
-`docs/PASO1_INVENTARIO_PREVIO.md`; migración en `docs/MIGRATION_FROM_V0.md`).
-
-### Added (núcleo)
-- Envelope de resultado **v1** con `status` (`completed/needs_input/failed/cancelled`)
-  separado de `content`: bloques discriminados `text/json/artifact/question`
-  con esquemas validados (§5/§11.3).
-- **Loop acotado** modelo→tool→modelo: límites de rondas/llamadas/bytes,
-  cancelación con `AbortSignal`, errores estructurados al modelo, reintento de
-  red del proveedor (≤2) y de tools solo `idempotent+readOnly`.
-- **Permisos por recurso** con reglas ordenadas `allow/deny/ask`
-  (última-coincidencia-gana, comodines, fail-closed en `ask` sin hook) —
-  patrón Claude Code/OpenCode.
-- **Paralelización segura** de batches de tools `readOnly`; orden de mensajes preservado.
-- **Timeout por tool** (mínimo con el turno).
-- **Hilos de conversación** §11.1: `replyToMessageId`, índice acotado con
-  recuperación de mensajes compactados, referencias foráneas sin fuga, políticas
-  `warn/strict`, resolver externo con `authContext` obligatorio.
-- **Compactación** §11.2: manual y automática (mensajes/tokens estimados),
-  resumen derivado marcado con warning, liberación real de referencias,
-  estadísticas antes/después.
-- **Artefactos** §6/§11.3: descriptor versionado (sha256 real), inline ≤256 KiB,
-  protocolo de partes por eventos con `assembleArtifact` (duplicadas/ausentes/
-  desorden/checksum).
-- **Cambio de proveedor en caliente** §11.4 con re-detección de capacidades y
-  compactación ante encogimiento de contexto.
-- **Capacidades** §7: `supported/unsupported/unknown` con fuente
-  (`host-override > detected > declared`); Ollama vía `/api/tags` con caché TTL.
-- **Anotaciones de tool** estilo MCP (`readOnly/destructive/openWorld`).
-- Export/import de estado versionado (sin bytes de adjuntos, con validación estricta).
-
-### Added (tools opcionales)
-- `calculator` — aritmética exacta BigInt (motor del repo previo, sin interceptores).
-- `run_command` — allowlist fail-closed, sin shell, scrubbing, aprobación/auditoría.
-- `web_search` — interfaz inyectable + guard SSRF con revalidación de redirects.
-- `create_file` — artefactos con validación de JSON.
-- `speech/whisper-local` (STT) y `speech/supertonic-tts` (TTS) — integraciones
-  con los servicios propios de edwinspire.
-- `media/frames` — video → fotogramas acotados + audio → transcripción con STT
-  inyectado; estrategia declarada (`frames`/`frames+stt`); audio sin pista o sin
-  STT se informa explícitamente.
-
-### Added (evaluación)
-- Corpus versionado `eval/core.v1.json` (23 casos, 11 familias, es/en).
-- Runner `scripts/eval.mjs` (runs inmutables, manifiesto, skips con motivo) y
-  comparador `scripts/compare.mjs` (2+ ejecuciones, marca cambios de configuración).
-- Resultados live medidos con qwen3.5:4b y lfm3-omni:2b (ver informe de entrega).
-
-### Added (CLI)
-- `agentkit` (`scripts/cli.mjs`): REPL interactivo + modo one-shot (`--ask`)
-  con selección de proveedor/modelo/tools, **uso de tools verificado por
-  turno**, artefactos guardados en disco (el CLI actúa como consumidor) y
-  **log JSONL** por sesión con analizador (`--analyze`: uso de tools,
-  histograma de warnings, oportunidades de mejora como tools alucinadas).
-
-### Changed
-- Node ≥22; distribución pensada para npm (antes: URL de git).
-
-### Removed (respecto a v0.8.3)
-- Routers léxicos, memoria con embeddings, post-proceso silencioso de salidas,
-  tablas estáticas de modelos, config global, interceptores de matemática en
-  prosa — ver `docs/MIGRATION_FROM_V0.md`.
-
-### Security
-- Ver `docs/SECURITY.md`: superficie de red mínima, fail-closed, datos no
-  confiables delimitados, secretos fuera de logs/eventos/errores.
-
-## [1.0.0] — 2026-12-09
-
-### Removed
-- `threadId` del envelope y del historial (usar `scopeId` + `quoted` efímero).
-- `conversationId` del `buildSessionState` (solo `scopeId` queda).
-- `system` field auto-inyección en envelope (ahora es responsabilidad del host por turno).
-- `limits` field auto-inyección en state.session (re-evaluado con config actual).
-- `policyFingerprint` fuera de `state.session` (ahora viviendo en `state.__runtime`).
-- `onTurnStart` antes del chequeo de profundidad de cola (reordenado en 1.0.1).
-- `sweep: "timer"` opción de ciclo de vida (reemplazada por comportamiento "lazy" por defecto).
-- `INPUT_DUPLICATE_MESSAGE` como código de error lanzable (ahora devuelve `cancelled` + `DUPLICATE_SUPPRESSED`).
-
-### Changed
-- `runtime._scopes` renombrado a `__debug.scopes()` (getter).
-- `maxSessions` y `idleTtlMs` pasan a formar parte de `lifecycle` / `life` object.
-- `retention: "keep"` ahora conserva estado durante evicción TTL/LRU (antes borraba).
-
-### Fixed
-- `truncateToBytes` evita partir caracteres multibyte en el límite de bytes.
-
-## [1.0.1] — 2026-12-10
-
-### Added
-- `onTurnStart` puede devolver `false` (rechaza) o `{ retryAfterMs }` (opcional).
-- `RATE_LIMITED` añadido a `ERROR_CODES` como `{ recoverable: true, source: "session" }`.
-- `session: onTurnStart` se invoca al recibir el mensaje y puede rechazarlo devolviendo `false`.
-- `compactHistory` arrastra `OBJETIVO` y `CLAVES` del resumen anterior; descarta `CRONOLOGÍA`.
-- `carryForward(previousText, maxChars)`: conserva OBJETIVO y CLAVES, descarta CRONOLOGÍA.
-- `list()` lee un solo archivo (el sidecar `_index.json`).
-- `createFileStore({ durableWrites: true })`: fsync de archivo y directorio.
-- `close()` es idempotente, persiste estado pendiente y deja sin handles abiertos.
-- `summaryTruncated` y `summaryRedacted` warnings en envelope.
-- `sessionUsage` y `auditDroppedCount` se restauran al importar estado.
-- `RATE_LIMITED` en `onTurnStart` rejection, `provider.calls.length === 0` en rechazo.
-- `onTurnStart` llamado exactamente una vez por mensaje.
-- `sweep: "timer"` soporte de barrido periódico (setInterval con `.unref()`).
-- `retention: "keep"` conserva estado durante evicción TTL/LRU.
-
-### Changed
-- `runtime._scopes` → `__debug: { scopes: () => scopes, pendingLoads: () => pendingLoads }`.
-- `package.json` y `package-lock.json` a versión **1.0.1**.
-- `README.md`, `docs/CAMPOS_SESION.md`, `docs/ADAPTADORES.md`, `docs/DECISIONS.md` actualizados con los nuevos campos y comportamientos.
-- `docs/handoff-1.0.1-implementacion.md` actualizado con decisiones T1–T24.
-- `retention` documentado en `CAMPOS_SESION.md` §ciclo de vida.
-
-### Fixed
-- `truncateToBytes` evita partir caracteres multibyte en el límite de bytes.
-- `session: audit pruning reports AUDIT_TRUNCATED` en vez de perder entradas en silencio.
-- `compactHistory` con arrastre: el objetivo original sobrevive a tres compactaciones.
-- `carryForward` no arrastra CRONOLOGÍA entre compactaciones.
-- `compactHistory` never drops everything: siempre mantiene al menos el último mensaje bueno.
-- `compactHistory` summary bounded across many compactions con carryForward.
-- `session: sessionUsage y auditDroppedCount sobreviven a export/import` (B14).
-- `session: #effectiveBudget serializa los esquemas una vez por turno` (B15).
-- `runtime.close()` es idempotente y persiste pending scopes (B21).
-- `buildAgentFor` comentario: cada scope recibe su propio agente.
-- `runtime.close()` limpia intervalo de sweep si está activo.
-
-### Fixed (compat 0.11.0 → 1.0.0)
-- `threadId` removido de envelope/historial.
-- `conversationId` removido de state.session.
-- `INPUT_DUPLICATE_MESSAGE` reemplazado por `cancelled` + `DUPLICATE_SUPPRESSED`.

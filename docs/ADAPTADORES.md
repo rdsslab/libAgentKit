@@ -48,13 +48,18 @@ El núcleo de `libAgentKit` es agnóstico de canal. Cada adaptador traduce un ca
 3. Si `deduped=true`, no reenviar efectos secundarios ya aplicados.
 4. Renderizar `envelope.content` al canal.
 5. Si `status=needs_input`, mostrar pregunta/opciones y responder con el mismo `scopeId`.
-6. Si `error.recoverable=true` o `SESSION_BUSY`, ofrecer reintento/backoff.
+6. Si `envelope.error.recoverable=true`, ofrecer reintento/backoff. Ojo: `SESSION_BUSY` y `RATE_LIMITED` **se lanzan**
+   como excepción antes de producirse un envelope (ver paso 7), así que hay que capturarlas alrededor de `send()`.
 7. Revisar `envelope.warnings` y `envelope.status` para warnings conocidos:
-   - `RATE_LIMITED`: **se lanza como error** (no está en `warnings`). Aplicar backoff y reintentar en `hooks.onTurnStart`. El campo `retryAfterMs` no está en el envelope; usar `SESSION_BUSY.details.retryAfterMs` si está disponible.
+   - `RATE_LIMITED`: **se lanza como error** desde `runtime.send()` (no llega en `warnings`). El backoff va en el
+     adaptador, envolviendo la llamada en `try`/`catch`; nunca dentro de `hooks.onTurnStart`, que es justamente quien
+     rechaza el turno. El envelope no tiene `retryAfterMs`: si necesitas una espera explícita, usa
+     `SESSION_BUSY.details.retryAfterMs`.
    - `SUMMARY_REDACTED`: el resumen fue redactado (solo una vez por turno).
    - `AUDIT_TRUNCATED`: se purgaron entradas por límite de auditoría.
    - `DUPLICATE_SUPPRESSED`: el mensaje fue un reintento duplicado sin nuevo trabajo.
-8. Si `envelope.replayable=true`, el mensaje puede reintentarse de forma segura.
+8. `runtime.send()` devuelve `{ envelope, deduped, replayable }`: `replayable=true` significa que el turno se ejecutó
+   entero y puede repetirse sin duplicar efectos; `replayable=false` (dupeo) no tiene nada nuevo que entregar.
 
 ## Ejemplo mínimo
 
@@ -64,19 +69,29 @@ import { createRuntime, createMemoryStore } from "@rdsslab/agentkit";
 const runtime = createRuntime({ provider, store: createMemoryStore() });
 
 export async function onChannelMessage(msg) {
-  const { envelope, deduped, replayable } = await runtime.send({
-    scopeId: `mychan:chat:${msg.chatId}`,
-    messageId: `mychan:${msg.chatId}:${msg.id}`,
-    actorId: `mychan:user:${msg.userId}`,
-    text: msg.text,
-    quoted: msg.replyText ? { text: msg.replyText, from: msg.replyUserId } : undefined,
-  });
+  let result;
+  try {
+    result = await runtime.send({
+      scopeId: `mychan:chat:${msg.chatId}`,
+      messageId: `mychan:${msg.chatId}:${msg.id}`,
+      actorId: `mychan:user:${msg.userId}`,
+      text: msg.text,
+      quoted: msg.replyText ? { text: msg.replyText, from: msg.replyUserId } : undefined,
+    });
+  } catch (err) {
+    // RATE_LIMITED y SESSION_BUSY se lanzan: no hay envelope que inspeccionar.
+    if (err?.code === "RATE_LIMITED" || err?.code === "SESSION_BUSY") {
+      return scheduleRetry(msg, err.details?.retryAfterMs ?? 1000);
+    }
+    throw err;
+  }
+
+  const { envelope, deduped, replayable } = result;
+  // Duplicado: ya se procesó y los efectos secundarios ya se aplicaron en el canal.
   if (deduped) return;
-  if (replayable) {
-  // El mensaje es idempotente: seguro reenviar sin riesgo de efectos secundarios duplicados.
-  // Se puede renderizar directamente o acumular en cola de reintentos.
-}
-return renderEnvelopeToChannel(msg.chatId, envelope);
+  // replayable=false: no hay trabajo nuevo que entregar, no reencolar a ciegas.
+  if (!replayable) return;
+  return renderEnvelopeToChannel(msg.chatId, envelope);
 }
 ```
 
