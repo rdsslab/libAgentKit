@@ -3,7 +3,7 @@
  * discriminated content blocks. The envelope built once per turn is both the
  * value returned to the consumer and the value committed to history (D-02).
  *
- * v2: conversationId -> scopeId, inReplyToMessageId -> inReplyTo.
+ * v2: isolation is scopeId only; inReplyTo replaces the old reply field.
  */
 
 export const ENVELOPE_VERSION = 2;

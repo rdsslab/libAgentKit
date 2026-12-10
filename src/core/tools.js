@@ -1,7 +1,7 @@
 /**
  * Tool registration and validation (paso 2, §9): name → JSON Schema (ajv) →
  * size → authorization, strictly before any handler runs. Handlers receive a
- * minimal context (sessionId, conversationId, messageId, callId, signal,
+ * minimal context (scopeId, sessionId, messageId, callId, signal,
  * policy) — never secrets or history. Unregistered, unauthorized or
  * schema-invalid calls return a bounded structured error to the model and are
  * never executed.

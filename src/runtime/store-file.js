@@ -58,7 +58,7 @@ export function createFileStore({ dir, mode = 0o600 } = {}) {
           const raw = await fs.readFile(file, "utf8");
           const state = JSON.parse(raw);
           out.push({
-            scopeId: state?.session?.conversationId ?? state?.session?.scopeId ?? null,
+            scopeId: state?.session?.scopeId ?? state?.session?.id ?? null,
             updatedAt: state?.updatedAt ?? state?.exportedAt ?? null,
             bytes: st.size,
             file: name,

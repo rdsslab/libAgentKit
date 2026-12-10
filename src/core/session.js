@@ -75,13 +75,13 @@ function formatQuotedForModel(quoted) {
 }
 
 export class AgentSession {
-  constructor({ agent, id = null, scopeId = null, conversationId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null } = {}) {
+  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null } = {}) {
     if (state && history) {
       throw new AgentKitError("STATE_AND_HISTORY", "provide either `state` or `history`, not both (D-10)");
     }
     this.#agent = agent;
     this.#id = id ? assertValidId(id, "session id") : generateId("session");
-    const resolvedScope = scopeId ?? conversationId ?? this.#id;
+    const resolvedScope = scopeId ?? this.#id;
     this.#scopeId = assertValidId(resolvedScope, "scopeId");
     this.#system = typeof system === "string" ? system : null;
     this.#limits = resolveLimits({ ...agent.limits, ...(limits ?? {}) });
@@ -143,7 +143,6 @@ export class AgentSession {
 
   get id() { return this.#id; }
   get scopeId() { return this.#scopeId; }
-  get conversationId() { return this.#scopeId; }
 
   capabilities() {
     return this.#providerOrAgent().capabilities();
@@ -317,7 +316,7 @@ export class AgentSession {
         text: turn.askUser?.text ?? "I need more information to continue.",
         options: turn.askUser?.options ?? null,
         freeText: true,
-        resumeState: { questionId, conversationId: this.#scopeId },
+        resumeState: { questionId, scopeId: this.#scopeId },
       });
       this.#pendingQuestion = { questionId, messageId: envelope.messageId, resumeState: { questionId } };
       this.#emit(EVENT_TYPES.QUESTION_ASKED, { questionId });
@@ -443,7 +442,6 @@ export class AgentSession {
   exportState() {
     return buildSessionState({
       id: this.#id,
-      conversationId: this.#scopeId,
       scopeId: this.#scopeId,
       system: this.#system,
       history: this.#history,
@@ -608,7 +606,6 @@ export class AgentSession {
   #finishTurn({ envelope, startedAt }) {
     this.#emit(EVENT_TYPES.TURN_COMPLETED, {
       scopeId: envelope.scopeId,
-      conversationId: envelope.scopeId,
       messageId: envelope.messageId,
       status: envelope.status,
       durationMs: Date.now() - startedAt,

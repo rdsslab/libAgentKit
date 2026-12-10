@@ -199,7 +199,7 @@ test("runtime: incompatible state version resets cleanly with STATE_INCOMPATIBLE
     version: 1,
     kind: "agentkit.session-state",
     exportedAt: new Date().toISOString(),
-    session: { id: "old", conversationId: "s1", history: [{ messageId: "u0", role: "user", text: "viejo" }] },
+    session: { id: "old", history: [{ messageId: "u0", role: "user", text: "viejo" }] },
   });
   const runtime = createRuntime({ provider, store, hooks: { onEvent: (e) => events.push(e) } });
   const out = await runtime.send({ scopeId: "s1", messageId: "m1", text: "nuevo" });

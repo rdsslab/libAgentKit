@@ -14,15 +14,14 @@ export const STATE_VERSION = 2;
 const VALID_ROLES = new Set(["user", "assistant"]);
 
 /** Build the exportable state of a session. */
-export function buildSessionState({ id, conversationId, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage, scopeId = null, policyFingerprint = null, recentMessageIds = null, auditDroppedCount = 0 }) {
+export function buildSessionState({ id, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage, scopeId = null, policyFingerprint = null, recentMessageIds = null, auditDroppedCount = 0 }) {
   return {
     version: STATE_VERSION,
     kind: STATE_KIND,
     exportedAt: new Date().toISOString(),
     session: {
       id,
-      conversationId,
-      ...(scopeId ?? conversationId ? { scopeId: scopeId ?? conversationId } : {}),
+      ...(typeof scopeId === "string" && scopeId ? { scopeId } : {}),
       ...(system != null ? { system } : {}),
       history: history.map(serializeHistoryEntry),
       ...(summary ? { summary } : {}),
@@ -78,8 +77,7 @@ export function parseSessionState(state) {
   const history = validateHistoryEntries(session.history ?? []);
   return {
     id: session.id,
-    conversationId: typeof session.conversationId === "string" ? session.conversationId : session.id,
-    scopeId: typeof session.scopeId === "string" ? session.scopeId : (typeof session.conversationId === "string" ? session.conversationId : session.id),
+    scopeId: typeof session.scopeId === "string" ? session.scopeId : session.id,
     system: typeof session.system === "string" ? session.system : null,
     history,
     summary: session.summary ?? null,

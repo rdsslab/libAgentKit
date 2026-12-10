@@ -14,14 +14,14 @@ import { createFakeProvider } from "./helpers.js";
 test("file store: saves atomically, uses hash filename, no scopeId in filename", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agentkit-store-"));
   const store = createFileStore({ dir, mode: 0o600 });
-  const state = { version: 1, kind: "agentkit.session-state", session: { id: "s1", conversationId: "wa:+593999999999" } };
+  const state = { version: 1, kind: "agentkit.session-state", session: { id: "s1", scopeId: "wa:+593999999999" } };
   await store.save("wa:+593999999999", state);
   const names = await fs.readdir(dir);
   assert.equal(names.length, 1);
   assert.match(names[0], /^[a-f0-9]{64}\.json$/);
   assert.ok(!names[0].includes("593999999999"));
   const loaded = await store.load("wa:+593999999999");
-  assert.equal(loaded.session.conversationId, "wa:+593999999999");
+  assert.equal(loaded.session.scopeId, "wa:+593999999999");
 });
 
 test("file store: load missing returns null, delete is idempotent", async () => {
@@ -75,6 +75,17 @@ test("runtime: retention: none deletes the persisted state on eviction", async (
   await runtime.send({ scopeId: "A", messageId: "a1", text: "recuerda azul" });
   await runtime.send({ scopeId: "B", messageId: "b1", text: "hola" });
   assert.equal(await store.load("A"), null, "retention=none debe borrar el estado de A");
+});
+
+test("state: conversationId is gone; scopeId falls back to session.id (B9)", async () => {
+  const runtime = createRuntime({ provider: createFakeProvider({ script: [{ text: "ok" }] }) });
+  const session = await runtime.getSession("s1");
+  const state = session.exportState();
+  assert.equal("conversationId" in state.session, false);
+  assert.equal(state.session.scopeId, "s1");
+  const legacy = structuredClone(state);
+  delete legacy.session.scopeId;
+  assert.equal(parseSessionState(legacy).scopeId, state.session.id);
 });
 
 test("runtime: persisted contract carries fingerprint and recent ids without __runtime (B8)", async () => {

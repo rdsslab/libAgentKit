@@ -134,7 +134,7 @@ test("session: image reaches a vision-capable provider", async () => {
 
 test("session: export/import round-trip; state and history are mutually exclusive (D-10)", async () => {
   const { agent } = buildAgent([{ text: "r1", toolCalls: [] }, { text: "r2", toolCalls: [] }]);
-  const session = agent.createSession({ id: "s", conversationId: "conv" });
+  const session = agent.createSession({ id: "s", scopeId: "conv" });
   await session.send({ messageId: "u1", text: "p1" });
   await session.send({ messageId: "u2", text: "p2", replyToMessageId: "u1" });
   const state = session.exportState();
