@@ -41,6 +41,17 @@ El núcleo de `libAgentKit` es agnóstico de canal. Cada adaptador traduce un ca
 - No persistir bytes de adjuntos en estado.
 - Aplicar rate limit por persona en `hooks.onTurnStart({ scopeId, actorId })` (cuotas del núcleo son por sesión).
 
+## Ciclo de vida (`life` / `lifecycle`)
+
+El runtime aplica evicción y retención según la configuración `life` que se pasa a `createRuntime()`. Los campos más importantes para el adaptador son:
+
+- **`retention`** (por defecto `"keep"`): la evicción TTL/LRU solo libera memoria y conserva el estado persistido. Si se pone `"none"`, además borra el estado del store. Esto afecta al tamaño del disco en bots de larga vida.
+- **`sweep`** (`"lazy"` o `"timer"`): `"lazy"` requiere llamar manualmente a `runtime.sweepNow()`. `"timer"` programa un `setInterval` de 60 s con `.unref()`; si se usa, el adaptador debe saber que `runtime.close()` limpia ese intervalo, de modo que el proceso no quede con timers huérfanos.
+- **`maxSessions`** y **`idleTtlMs`**: `maxSessions` limita sesiones concurrentes (se eviccionan por LRU el exceso). `idleTtlMs` (predeterminado 30 min) hace que sesiones inactivas viejas sean eviccionadas durante el barrido.
+- **`close()`**: debe llamarse en `SIGTERM` o apagado para volcar el estado pendiente (`persist`) y limpiar el intervalo de sweep si está activo. Cerrar sin persistir deja los scopes en estado inconsistente.
+
+Estos campos no forman parte del contrato de `envelope`, pero son críticos para el correcto funcionamiento de un bot en producción, especialmente el modo `"timer"` y el `retention`.
+
 ## Flujo recomendado
 
 1. Normalizar update del canal -> `{ scopeId, messageId, text, quoted, actorId, attachments }`.

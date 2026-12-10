@@ -27,11 +27,11 @@ El harness no sabe de chats, grupos, hilos o botones. Solo conoce:
 | `pendingQuestion` | objeto | harness | Pregunta `ask_user` pendiente | Caduca por TTL/ciclo de vida |
 | `toolNames` | string[] | harness | Tools registradas (auditoría/fingerprint) | No autoriza ejecución |
 | `limits` | objeto | host | Límites efectivos | Se reevalúan con config actual |
-| `sessionUsage` | `{turns,toolCalls,wallClockMs}` | harness | Cuotas por sesión | En grupo la cuota es compartida |
+| `sessionUsage` | `{turns,toolCalls,wallClockMs}` | harness | Cuotas por sesión | En grupo la cuota es compartida. **Nota:** `wallClockMs` mide la vida del proceso, no el trabajo acumulado; no se restaura al importar estado antiguo. |
 | `auditDroppedCount` | number | harness | `q>0` purgados por tope | Auditoría parcial por límite |
 | `updatedAt` | ISO-8601 | harness (runtime) | Base para TTL/LRU | — |
 
-Sidecar `state.__runtime` (lo escribe el runtime al persistir): `recentMessageIds` (string[] ≤256, dedupe persistente) y `policyFingerprint` (sha256 de la configuración). Si al cargar el fingerprint no coincide, el estado se descarta (`SESSION_RESET`); si la versión del estado no es 2, se descarta con warning `STATE_INCOMPATIBLE`.
+Campos del runtime dentro de `state.session` (los escribe el runtime al persistir): `policyFingerprint` (sha256 de la configuración estructural: `promptVersion`, provider, modelo y nombres de tools; si no coincide al cargar, el estado se descarta con `SESSION_RESET`) y `recentMessageIds` (`string[]` ≤256, dedupe que sobrevive al reinicio). **No existe `state.__runtime`**: se eliminó en 1.0.1 y el runtime ya no lo lee.
 
 ## Entry (historial)
 
@@ -84,3 +84,36 @@ Campos eliminados en 1.0 del historial y del envelope: `replyToMessageId` y `thr
 - `SUMMARY_STALE_NOT_INJECTED` (warning): resumen invalidado por redacción y no inyectado.
 - `CONTEXT_TRUNCATED_SUSPECTED` (warning): prompt cerca del `num_ctx`.
 - `QUOTED_UNRESOLVED` (warning): cita recibida pero no usable.
+
+## Ciclo de vida (`life` / `lifecycle`)
+
+El runtime aplica evicción y retención según la configuración `life` (o `lifecycle`) que se pasa a `createRuntime()`. Las opciones son:
+
+| Campo | Tipo | Por defecto | Comportamiento |
+|------|------|-------------|----------------|
+| `retention` | `"keep"` \| `"none"` | `"keep"` | `"keep"`: la evicción TTL/LRU solo libera memoria, conserva el estado persistido. `"none"`: además borra el estado persistido del store. |
+| `sweep` | `"lazy"` \| `"timer"` | `"lazy"` | `"lazy"`: barrido bajo petición mediante `sweepNow()`. `"timer"`: programa un `setInterval` de 60 s con `.unref()` para barrido periódico. Quien configure `"timer"` debe asegurar que `close()` limpia el intervalo (ver `close()`). |
+| `maxSessions` | número entero > 0 | `200` | Máximo de sesiones concurrentes. Cuando se supera, el barrido LRU evicce las sesiones menos recientes. |
+| `idleTtlMs` | número entero ≥ 0 | `30 * 60_000` (30 min) | Si es finito y > 0, las sesiones inactivas más viejas que este intervalo son eviccionadas por TTL durante el barrido. |
+| `durableWrites` | `boolean` | `false` | Si es `true`, `atomicWrite` hace fsync del archivo y del directorio antes del `rename`, para sobrevivir a cortes de energía. Por defecto (falso) es atómico solo ante crashes del proceso. |
+
+### `close()` — cierre de runtime
+
+`runtime.close({ timeoutMs })` es idempotente y realiza las siguientes acciones:
+
+1. Llama a `clearInterval(sweepTimer)` si hay un intervalo activo (solo en modo `"timer"`).
+2. Fija `closed = true` para que `runtime.send()` lance `INPUT_INVALID: "runtime is closed"`.
+3. Persiste el estado pendiente de todos los scopes (`promise.tail` en raza con `timeoutMs`).
+4. Limpia `scopes.clear()` al finalizar.
+5. Es seguro llamar `close()` varias veces sin excepción.
+
+**Importante para adaptadores**: ante `SIGTERM` o intención de apagado, el adaptador debe llamar a `runtime.close()` para volcar el estado pendiente antes de que el proceso termine. Cerrar sin persistir deja los scopes en estado inconsistente.
+
+### `__debug` — solo para depuración
+
+| Campo | Descripción |
+|------|-------------|
+| `__debug.scopes()` | Devuelve el `Map` completo de scopes (solo uso desarrollo/debug). |
+| `__debug.pendingLoads()` | Devuelve el `Map` de cargas pendientes. |
+
+Estos campos **no forman parte del contrato público** y pueden cambiar entre versiones.
