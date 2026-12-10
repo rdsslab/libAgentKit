@@ -231,57 +231,39 @@ export function createRuntime({
     }
   }
 
+  /**
+   * Barrido de TTL + LRU. En modo `"lazy"` corre al inicio de cada turno; en modo
+   * `"timer"` además se reprograma cada minuto. La evicción es la misma en ambos
+   * casos, así que se escribe una sola vez.
+   */
   async function sweep() {
-    if (life.sweep === "lazy") {
-      const now = Date.now();
-      // TTL eviction
-      if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
+    const mode = life.sweep;
+    if (mode !== "lazy" && mode !== "timer") return; // modo desconocido: no se barre
+
+    const now = Date.now();
+    if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
+      for (const [scopeId, entry] of scopes) {
+        if (entry.depth > 0) continue;
+        if (now - entry.updatedAt > life.idleTtlMs) {
+          await evict(scopeId, "ttl");
+        }
+      }
+    }
+    if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
+      while (scopes.size > life.maxSessions) {
+        let oldestId = null;
+        let oldestAt = Infinity;
         for (const [scopeId, entry] of scopes) {
           if (entry.depth > 0) continue;
-          if (now - entry.updatedAt > life.idleTtlMs) {
-            await evict(scopeId, "ttl");
-          }
+          if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
         }
+        if (!oldestId) break;
+        await evict(oldestId, "lru");
       }
-      // LRU eviction
-      if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
-        while (scopes.size > life.maxSessions) {
-          let oldestId = null;
-          let oldestAt = Infinity;
-          for (const [scopeId, entry] of scopes) {
-            if (entry.depth > 0) continue;
-            if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
-          }
-          if (!oldestId) break;
-          await evict(oldestId, "lru");
-        }
-      }
-    } else if (life.sweep === "timer") {
-      // Timer-based sweep: run TTL+LRU once, then schedule next sweep
-      const now = Date.now();
-      // TTL eviction
-      if (Number.isFinite(life.idleTtlMs) && life.idleTtlMs > 0) {
-        for (const [scopeId, entry] of scopes) {
-          if (entry.depth > 0) continue;
-          if (now - entry.updatedAt > life.idleTtlMs) {
-            await evict(scopeId, "ttl");
-          }
-        }
-      }
-      // LRU eviction
-      if (Number.isFinite(life.maxSessions) && life.maxSessions > 0) {
-        while (scopes.size > life.maxSessions) {
-          let oldestId = null;
-          let oldestAt = Infinity;
-          for (const [scopeId, entry] of scopes) {
-            if (entry.depth > 0) continue;
-            if (entry.updatedAt < oldestAt) { oldestAt = entry.updatedAt; oldestId = scopeId; }
-          }
-          if (!oldestId) break;
-          await evict(oldestId, "lru");
-        }
-      }
-      // Schedule next sweep with unref to not keep process alive
+    }
+
+    if (mode === "timer") {
+      // `unref()`: el intervalo no debe mantener vivo el proceso por sí solo.
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = setInterval(sweep, 60_000 /* 1 min */).unref();
     }
