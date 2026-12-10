@@ -1,0 +1,100 @@
+From 9a0f0cfd7658c154dbfe3260c7c25625ae2254e7 Mon Sep 17 00:00:00 2001
+From: revisor <revisor@local>
+Date: Thu, 10 Dec 2026 20:44:45 +0000
+Subject: [PATCH 4/5] fix(eval): semantica coherente del gate cuando cambia la
+ configuracion
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Decia NO CONCLUYENTE y a la vez fallaba por regresiones: ahora distingue los agregados (no comparables si cambia el denominador o el entorno) de las regresiones por caso (siempre validas en la interseccion), y --strict convierte la diferencia de configuracion en fallo. Verificado contra la baseline commiteada de qwen3.5: un modelo distinto con otra config da «agregados no comparables» + regresiones por caso, sin mezclar ambas cosas.
+---
+ docs/revision-r3.md        | 9 ++++++---
+ eval/README.md             | 8 ++++++--
+ scripts/compare.mjs        | 9 +++++----
+ tests/eval.harness.test.js | 1 +
+ 4 files changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/docs/revision-r3.md b/docs/revision-r3.md
+index 4506121..1668e9c 100644
+--- a/docs/revision-r3.md
++++ b/docs/revision-r3.md
+@@ -47,9 +47,12 @@ cualquier corrida hecha con SearXNG encendido contra la baseline de `qwen3.5`.
+ 
+ **Arreglado**: `metrics.json` y la baseline declaran `environment` (ffmpeg,
+ searxng, stt, tts, vision) y `executed` (ids). El gate compara primero la
+-configuración y, si difiere, responde *NO CONCLUYENTE* en vez de inventar
+-regresiones (`--strict` para forzar el fallo). El reporte de matriz avisa cuando
+-los modelos ejecutaron distinto número de casos y deja de rankear por `passRate`.
++configuración y, si difiere, deja de comparar los **agregados** (`passRate` y
++`p95`) y lo dice: «agregados no comparables». Las regresiones **por caso** de la
++intersección sí cuentan, porque miden el mismo id con la misma expectativa; y
++`--strict` convierte la diferencia de configuración en fallo para CI. El reporte
++de matriz avisa cuando los modelos ejecutaron distinto número de casos y deja de
++rankear por `passRate`.
+ 
+ ### 2.2 El `p95` de todas las baselines es el timeout
+ 
+diff --git a/eval/README.md b/eval/README.md
+index c4a097f..ad7e7c6 100644
+--- a/eval/README.md
++++ b/eval/README.md
+@@ -102,10 +102,14 @@ cosas la invalidan, y el arnés las declara en vez de esconderlas:
+ 
+ | Qué cambia | Se guarda en | Qué hace el gate |
+ |---|---|---|
+-| El conjunto de casos ejecutados (p. ej. SearXNG apagado → `live.web.cite.es` se omite) | `executed`, `skipped[]` | **NO CONCLUYENTE** |
+-| El entorno (ffmpeg, SearXNG, STT, TTS, visión del modelo) | `environment` | **NO CONCLUYENTE** |
++| El conjunto de casos ejecutados (p. ej. SearXNG apagado → `live.web.cite.es` se omite) | `executed`, `skipped[]` | no se comparan `passRate` ni `p95` |
++| El entorno (ffmpeg, SearXNG, STT, TTS, visión del modelo) | `environment` | no se comparan `passRate` ni `p95` |
+ | El `repeat` (varianza del modelo) | `harness.repeat`, `noisy` | aviso; `--require-same-repeat` falla |
+ 
++El gate lo imprime como «agregados no comparables». Las regresiones **por caso**
++de la intersección sí cuentan siempre (mismo id, misma expectativa): un caso que
++pasaba y ahora falla es un dato duro aunque el denominador haya cambiado.
++
+ `--strict` convierte «no concluyente» en fallo (para CI), y `--fail-on-signals`
+ hace bloqueantes los códigos de warning nuevos (`TOOL_LIMIT_ROUNDS`,
+ `EMPTY_RESPONSE`, `TURN_TIMEOUT`…).
+diff --git a/scripts/compare.mjs b/scripts/compare.mjs
+index da1960d..840b07a 100644
+--- a/scripts/compare.mjs
++++ b/scripts/compare.mjs
+@@ -235,9 +235,10 @@ if (values["fail-on-regression"]) {
+ 
+   if (incompatibilities.length > 0) {
+     gateLines.push("");
+-    gateLines.push(`> **Gate no concluyente**: ${incompatibilities.join("; ")}.`);
+-    gateLines.push("> Un delta así no se atribuye al harness ni al modelo (§11.6). Vuelve a correr con el mismo");
+-    gateLines.push("> entorno y el mismo `repeat`, o fija una baseline nueva a propósito.");
++    gateLines.push(`> **Agregados no comparables**: ${incompatibilities.join("; ")}.`);
++    gateLines.push("> `passRate` y `p95` no se comparan en esta corrida: el denominador o la latencia de partida cambiaron.");
++    gateLines.push("> Las regresiones por caso de la intersección sí cuentan (mismo id, misma expectativa), salvo que el");
++    gateLines.push("> entorno que cambió sea justo el que ese caso necesita. Para CI que exija configuración idéntica: `--strict`.");
+   }
+ 
+   const failures = [];
+@@ -249,7 +250,7 @@ if (values["fail-on-regression"]) {
+   if (values["fail-on-signals"] && newSignals.length > 0) failures.push(`${newSignals.length} señal(es) nueva(s)`);
+ 
+   const verdict = failures.length === 0
+-    ? (incompatibilities.length > 0 ? "**Gate: NO CONCLUYENTE** (configuración distinta)." : "**Gate: OK** (sin regresiones).")
++    ? (incompatibilities.length > 0 ? "**Gate: NO CONCLUYENTE** (agregados no comparables, sin regresiones por caso)." : "**Gate: OK** (sin regresiones).")
+     : `**Gate: FALLA** — ${failures.join("; ")}.`;
+   gateLines.push("", verdict);
+ 
+diff --git a/tests/eval.harness.test.js b/tests/eval.harness.test.js
+index 348b8a3..7b3c67e 100644
+--- a/tests/eval.harness.test.js
++++ b/tests/eval.harness.test.js
+@@ -156,6 +156,7 @@ test("gate: conjunto ejecutado distinto se declara NO CONCLUYENTE; --strict sí
+   assert.equal(lenient.status, 0, "una configuración distinta no debe inventar regresiones");
+   assert.match(lenient.stdout, /NO CONCLUYENTE/);
+   assert.match(lenient.stdout, /conjunto ejecutado distinto/);
++  assert.match(lenient.stdout, /Agregados no comparables/);
+   assert.match(lenient.stdout, /entorno distinto/);
+ 
+   const strict = await node([COMPARE, runDir, "--fail-on-regression", baselinePath, "--strict", "--stdout"], { timeout: 60_000 });
+-- 
+2.47.3
+

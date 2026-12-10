@@ -1,0 +1,9 @@
+3c3e2753ebd6a9647ecf3859f1d8ef9851841e203ab9ddb23db2baa6123105f9  1-parches/0001-fix-eval-vision-por-capacidades-timeouts-fuera-del-p.patch
+d9784941f06faa1f151fc08737cb3864992be1104d35f40cbdf497cb04c22602  1-parches/0002-docs-revision-de-la-corrida-real-y-reglas-de-compara.patch
+e2c8f3c377261bdf87713974efe70cbe0c23400c4be3a9e892e3acb21681e6da  1-parches/0003-chore-release-1.0.10-solo-arnes-de-evaluacion.patch
+81f91c4f25e13296315921475a6c8bc781820c246ef01596a72bd08cc2a29dd9  1-parches/0004-fix-eval-semantica-coherente-del-gate-cuando-cambia-.patch
+2eb896647a725b02cc0dab7c5c6cdad47ef18457d4acd51b08f21e15a7769777  1-parches/0005-fix-eval-la-matriz-no-rankea-por-passRate-si-los-den.patch
+c116ed78c747ee001a7e7ab17fe96290828b45a2170cc261b36639fc91304210  apply.sh
+b2757935cc52fc8cbd45c7d38c83fb3a0038506628b0b86f2d93f7995932d45c  run-tests.sh
+b1a42b23783a223096fcf871150bc00475edca24a0ccf1d366ac8a7ea245ad71  GUIA-AGENTE.md
+73d2ece379c47e667ace6a0cf390ccf60e93943a2fd610092322e30287a8f3b7  LEEME.md
