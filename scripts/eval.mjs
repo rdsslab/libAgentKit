@@ -49,7 +49,43 @@ function hasRequirement(requirement) {
     case "stt": return Boolean(process.env.AGENTKIT_WHISPER_URL);
     case "tts": return Boolean(process.env.AGENTKIT_SUPERTONIC_URL);
     case "ollama": return true; // el proveedor ya comprueba disponibilidad antes de correr
+    // `vision` NO se resuelve aquí: depende del modelo, no del entorno. Se
+    // comprueba después de crear el proveedor (ver resolveVisionCapability).
     default: return true;
+  }
+}
+
+/** Requisitos que dependen del ENTORNO y se comprueban antes de crear el proveedor. */
+const ENV_REQUIREMENTS = new Set(["ffmpeg", "searxng", "stt", "tts", "ollama"]);
+
+/** Requisitos que dependen del MODELO (capacidades detectadas). */
+const MODEL_REQUIREMENTS = new Set(["vision"]);
+
+/**
+ * ¿Sabe ver imágenes el modelo de esta corrida? Se pregunta al proveedor
+ * (detección de /api/tags + /api/show) una sola vez.
+ *
+ * Antes esto no existía: `requires: ["vision"]` caía en el `default` de
+ * hasRequirement y devolvía true, así que los casos de visión corrían en
+ * modelos que no ven y se anotaban como fallos «reales» del modelo.
+ * "unknown" se ejecuta: no saberlo no es motivo para omitir.
+ */
+async function resolveVisionCapability({ provider, createProvider }) {
+  if (provider === "scripted") return "supported"; // el provider falso sirve imágenes
+  // Las capacidades del proveedor son `{ value, source }` (no cadenas): hay que
+  // desenvolverlas o todas las comparaciones con "unsupported" son falsas.
+  const unwrap = (capabilities) => {
+    const vision = capabilities?.vision;
+    if (vision && typeof vision === "object") return vision.value ?? "unknown";
+    return typeof vision === "string" ? vision : "unknown";
+  };
+  try {
+    const instance = createProvider([]);
+    if (typeof instance?.refreshCapabilities === "function") return unwrap(await instance.refreshCapabilities());
+    if (typeof instance?.capabilities === "function") return unwrap(instance.capabilities());
+    return "unknown";
+  } catch {
+    return "unknown";
   }
 }
 
@@ -170,10 +206,12 @@ function emptyMetrics() {
     toolOk: 0,
     toolErrors: [],
     structuredErrors: 0,
+    timeouts: 0,
+    components: {},
     tokens: { input: 0, output: 0, reportedBy: null },
     warnings: [],
     events: {},
-    latency: { turnMs: [], toolMs: [] },
+    latency: { turnMs: [], timeoutMs: [], toolMs: [] },
   };
 }
 
@@ -214,9 +252,28 @@ function compactToolCalls(envelope) {
   }));
 }
 
-function accumulateMetrics(metrics, envelope, turnMs) {
+/**
+ * ¿El turno terminó por timeout del contrato? Los tiempos de timeout NO se
+ * mezclan con los de generación: si un caso muere a los 300 s, ese número es el
+ * límite que pusimos nosotros, no la latencia del modelo. Mezclarlos dejaba
+ * p95 ≈ timeout en todas las baselines, que es lo que pasó en la primera
+ * corrida con modelos reales (300509 ms de p95 en 3 de 4 modelos).
+ */
+function isTimeoutTurn(envelope, error) {
+  const codes = (envelope?.warnings ?? []).map((w) => w.code);
+  if (codes.includes("TURN_TIMEOUT")) return true;
+  const errorCode = error instanceof AgentKitError ? error.code : null;
+  return errorCode === "TURN_TIMEOUT" || errorCode === "PROVIDER_TIMEOUT";
+}
+
+function accumulateMetrics(metrics, envelope, turnMs, { timedOut = false } = {}) {
   metrics.turns += 1;
-  metrics.latency.turnMs.push(turnMs);
+  if (timedOut) {
+    metrics.timeouts += 1;
+    metrics.latency.timeoutMs.push(turnMs);
+  } else {
+    metrics.latency.turnMs.push(turnMs);
+  }
   if (!envelope) return;
   const usage = envelope.usage ?? null;
   if (usage) {
@@ -261,7 +318,12 @@ function sumMetrics(list) {
     for (const [code, count] of Object.entries(metrics.events ?? {})) {
       out.events[code] = (out.events[code] ?? 0) + count;
     }
+    out.timeouts += metrics.timeouts ?? 0;
+    for (const [component, count] of Object.entries(metrics.components ?? {})) {
+      out.components[component] = (out.components[component] ?? 0) + count;
+    }
     out.latency.turnMs.push(...metrics.latency.turnMs);
+    out.latency.timeoutMs.push(...(metrics.latency.timeoutMs ?? []));
     out.latency.toolMs.push(...metrics.latency.toolMs);
   }
   return out;
@@ -276,15 +338,20 @@ function summarizeMetrics(metrics) {
     toolOk: metrics.toolOk,
     toolErrors: metrics.toolErrors,
     structuredErrors: metrics.structuredErrors ?? 0,
+    timeouts: metrics.timeouts ?? 0,
+    components: { ...(metrics.components ?? {}) },
     tokens: { ...metrics.tokens },
     warnings: metrics.warnings,
     events: { ...metrics.events },
     latency: {
+      // latencias de generación REAL (sin turnos cortados por timeout)…
       totalMs: metrics.latency.turnMs.reduce((a, b) => a + b, 0),
       p50TurnMs: percentile(metrics.latency.turnMs, 50),
       p95TurnMs: percentile(metrics.latency.turnMs, 95),
       p50ToolMs: percentile(metrics.latency.toolMs, 50),
       p95ToolMs: percentile(metrics.latency.toolMs, 95),
+      // …y aparte cuántos turnos murieron por timeout y cuánto esperamos.
+      timeoutsMs: metrics.latency.timeoutMs.reduce((a, b) => a + b, 0),
     },
   };
 }
@@ -422,10 +489,19 @@ async function runCase(casen, { createProvider, model }) {
       context.lastUserPromptText = userTexts.at(-1) ?? "";
       context.lastPromptAllText = lastCall.messages.map((m) => m.text ?? "").join("\n");
     }
-    if (envelope) accumulateMetrics(metrics, envelope, Date.now() - turnStarted);
+    const timedOut = isTimeoutTurn(envelope, error);
+    if (envelope || timedOut) accumulateMetrics(metrics, envelope, Date.now() - turnStarted, { timedOut });
     const failures = error
       ? [`turn ${index + 1} threw: ${error instanceof AgentKitError ? `${error.code}: ${error.message}` : String(error?.message ?? error)}`]
       : evaluateExpectations(envelope, turn.expect ?? {}, context);
+    // Atribución por componente: un fallo de `transcriptMatches` es de la pata de
+    // transcripción (whisper), no de la respuesta del modelo. Sin esto, un fallo
+    // de STT se lee como fallo del modelo en toda la matriz.
+    for (const failure of failures) {
+      const component = /^transcript/.test(failure) ? "stt" : /^toolCalls|^noToolCalls|^jsonErrorBlocks/.test(failure) ? "tools" : "chat";
+      metrics.components ??= {};
+      metrics.components[component] = (metrics.components[component] ?? 0) + 1;
+    }
     // Log detallado: se guarda lo que se ENVIÓ (prompt del turno, adjuntos) y lo
     // que el modelo DEVOLVIÓ (respuesta completa, llamadas a herramientas), para
     // poder auditar la corrida después sin volver a gastar CPU.
@@ -510,7 +586,7 @@ function writeMetrics(runDir, { corpus, provider, model, digest, harness, record
   const byFamily = {};
   for (const record of records) {
     const family = record.family ?? "unknown";
-    byFamily[family] ??= { cases: 0, pass: 0, fail: 0, tokens: { input: 0, output: 0 }, toolCalls: 0, toolOk: 0, durations: [] };
+    byFamily[family] ??= { cases: 0, pass: 0, fail: 0, tokens: { input: 0, output: 0 }, toolCalls: 0, toolOk: 0, timeouts: 0, durations: [], timedOutDurations: [] };
     const bucket = byFamily[family];
     bucket.cases += 1;
     bucket[record.ok ? "pass" : "fail"] += 1;
@@ -518,15 +594,24 @@ function writeMetrics(runDir, { corpus, provider, model, digest, harness, record
     bucket.tokens.output += record.metrics?.tokens?.output ?? 0;
     bucket.toolCalls += record.metrics?.toolCalls ?? 0;
     bucket.toolOk += record.metrics?.toolOk ?? 0;
-    bucket.durations.push(record.durationMs ?? 0);
+    bucket.timeouts = (bucket.timeouts ?? 0) + (record.metrics?.timeouts ?? 0);
+    // Un caso cortado por timeout mide NUESTRO límite, no la latencia del
+    // modelo: entra en `timeouts`, no en los percentiles.
+    if ((record.metrics?.timeouts ?? 0) === 0) bucket.durations.push(record.durationMs ?? 0);
+    else bucket.timedOutDurations.push(record.durationMs ?? 0);
   }
   for (const bucket of Object.values(byFamily)) {
     bucket.passRate = bucket.cases === 0 ? null : Number((bucket.pass / bucket.cases).toFixed(4));
     bucket.p50Ms = percentile(bucket.durations, 50);
     bucket.p95Ms = percentile(bucket.durations, 95);
+    bucket.p95WithTimeoutsMs = percentile([...bucket.durations, ...bucket.timedOutDurations], 95);
     delete bucket.durations;
+    delete bucket.timedOutDurations;
   }
-  const durations = records.map((r) => r.durationMs ?? 0);
+  // Igual a nivel de corrida: los casos con timeout no contaminan p50/p95.
+  const timedOutRecords = records.filter((r) => (r.metrics?.timeouts ?? 0) > 0);
+  const durations = records.filter((r) => (r.metrics?.timeouts ?? 0) === 0).map((r) => r.durationMs ?? 0);
+  const durationsWithTimeouts = records.map((r) => r.durationMs ?? 0);
   const tokens = records.reduce((acc, r) => ({
     input: acc.input + (r.metrics?.tokens?.input ?? 0),
     output: acc.output + (r.metrics?.tokens?.output ?? 0),
@@ -541,14 +626,25 @@ function writeMetrics(runDir, { corpus, provider, model, digest, harness, record
     harness,
     runner: { suite: corpus.name, corpusVersion: corpus.version },
     provider: { id: provider, model, ...(digest ? { digest } : {}) },
+    // Qué había disponible cuando se corrió: sin esto, dos corridas del mismo
+    // modelo y corpus no son comparables si una tenía SearXNG/STT y la otra no.
+    environment: harness.environment ?? null,
+    executed: records.map((r) => r.id),
+    skippedReasons: skipped,
     totals: {
+      // `cases` son los EJECUTADOS: el denominador de passRate. Dos corridas con
+      // distinto `cases` no son comparables por passRate (pasó con las baselines
+      // de core.v2: 9 casos con SearXNG apagado, 11 con él encendido).
       cases: records.length,
       pass: records.filter((r) => r.ok).length,
       fail: records.filter((r) => !r.ok).length,
       skipped: skipped.length,
       passRate: records.length === 0 ? null : Number((records.filter((r) => r.ok).length / records.length).toFixed(4)),
+      timeouts: records.reduce((a, r) => a + (r.metrics?.timeouts ?? 0), 0),
+      timedOutCases: timedOutRecords.length,
       p50Ms: percentile(durations, 50),
       p95Ms: percentile(durations, 95),
+      p95WithTimeoutsMs: percentile(durationsWithTimeouts, 95),
       tokens,
       toolCalls,
       toolOk,
@@ -749,10 +845,13 @@ async function main() {
   const skipped = cases
     .filter((c) => !candidates.includes(c))
     .map((c) => ({ id: c.id, reason: `case mode is "${c.mode}", runner provider is ${values.provider}` }));
-  // `requires` declarado en el corpus: se comprueba y se omite CON motivo.
-  const runnable = [];
+  // `requires` declarado en el corpus, en dos fases: primero lo que depende del
+  // ENTORNO (ffmpeg, SearXNG, STT, TTS) y, una vez creado el proveedor, lo que
+  // depende del MODELO (vision). Un caso que no se puede correr se omite con
+  // motivo; nunca se cuenta como fallo del modelo.
+  let runnable = [];
   for (const casen of candidates) {
-    const missing = (casen.requires ?? []).filter((requirement) => !hasRequirement(requirement));
+    const missing = (casen.requires ?? []).filter((requirement) => ENV_REQUIREMENTS.has(requirement) && !hasRequirement(requirement));
     if (missing.length > 0) {
       skipped.push({ id: casen.id, reason: `missing requirement(s): ${missing.join(", ")}` });
       continue;
@@ -762,6 +861,7 @@ async function main() {
 
   let createProvider;
   let digest = null;
+  let modelCapabilities = null;
   if (values.provider === "scripted") {
     // A FRESH scripted provider per case: each case owns its script.
     createProvider = (flatScript) => createScriptedProvider({ script: flatScript, model: values.model });
@@ -780,6 +880,25 @@ async function main() {
   } else {
     throw new Error(`unknown provider "${values.provider}" (use scripted | ollama)`);
   }
+
+  // Fase 2 de `requires`: capacidades del modelo. Casos que piden visión en un
+  // modelo que no ve se OMITEN con motivo (antes se anotaban como fallos).
+  modelCapabilities = { vision: await resolveVisionCapability({ provider: values.provider, createProvider }) };
+  const missingVision = modelCapabilities.vision === "unsupported";
+  if (missingVision) {
+    for (const casen of runnable.filter((c) => (c.requires ?? []).some((r) => MODEL_REQUIREMENTS.has(r)))) {
+      skipped.push({ id: casen.id, reason: "model has no vision support (capabilities.vision=unsupported)" });
+    }
+    runnable = runnable.filter((casen) => !(casen.requires ?? []).some((r) => MODEL_REQUIREMENTS.has(r)));
+  }
+
+  const environment = {
+    ffmpeg: FFMPEG_AVAILABLE,
+    searxng: Boolean(SEARXNG_URL),
+    stt: Boolean(process.env.AGENTKIT_WHISPER_URL),
+    tts: Boolean(process.env.AGENTKIT_SUPERTONIC_URL),
+    vision: modelCapabilities.vision,
+  };
 
   const { runId, runDir } = createRunDirectory({ output: values.output, provider: values.provider, modelSlug: slugify(values.model) });
   const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
@@ -831,6 +950,9 @@ async function main() {
     tools: [...new Set(runnable.flatMap((c) => c.tools ?? []))].sort(),
     limits: runnable.reduce((acc, c) => ({ ...acc, ...(c.limits ?? {}) }), {}),
     searxng: Boolean(SEARXNG_URL),
+    // Bloque de comparabilidad: si cambia, dos corridas del mismo modelo no se
+    // pueden comparar por passRate sin más (el denominador cambia).
+    environment,
   };
   const manifest = {
     kind: "agentkit.eval-run",

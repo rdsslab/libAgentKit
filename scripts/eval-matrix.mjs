@@ -230,12 +230,14 @@ lines.push(`- Generado: ${new Date().toISOString()} · matrix ${matrixId}`);
 lines.push("");
 lines.push("## Totales por modelo");
 lines.push("");
-lines.push("| Modelo | Estado | pass | fail | skip | passRate | p50 | p95 | tokens in/out | toolErrorRate |");
-lines.push("|---|---|---|---|---|---|---|---|---|---|");
+lines.push("| Modelo | Estado | casos | pass | fail | skip | passRate | p50 | p95 | timeouts | tokens in/out | toolErrorRate |");
+lines.push("|---|---|---|---|---|---|---|---|---|---|---|---|");
 for (const entry of results) {
   const t = entry.totals;
-  lines.push(`| ${entry.model} | ${entry.status} | ${t?.pass ?? "-"} | ${t?.fail ?? "-"} | ${t?.skipped ?? "-"} | ${t?.passRate != null ? (t.passRate * 100).toFixed(1) + "%" : "-"} | ${t?.p50Ms ?? "-"} ms | ${t?.p95Ms ?? "-"} ms | ${t ? `${t.tokens.input}/${t.tokens.output}` : "-"} | ${t?.toolErrorRate != null ? (t.toolErrorRate * 100).toFixed(1) + "%" : "-"} |`);
+  lines.push(`| ${entry.model} | ${entry.status} | ${t?.cases ?? "-"} | ${t?.pass ?? "-"} | ${t?.fail ?? "-"} | ${t?.skipped ?? "-"} | ${t?.passRate != null ? (t.passRate * 100).toFixed(1) + "%" : "-"} | ${t?.p50Ms ?? "-"} ms | ${t?.p95Ms ?? "-"} ms | ${t?.timeouts ?? "-"} | ${t ? `${t.tokens.input}/${t.tokens.output}` : "-"} | ${t?.toolErrorRate != null ? (t.toolErrorRate * 100).toFixed(1) + "%" : "-"} |`);
 }
+lines.push("");
+lines.push("`p95` excluye los casos cortados por timeout (van en su propia columna): un timeout mide nuestro límite, no la latencia del modelo.");
 lines.push("");
 lines.push("## Caso por caso");
 lines.push("");
@@ -254,6 +256,12 @@ lines.push("");
 lines.push("## Lectura");
 lines.push("");
 const ranked = results.filter((e) => e.totals).sort((a, b) => (b.totals.passRate ?? 0) - (a.totals.passRate ?? 0));
+// El passRate solo es comparable si todos ejecutaron el mismo número de casos:
+// con 9 casos (SearXNG apagado) y 11 (encendido) el ranking es ficción.
+const executedCounts = [...new Set(ranked.map((e) => e.totals.cases ?? 0))];
+if (executedCounts.length > 1) {
+  lines.push(`- **passRate no comparable entre modelos**: ejecutaron ${executedCounts.join(" o ")} casos según el entorno (faltan SearXNG/STT/ffmpeg o el modelo no soporta visión). Compara caso a caso, no el total.`);
+}
 if (ranked.length > 0) {
   lines.push(`- Mejor passRate: **${ranked[0].model}** (${((ranked[0].totals.passRate ?? 0) * 100).toFixed(1)}%).`);
   const cheapest = [...ranked].sort((a, b) => (a.totals.tokens?.input ?? 0) - (b.totals.tokens?.input ?? 0))[0];

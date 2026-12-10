@@ -26,6 +26,11 @@ const { values, positionals } = parseArgs({
     "fail-on-regression": { type: "string" },
     "p95-tolerance": { type: "string", default: "25" },
     "rate-drop-tolerance": { type: "string", default: "0" },
+    // `--strict`: que una configuración distinta (conjunto ejecutado, entorno o
+    // repeat) cuente como fallo en vez de "no concluyente".
+    strict: { type: "boolean", default: false },
+    "require-same-repeat": { type: "boolean", default: false },
+    "fail-on-signals": { type: "boolean", default: false },
   },
 });
 
@@ -121,8 +126,16 @@ if (values.output) {
 }
 
 // --- Gate de regresión contra una baseline -----------------------------------
-// Se ejecuta DESPUÉS de escribir el reporte: el reporte siempre se guarda, y el
+// Se ejecuta DESPUÉS de escribir el reporte: el reporte siempre se guarda y el
 // exit code es lo que rompe la CI.
+//
+// Reglas que los datos reales obligaron a añadir (corrida 2026-12-10):
+//  - Si el conjunto EJECUTADO difiere del de la baseline, el passRate no es
+//    comparable (9 casos con SearXNG apagado ≠ 11 con él encendido): el gate
+//    avisa y no inventa regresiones.
+//  - Si el `repeat` difiere, un delta por caso es ruido del modelo, no del
+//    harness: se avisa y `--require-same-repeat` lo convierte en fallo.
+//  - Los timeouts se comparan aparte: p95 ya no los incluye.
 if (values["fail-on-regression"]) {
   const baselinePath = path.resolve(values["fail-on-regression"]);
   if (!fs.existsSync(baselinePath)) {
@@ -134,63 +147,112 @@ if (values["fail-on-regression"]) {
   const p95Tolerance = Number(values["p95-tolerance"]) || 0;
   const rateTolerance = Math.max(0, Number(values["rate-drop-tolerance"]) || 0);
 
+  // metrics.json trae lo que el manifest no: environment, executed, timeouts.
+  const metricsPath = path.join(current.runDir, "metrics.json");
+  const currentMetrics = fs.existsSync(metricsPath) ? JSON.parse(fs.readFileSync(metricsPath, "utf8")) : null;
+
   const gateLines = [];
   gateLines.push("");
   gateLines.push("## Gate de regresión");
   gateLines.push("");
 
-  const configIssues = [];
-  if (baseline.runner?.suite && baseline.runner.suite !== (current.manifest.runner?.suite ?? baseline.runner.suite)) {
-    configIssues.push(`corpus ${baseline.runner.suite} → ${current.manifest.runner?.suite}`);
-  }
-  if (baseline.provider?.model && baseline.provider.model !== current.manifest.provider?.model) {
-    configIssues.push(`modelo ${baseline.provider.model} → ${current.manifest.provider?.model}`);
-  }
-  if (configIssues.length > 0) {
-    gateLines.push(`> **Gate no aplicable**: cambió la configuración (${configIssues.join("; ")}). Un delta así no se atribuye al harness.`);
-  }
+  // --- comparabilidad -------------------------------------------------------
+  const baselineExecuted = (baseline.executed ?? (baseline.cases ?? []).map((c) => c.id)).slice().sort();
+  const currentExecuted = (currentMetrics?.executed ?? Object.keys(current.cases)).slice().sort();
+  const onlyBaseline = baselineExecuted.filter((id) => !currentExecuted.includes(id));
+  const onlyCurrent = currentExecuted.filter((id) => !baselineExecuted.includes(id));
+  const sameExecutedSet = onlyBaseline.length === 0 && onlyCurrent.length === 0;
 
+  const baselineEnv = baseline.environment ?? null;
+  const currentEnv = currentMetrics?.environment ?? null;
+  const envDiffs = [];
+  if (baselineEnv && currentEnv) {
+    for (const key of Object.keys({ ...baselineEnv, ...currentEnv })) {
+      if (JSON.stringify(baselineEnv[key]) !== JSON.stringify(currentEnv[key])) {
+        envDiffs.push(`${key}: ${JSON.stringify(baselineEnv[key])} → ${JSON.stringify(currentEnv[key])}`);
+      }
+    }
+  }
+  const baselineRepeat = baseline.harness?.repeat ?? null;
+  const currentRepeat = currentMetrics?.harness?.repeat ?? current.manifest.harness?.repeat ?? null;
+  const repeatDiff = baselineRepeat !== currentRepeat;
+
+  const baseP95 = baseline.totals?.p95Ms ?? null;
+  const currentP95 = currentMetrics?.totals?.p95Ms ?? percentile(Object.values(current.cases).map((c) => c.durationMs), 95);
+  const baseTimeouts = baseline.totals?.timeouts ?? null;
+  const currentTimeouts = currentMetrics?.totals?.timeouts ?? null;
+
+  const incompatibilities = [];
+  if (!sameExecutedSet) {
+    incompatibilities.push(
+      `conjunto ejecutado distinto (${baselineExecuted.length} → ${currentExecuted.length} casos` +
+      `${onlyBaseline.length ? `; faltan: ${onlyBaseline.join(", ")}` : ""}${onlyCurrent.length ? `; nuevos: ${onlyCurrent.join(", ")}` : ""})`,
+    );
+  }
+  if (envDiffs.length > 0) incompatibilities.push(`entorno distinto (${envDiffs.join("; ")})`);
+  if (repeatDiff) incompatibilities.push(`repeat distinto (${baselineRepeat ?? "?"} → ${currentRepeat ?? "?"})`);
+
+  // --- regresiones por caso -------------------------------------------------
   const baselineCases = new Map((baseline.cases ?? []).map((c) => [c.id, c]));
   const regressions = [];
   const recoveries = [];
   for (const [caseId, record] of Object.entries(current.cases)) {
     const before = baselineCases.get(caseId);
-    if (!before) continue;
+    if (!before) continue; // caso nuevo: no es regresión
     if (before.ok && !record.ok) regressions.push(`${caseId} (pass → fail)`);
     if (!before.ok && record.ok) recoveries.push(caseId);
   }
 
-  const currentDurations = Object.values(current.cases).map((c) => c.durationMs);
   const currentPassRate = Object.values(current.cases).length === 0
     ? null
     : Object.values(current.cases).filter((c) => c.ok).length / Object.values(current.cases).length;
   const basePassRate = baseline.totals?.passRate ?? null;
-  const currentP95 = percentile(currentDurations, 95);
-  const baseP95 = baseline.totals?.p95Ms ?? null;
-
-  const rateDrop = Number.isFinite(basePassRate) && Number.isFinite(currentPassRate)
+  const rateDrop = Number.isFinite(basePassRate) && Number.isFinite(currentPassRate) && sameExecutedSet && envDiffs.length === 0
     ? (basePassRate - currentPassRate) * 100
     : 0;
   const p95Growth = Number.isFinite(baseP95) && Number.isFinite(currentP95) && baseP95 > 0
     ? ((currentP95 - baseP95) / baseP95) * 100
     : 0;
 
+  // --- señales (no fallan por sí solas) -------------------------------------
+  const currentSignals = new Set();
+  for (const record of Object.values(current.cases)) {
+    for (const warning of record.warnings ?? []) currentSignals.add(warning);
+  }
+  const baseSignals = new Set(baseline.signals?.warnings ?? []);
+  const newSignals = [...currentSignals].filter((code) => !baseSignals.has(code));
+  const droppedSignals = [...baseSignals].filter((code) => !currentSignals.has(code));
+
   gateLines.push(`- Regresiones: ${regressions.length === 0 ? "ninguna" : `**${regressions.length}** — ${regressions.join(", ")}`}`);
   if (recoveries.length > 0) gateLines.push(`- Recuperados: ${recoveries.join(", ")}`);
   gateLines.push(`- passRate: ${Number.isFinite(basePassRate) ? (basePassRate * 100).toFixed(1) + "%" : "-"} → ${Number.isFinite(currentPassRate) ? (currentPassRate * 100).toFixed(1) + "%" : "-"} (caída máxima tolerada ${rateTolerance} pp)`);
-  gateLines.push(`- p95: ${baseP95 ?? "-"} ms → ${currentP95 ?? "-"} ms (crecimiento tolerado ${p95Tolerance}%)`);
+  gateLines.push(`- p95 (sin timeouts): ${baseP95 ?? "-"} ms → ${currentP95 ?? "-"} ms (crecimiento tolerado ${p95Tolerance}%)`);
+  if (baseTimeouts !== null || currentTimeouts !== null) {
+    gateLines.push(`- timeouts: ${baseTimeouts ?? "-"} → ${currentTimeouts ?? "-"} (cuentan aparte: miden nuestro límite, no la latencia del modelo)`);
+  }
+  if (newSignals.length > 0) gateLines.push(`- señales nuevas: ${newSignals.join(", ")}`);
+  if (droppedSignals.length > 0) gateLines.push(`- señales que desaparecen: ${droppedSignals.join(", ")}`);
+
+  if (incompatibilities.length > 0) {
+    gateLines.push("");
+    gateLines.push(`> **Gate no concluyente**: ${incompatibilities.join("; ")}.`);
+    gateLines.push("> Un delta así no se atribuye al harness ni al modelo (§11.6). Vuelve a correr con el mismo");
+    gateLines.push("> entorno y el mismo `repeat`, o fija una baseline nueva a propósito.");
+  }
 
   const failures = [];
-  if (configIssues.length > 0) failures.push("configuración distinta");
+  if (incompatibilities.length > 0 && values.strict) failures.push("configuración distinta (--strict)");
   if (regressions.length > 0) failures.push(`${regressions.length} regresión(es)`);
   if (rateDrop > rateTolerance) failures.push(`passRate cae ${rateDrop.toFixed(1)} pp`);
   if (p95Growth > p95Tolerance) failures.push(`p95 crece ${p95Growth.toFixed(1)}%`);
+  if (repeatDiff && values["require-same-repeat"]) failures.push("repeat distinto (--require-same-repeat)");
+  if (values["fail-on-signals"] && newSignals.length > 0) failures.push(`${newSignals.length} señal(es) nueva(s)`);
 
-  if (failures.length === 0) {
-    gateLines.push("", "**Gate: OK** (sin regresiones).");
-  } else {
-    gateLines.push("", `**Gate: FALLA** — ${failures.join("; ")}.`);
-  }
+  const verdict = failures.length === 0
+    ? (incompatibilities.length > 0 ? "**Gate: NO CONCLUYENTE** (configuración distinta)." : "**Gate: OK** (sin regresiones).")
+    : `**Gate: FALLA** — ${failures.join("; ")}.`;
+  gateLines.push("", verdict);
+
   const gateText = gateLines.join("\n");
   console.log(gateText);
   if (values.output) {

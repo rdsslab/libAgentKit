@@ -65,6 +65,16 @@ const baseline = {
   },
   runner: { suite, corpusVersion: manifest.runner?.corpusVersion ?? null },
   provider: { id: manifest.provider?.id ?? null, model: manifest.provider?.model ?? null, digest: manifest.provider?.digest ?? null },
+  // Comparabilidad: sin esto, dos baselines del mismo modelo y corpus no se
+  // pueden comparar por passRate si el denominador o el entorno cambió (pasó en
+  // core.v2: 9 casos sin SearXNG, 11 con SearXNG).
+  environment: metrics.environment ?? null,
+  executed: metrics.executed ?? null,
+  skipped: (metrics.skippedReasons ?? []).map((s) => ({ id: s.id, reason: s.reason })),
+  // repeat < 3 con modelos pequeños: la varianza por caso supera el efecto de
+  // cualquier cambio real, así que la baseline sirve de foto, no de referencia
+  // para gates finos.
+  noisy: (manifest.harness?.repeat ?? 1) < 3,
   totals: metrics.totals ?? {},
   byFamily: metrics.byFamily ?? {},
   cases: (metrics.cases ?? []).map((casen) => ({
@@ -92,11 +102,24 @@ if (values.print) {
   console.log(`[done] baseline → ${path.relative(ROOT, outPath)}`);
 }
 
+if (baseline.noisy) {
+  console.warn(`[aviso] baseline tomada con repeat ${baseline.harness?.repeat ?? 1} (<3): con modelos pequeños el ruido por caso supera el efecto de un cambio real. Sirve como foto, no como referencia para gates finos; usa \`--repeat 3\` y vuelve a fijarla.`);
+}
+if (baseline.environment && Object.values(baseline.environment).some((value) => value === false)) {
+  const off = Object.entries(baseline.environment).filter(([, value]) => value === false).map(([key]) => key);
+  console.warn(`[aviso] baseline tomada con ${off.join(", ")} desactivado(s): los casos que dependen de eso quedaron omitidos y el passRate NO es comparable con una corrida que los tenga activos.`);
+}
+
 if (previous) {
   const before = previous.totals?.passRate;
   const after = baseline.totals?.passRate;
   if (Number.isFinite(before) && Number.isFinite(after)) {
     const delta = (after - before) * 100;
+    const prevExecuted = (previous.executed ?? []).slice().sort().join(",");
+    const nextExecuted = (baseline.executed ?? []).slice().sort().join(",");
+    if (previous.executed && baseline.executed && prevExecuted !== nextExecuted) {
+      console.warn("[aviso] el conjunto de casos ejecutados cambia respecto a la baseline anterior: ese delta de passRate no es comparable.");
+    }
     console.log(`[delta] passRate ${(before * 100).toFixed(1)}% → ${(after * 100).toFixed(1)}% (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp) frente a la baseline anterior (gitSha ${previous.harness?.gitSha ?? "?"})`);
     if (delta < 0) {
       console.warn("[aviso] la baseline NUEVA es peor que la anterior: ¿seguro que quieres fijarla?");

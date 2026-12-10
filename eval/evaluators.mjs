@@ -155,6 +155,30 @@ export const CHECKS = {
     const count = envelope.toolExecutions.length;
     return count === 0 ? null : `se ejecutaron ${count} tool(s): ${envelope.toolExecutions.map((t) => t.tool).join(", ")}`;
   },
+  /**
+   * El patrón aparece en el TEXTO de la respuesta **o** en cualquier bloque json
+   * de la misma.
+   *
+   * `contentTextMatches` mira solo `text`. Un modelo que contesta con la
+   * herramienta en crudo (o que añade los resultados como bloque json) citaba
+   * la fuente y el caso fallaba igual: `live.web.cite.es` se marcaba en rojo con
+   * la URL dentro del envelope. Este check distingue «no citó» de «citó donde el
+   * harness no miraba».
+   */
+  contentOrJsonMatches(envelope, patterns) {
+    const text = observableText(envelope);
+    const json = envelope.content
+      .filter((b) => b.type === "json")
+      .map((b) => { try { return JSON.stringify(b.value); } catch { return ""; } })
+      .join("\n");
+    const haystack = `${text}\n${json}`;
+    for (const pattern of patterns) {
+      const compiled = compilePattern(pattern);
+      if (compiled.error) return compiled.error;
+      if (!compiled.regex.test(haystack)) return `ni el texto ni los bloques json coinciden con /${pattern}/`;
+    }
+    return null;
+  },
   jsonErrorBlocks(envelope, expected) {
     const count = envelope.content.filter((b) => b.type === "json" && b.value && typeof b.value.error === "string").length;
     return count === expected ? null : `json error blocks ${count} != ${expected}`;
