@@ -104,6 +104,15 @@ git add eval/baselines
 git commit -m "eval: baselines de <modelo> para core.v2"
 ```
 
+**Fija las baselines con `--repeat 3` y con el mismo entorno para todas.** Una
+baseline a `repeat 1` de un modelo pequeño es una foto, no una referencia: la
+varianza por caso supera al efecto de cualquier cambio. Y una baseline tomada
+sin SearXNG no se puede comparar con una corrida que lo tenga (ejecuta 2 casos
+más): el gate la declarará *no concluyente* —y hace bien—.
+
+Recomendación concreta: corre `run-tests.sh --live --repeat 3 --searxng ...` con
+SearXNG y STT encendidos, y fija las de todos los modelos en esa misma sesión.
+
 **Sí** se commitea: `eval/baselines/**` (agregados, ~2 kB por modelo y corpus).
 **No** se commitea: `results/` (ya está en `.gitignore`), ni corridas, ni
 reportes de matriz, ni cambios en `src/`, `tools/`, `eval/*.json` para "hacer
@@ -122,6 +131,8 @@ pasar" un caso.
 | todo `skipped` en la corrida live | provider mal elegido | usa `--provider ollama --model <nombre>` |
 | `p95` enorme y casos en timeout | CPU insuficiente | baja `--count` a 3 y no uses `--repeat` |
 | gate de regresión falla | un caso que pasaba ahora falla | **no** actualices la baseline para "arreglarlo": reporta la regresión |
+| gate dice *NO CONCLUYENTE* | cambió el entorno, el conjunto ejecutado o el `repeat` | no es un fallo: repite con el mismo entorno y `repeat`, o fija baseline nueva a propósito |
+| `passRate` baja al añadir SearXNG/STT | hay más casos ejecutados, no un modelo peor | compara caso a caso y por familia, nunca el total |
 
 Regla de oro: **un fallo no se arregla cambiando la expectativa**. Si crees que
 la expectativa está mal, documenta el caso con el envelope en

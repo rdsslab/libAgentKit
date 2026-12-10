@@ -66,11 +66,15 @@ gate avisa y no atribuye el delta al harness.
 
 ## Checks disponibles (`evaluators.mjs`)
 
-`status`, `contentTextMatches`, `contentTextNotMatches`, `toolCalls`,
-`noToolCalls`, `jsonBlocks`, `jsonErrorBlocks`, `jsonValueMatches`,
+`status`, `contentTextMatches`, `contentTextNotMatches`, `contentOrJsonMatches`,
+`toolCalls`, `noToolCalls`, `jsonBlocks`, `jsonErrorBlocks`, `jsonValueMatches`,
 `warningCodes`, `noWarningCodes`, `questionText`, `inReplyToUserTurn`,
 `promptIncludes`, `promptExcludes`, `artifactBlock`, `concurrentError`,
 `minChars`, `maxWords`, `minCodeLines`, `transcriptMatches`.
+
+`contentTextMatches` mira **solo el texto**. Un modelo que cita la fuente dentro
+del bloque json de la herramienta no «no citó»: para eso está
+`contentOrJsonMatches`, que busca en texto **y** en bloques json.
 
 Los patrones son expresiones regulares de JavaScript. Se tolera el prefijo
 `(?i)` (se traduce a la flag `i`); un patrón inválido produce un fallo legible
@@ -90,6 +94,29 @@ que no se puede ejecutar se **omita con motivo** en vez de contarse como fallo.
 Los casos offline usan providers scripted — **no demuestran que un modelo real
 sepa usar herramientas** (§10 nivel 2); los live miden el comportamiento real
 por modelo.
+
+## Comparabilidad: lo que hace fiable (o inútil) una baseline
+
+Una baseline solo sirve si la corrida nueva se puede comparar con ella. Tres
+cosas la invalidan, y el arnés las declara en vez de esconderlas:
+
+| Qué cambia | Se guarda en | Qué hace el gate |
+|---|---|---|
+| El conjunto de casos ejecutados (p. ej. SearXNG apagado → `live.web.cite.es` se omite) | `executed`, `skipped[]` | **NO CONCLUYENTE** |
+| El entorno (ffmpeg, SearXNG, STT, TTS, visión del modelo) | `environment` | **NO CONCLUYENTE** |
+| El `repeat` (varianza del modelo) | `harness.repeat`, `noisy` | aviso; `--require-same-repeat` falla |
+
+`--strict` convierte «no concluyente» en fallo (para CI), y `--fail-on-signals`
+hace bloqueantes los códigos de warning nuevos (`TOOL_LIMIT_ROUNDS`,
+`EMPTY_RESPONSE`, `TURN_TIMEOUT`…).
+
+Los **timeouts no entran en el p95**: un caso cortado a los 300 s mide nuestro
+límite, no la latencia del modelo. Van en `totals.timeouts` / `timedOutCases` y
+en `p95WithTimeoutsMs`.
+
+`requires: ["vision"]` se resuelve contra las capacidades del **modelo**
+(`refreshCapabilities`): en un modelo que no ve, los casos de visión se omiten
+con motivo.
 
 ## Error de dominio ≠ tool rota
 
