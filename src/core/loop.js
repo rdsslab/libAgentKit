@@ -15,7 +15,7 @@ import { AgentKitError, boundText } from "../contracts/errors.js";
 import { EVENT_TYPES } from "../contracts/events.js";
 import { generateId } from "./ids.js";
 import { executeTool, runToolExecution, validateToolArguments } from "./tools.js";
-import { AskUserSignal } from "./ask-user.js";
+import { AskUserSignal } from "./tools.js";
 import { createArtifact } from "./artifacts.js";
 
 const RETRYABLE = new Set(["PROVIDER_UNAVAILABLE", "PROVIDER_TIMEOUT"]);
@@ -156,7 +156,12 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     const outcomes = new Map(); // callId → { ok, format, ... } | { ok:false, error }
 
     if (parallel) {
-      emit("tool.batch_parallel", { count: executable.length });
+      emit(EVENT_TYPES.TOOL_BATCH_PARALLEL, { count: executable.length });
+      // `started` para cada tool ANTES de lanzar el lote: el adaptador abre un
+      // indicador por tool y los cierra con `finished`.
+      for (const entry of executable) {
+        emit(EVENT_TYPES.TOOL_STARTED, { callId: entry.callId, tool: entry.tool.name, round: rounds, parallel: true });
+      }
       const settled = await Promise.allSettled(executable.map((entry) => runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal, ...(toolContext ?? {}) }, limits, { turnTimeoutMs: limits.timeoutMs })));
       settled.forEach((result, index) => {
         const entry = executable[index];
@@ -187,10 +192,14 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       if (parallel) {
         execution = outcomes.get(entry.callId);
       } else {
+        emit(EVENT_TYPES.TOOL_STARTED, { callId: entry.callId, tool: entry.tool.name, round: rounds });
         try {
           execution = await runToolExecution(entry.tool, entry.args, { callId: entry.callId, signal, ...(toolContext ?? {}) }, limits, { turnTimeoutMs: limits.timeoutMs });
         } catch (caught) {
           if (caught instanceof AskUserSignal) {
+            // La tool se pausa para preguntar: se cierra el indicador abierto,
+            // marcado como tal para que el adaptador no lo pinte como error.
+            emit(EVENT_TYPES.TOOL_FINISHED, { callId: entry.callId, tool: entry.tool.name, ok: false, code: "ASK_USER", awaitingUser: true, durationMs: 0 });
             askUser = caught.args;
             askedNow = true;
             break;
@@ -204,6 +213,9 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
 
       if (!execution.ok) {
         toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: false, error: execution.error.toJSON(), durationMs: execution.durationMs ?? 0, resultBytes: 0, truncated: false });
+        emit(EVENT_TYPES.TOOL_FINISHED, { callId: entry.callId, tool: entry.tool.name, ok: false, code: execution.error.code, durationMs: execution.durationMs ?? 0 });
+        // Alias histórico (`tool.executed`): se mantiene para hosts ya
+        // desplegados que filtran por ese nombre; `finished` es el canónico.
         emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: false, code: execution.error.code });
         messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: `Error ${execution.error.code}: ${execution.error.message}` });
         turnToolMessageIndexes.push(messages.length - 1);
@@ -221,6 +233,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         artifactsOut?.push({ descriptor, bytes: execution.value?.bytes ?? execution.value?.data });
         const confirmation = `artifact created (not delivered): id=${descriptor.id} filename=${descriptor.filename} mimeType=${descriptor.mimeType} sizeBytes=${descriptor.sizeBytes} sha256=${descriptor.checksum.value}`;
         toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: true, error: null, durationMs: execution.durationMs, resultBytes: descriptor.sizeBytes, truncated: false });
+        emit(EVENT_TYPES.TOOL_FINISHED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs, resultBytes: descriptor.sizeBytes });
         emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs });
         messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: confirmation });
         turnToolMessageIndexes.push(messages.length - 1);
@@ -242,6 +255,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         // json block (and reaches the model as its serialized tool message).
         jsonOut?.push({ tool: entry.tool.name, value: execution.value });
       }
+      emit(EVENT_TYPES.TOOL_FINISHED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs, resultBytes: execution.resultBytes });
       emit(EVENT_TYPES.TOOL_EXECUTED, { callId: entry.callId, tool: entry.tool.name, ok: true, durationMs: execution.durationMs, resultBytes: execution.resultBytes });
       messages.push({ role: "tool", name: entry.tool.name, toolCallId: entry.callId, text: execution.modelText });
       turnToolMessageIndexes.push(messages.length - 1);

@@ -6,18 +6,16 @@
  * `clarification: false`).
  */
 
-import { defineTool } from "./tools.js";
+import { defineTool, AskUserSignal } from "./tools.js";
 
 export const ASK_USER_TOOL_NAME = "ask_user";
 
-/** Control-flow signal: ends the turn with status needs_input. */
-export class AskUserSignal extends Error {
-  constructor(args) {
-    super(ASK_USER_TOOL_NAME);
-    this.name = "AskUserSignal";
-    this.args = args;
-  }
-}
+/**
+ * Control-flow signal: ends the turn with status needs_input.
+ * Vive en `tools.js` (lo necesita la ejecución de tools) y se reexporta aquí
+ * para no romper quien la importaba de este módulo.
+ */
+export { AskUserSignal };
 
 export function createAskUserTool() {
   return defineTool({

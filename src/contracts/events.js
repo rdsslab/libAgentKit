@@ -12,7 +12,14 @@ export const EVENT_TYPES = Object.freeze({
   MODEL_RESPONSE: "model.response",
   TOOL_REQUESTED: "tool.requested",
   TOOL_REJECTED: "tool.rejected",
+  // Par de ejecución para UX: `started` abre el indicador ("consultando
+  // internet…"), `finished` lo cierra. `tool.requested` llega antes (el modelo
+  // lo pidió, aún puede rechazarse) y `tool.executed` se mantiene como alias de
+  // `finished` por compatibilidad con hosts ya desplegados.
+  TOOL_STARTED: "tool.started",
+  TOOL_FINISHED: "tool.finished",
   TOOL_EXECUTED: "tool.executed",
+  TOOL_BATCH_PARALLEL: "tool.batch_parallel",
   QUESTION_ASKED: "question.asked",
   ARTIFACT_START: "artifact.start",
   ARTIFACT_CHUNK: "artifact.chunk",
@@ -26,15 +33,31 @@ export const EVENT_TYPES = Object.freeze({
   WARNING: "warning",
 });
 
+const EMPTY_CONTEXT = Object.freeze({});
+
 /**
  * @param {((event: object) => void)|null|undefined} onEvent host listener
- * @param {{ redaction?: "metadata"|"none" }} [options]
+ * @param {object} [options]
+ * @param {"metadata"|"none"} [options.redaction]
+ * @param {object|(() => object)|null} [options.context] identidad que viaja en
+ *   TODOS los eventos (`scopeId`, `sessionId`, `messageId`). Un bot con varios
+ *   chats necesita saber a cuál pertenece cada evento: antes solo `turn.*` lo
+ *   llevaba y `tool.*`/`model.*` salían anónimos, así que el adaptador no podía
+ *   enrutar la notificación al chat correcto. Puede ser un objeto o una función
+ *   (para leer el messageId del turno en curso en el momento de emitir).
  * @returns {(type: string, data?: object) => void}
  */
-export function createEmitter(onEvent, { redaction = "metadata" } = {}) {
+export function createEmitter(onEvent, { redaction = "metadata", context = null } = {}) {
   return function emit(type, data = {}) {
     if (typeof onEvent !== "function") return;
-    const event = { type, at: new Date().toISOString(), ...data };
+    let identity = EMPTY_CONTEXT;
+    if (typeof context === "function") {
+      try { identity = context() ?? EMPTY_CONTEXT; } catch { identity = EMPTY_CONTEXT; }
+    } else if (context && typeof context === "object") {
+      identity = context;
+    }
+    // La identidad va primero para que un `data` explícito siempre pueda mandar.
+    const event = { type, at: new Date().toISOString(), ...identity, ...data };
     try {
       onEvent(event);
     } catch {

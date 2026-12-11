@@ -88,7 +88,16 @@ export class AgentSession {
     this.#limits = resolveLimits({ ...agent.limits, ...(limits ?? {}) });
     this.#context = context ?? agent.context ?? null;
     this.#summarizer = summarizer ?? agent.summarizer ?? null;
-    this.#emit = createEmitter(onEvent ?? agent.onEvent ?? null);
+    // La identidad viaja en todos los eventos: scopeId (a qué chat pertenece),
+    // sessionId y el messageId del turno en curso (se lee al emitir, no al
+    // construir: cambia con cada envío).
+    this.#emit = createEmitter(onEvent ?? agent.onEvent ?? null, {
+      context: () => ({
+        scopeId: this.#scopeId,
+        sessionId: this.#id,
+        ...(this.#activeMessageId ? { messageId: this.#activeMessageId } : {}),
+      }),
+    });
 
     // Session-level operational quotas (Paso 3): counters shared with the turn
     // loop so a tool call is never executed beyond the session budget.
@@ -137,6 +146,9 @@ export class AgentSession {
   #history;
   #summary;
   #pendingQuestion;
+  // messageId del turno que se está ejecutando. Lo leen los eventos para
+  // correlacionar tool.* y model.* con el mensaje del usuario que los provocó.
+  #activeMessageId = null;
   #registry;
   #provider;
   #summarizer;
@@ -329,7 +341,8 @@ export class AgentSession {
       }
     }
 
-    this.#emit(EVENT_TYPES.TURN_STARTED, { scopeId: this.#scopeId, messageId: userMessageId });
+    this.#activeMessageId = userMessageId;
+    this.#emit(EVENT_TYPES.TURN_STARTED, { messageId: userMessageId });
 
     // Build provider messages.
     const modelText = `${formatQuotedForModel(quoted)}${text || "[attachment without text]"}`;
@@ -721,10 +734,15 @@ export class AgentSession {
     this.#emit(EVENT_TYPES.TURN_COMPLETED, {
       scopeId: envelope.scopeId,
       messageId: envelope.messageId,
+      // El messageId del envelope es el del asistente; `inReplyTo` es el del
+      // usuario que originó el turno, que es lo que necesita un adaptador para
+      // cerrar el indicador que abrió en turn.started.
+      inReplyTo: envelope.inReplyTo ?? null,
       status: envelope.status,
       durationMs: Date.now() - startedAt,
       warnings: envelope.warnings.map((w) => w.code),
     });
+    this.#activeMessageId = null;
     // Summary warning is contract-level: mark derived context usage.
     if (this.#summary && !envelope.warnings.some((w) => w.code === "SUMMARY_DERIVED")) {
       addWarning(envelope, "SUMMARY_DERIVED", "the turn used a derived summary as context; it is not guaranteed truth");

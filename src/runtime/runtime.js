@@ -121,7 +121,20 @@ export function createRuntime({
         throw new AgentKitError("INPUT_INVALID", "createAgentFor must return an options object (or null)");
       }
     }
-    const opts = { provider, tools, limits, ...agentOptions, ...(custom ?? {}) };
+    // `hooks.onEvent` se reenvía a la sesión: antes el runtime emitía SOLO sus
+    // propios eventos (queued/evicted/reset) y ni un `tool.started`,
+    // `model.request` o `turn.completed` llegaba al host — un bot que usa
+    // `createRuntime` no podía mostrar "consultando internet…" porque nunca se
+    // enteraba de la tool. Un `onEvent` explícito del host manda sobre el hook.
+    const sessionOnEvent = agentOptions.onEvent ?? hooks.onEvent ?? null;
+    const opts = {
+      provider,
+      tools,
+      limits,
+      ...(sessionOnEvent ? { onEvent: sessionOnEvent } : {}),
+      ...agentOptions,
+      ...(custom ?? {}),
+    };
     const agent = createAgent(opts);
     const fingerprint = computePolicyFingerprint({ provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null }, fp);
     // El tamaño del anillo de dedupe sale de `limits.recentMessageIdsMax`; antes se

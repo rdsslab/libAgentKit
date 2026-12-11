@@ -114,6 +114,12 @@ export function createToolRegistry(tools = [], { allowed = null, rules = null, d
   const byName = new Map();
   for (const tool of tools) {
     if (byName.has(tool.name)) {
+      if (tool.name === "ask_user") {
+        throw new TypeError(
+          "duplicate tool name: ask_user (the session registers it automatically; " +
+          "pass clarification: false to createSession/createAgent to use your own)",
+        );
+      }
       throw new TypeError(`duplicate tool name: ${tool.name}`);
     }
     byName.set(tool.name, tool);
@@ -246,6 +252,22 @@ export function validateToolArguments(tool, args, limits) {
   return { ok: true, args, error: null };
 }
 
+/**
+ * Señal de control para pedir una aclaración desde una tool.
+ *
+ * Antes solo existía dentro del módulo de `ask_user`, así que una tool propia
+ * (cotizar un envío sin país, por ejemplo) NO podía pausar el turno: no había
+ * forma pública de pedirlo. Ahora vive aquí, se exporta, y además cada tool la
+ * recibe ya lista como `ctx.askUser({ text, options })`.
+ */
+export class AskUserSignal extends Error {
+  constructor(args) {
+    super("ask_user");
+    this.name = "AskUserSignal";
+    this.args = args;
+  }
+}
+
 const TRUNCATION_MARKER = "…[result truncated by limit]";
 const BYTE_TRUNCATION_MARKER = "\n...[truncated]...\n";
 
@@ -273,6 +295,12 @@ function truncateToBytes(text, maxBytes, marker = BYTE_TRUNCATION_MARKER) {
  *     (D-09 refinement: host opted in twice). AskUserSignal never retried.
  */
 export async function runToolExecution(tool, args, ctx, limits, { turnTimeoutMs = null } = {}) {
+  // `ctx.askUser` disponible para CUALQUIER tool: pausa el turno y devuelve
+  // `needs_input`. Es azúcar sobre AskUserSignal para no obligar a importar la
+  // clase en cada tool que necesite un dato.
+  const withAskUser = ctx?.askUser
+    ? ctx
+    : { ...(ctx ?? {}), askUser: (args2) => { throw new AskUserSignal(args2); } };
   const effective = Math.min(tool.timeoutMs ?? Number.POSITIVE_INFINITY, turnTimeoutMs ?? Number.POSITIVE_INFINITY);
   const hasCeiling = Number.isFinite(effective);
   const attempt = () => {
@@ -281,7 +309,7 @@ export async function runToolExecution(tool, args, ctx, limits, { turnTimeoutMs 
       const ceiling = AbortSignal.timeout(effective);
       executionSignal = executionSignal ? AbortSignal.any([executionSignal, ceiling]) : ceiling;
     }
-    return executeTool(tool, args, { ...ctx, signal: executionSignal }, limits);
+    return executeTool(tool, args, { ...withAskUser, signal: executionSignal }, limits);
   };
   const race = async (work) => {
     if (!hasCeiling) return work;
