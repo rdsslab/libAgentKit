@@ -2,12 +2,34 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
-## [1.0.10] — 2026-12-09
+## [1.0.11] — 2026-12-10
 
-Segunda pasada del arnés de evaluación, motivada por la primera corrida con
-modelos reales (4 locales, 2026-12-10). No toca código de producción: `src/` y
-`tools/` quedan igual y `core.v2` sigue siendo la referencia del gate. Detalle en
-`docs/revision-r3.md`.
+Robustez del núcleo: tres fallos de borde que solo aparecían cuando algo sale
+mal —un endpoint que no contesta, un 200 sin `choices[]`, un fichero de estado a
+medio escribir— pero que dejaban el turno colgado o el scope inservible hasta
+borrar ficheros a mano. Ninguna firma pública cambia.
+
+### Fixed — proveedores
+- **El deadline HTTP dependía de que el `fetch` colaborara.** `postJson`/`getJson` delegaban todo el timeout en
+  `AbortSignal.timeout()`: con un `fetchImpl` inyectado que ignora la señal (tests, proxies, wrappers tipo node-fetch v2)
+  la promesa no se liquidaba nunca, `#inFlight` quedaba en true y todos los envíos siguientes de la sesión recibían
+  `SESSION_CONCURRENT`. Ahora hay temporizador propio y `Promise.race`: se corta con `PROVIDER_TIMEOUT` aunque el fetch
+  no colabore. El temporizador va a propósito sin `unref`, para que el bucle no se vacíe antes de disparar.
+- **Un 200 sin `choices[]` se leía como «el modelo no dijo nada».** Cualquier 200 con JSON válido —un proxy devolviendo
+  `{"error": ...}`, un endpoint que no es OpenAI— se degradaba a `{text: "", toolCalls: []}` y el turno terminaba
+  `completed`: un fallo de infraestructura indistinguible de una respuesta vacía legítima. Ahora exige `choices` no vacío
+  con `choices[0].message` objeto; si no, `PROVIDER_PROTOCOL`, el mismo criterio que el cuerpo no-JSON. `content: ""`
+  con `choices` válido sigue siendo una respuesta correcta.
+- **`timeoutMs` no utilizable reventaba con errores crudos de Node.** `undefined`, `null`, negativo, `NaN` o
+  fraccionario lanzaban `ERR_INVALID_ARG_TYPE` / `ERR_OUT_OF_RANGE`, sin `code`, escapándose del contrato. Ahora cae al
+  default de 120 s.
+
+### Fixed — runtime
+- **Un estado corrupto dejaba el scope inservible para siempre.** `store.load()` solo tragaba `ENOENT`; un JSON corrupto
+  lanzaba el `SyntaxError` crudo de `JSON.parse` y atravesaba el runtime: con el proceso reiniciado, ese scope fallaba
+  en cada turno y no había forma de recuperarlo salvo borrar el fichero a mano. Ahora el fichero ilegible se aparta a
+  `<hash>.json.corrupt-<ts>` (se conserva como evidencia), se quita del índice y el scope arranca de cero. Un error de
+  E/S real (permisos, `EIO`) sigue propagándose.
 
 ### Fixed — empaquetado
 - **`files` no admite patrones.** Para excluir `docs/paquete-*` se añadieron negaciones (`!docs/paquete-*/`) al
@@ -15,6 +37,18 @@ modelos reales (4 locales, 2026-12-10). No toca código de producción: `src/` y
   semántica depende de la versión de npm. Se revierte a rutas reales: los artefactos de entrega simplemente no viven
   bajo `docs/`, y ahora hay dos tests que lo impiden (nada de patrones en `files/`, nada que empiece por `pendientes-`
   o `paquete-` dentro de `docs/`) más la comprobación del tarball en CI, que pasa de dos rutas concretas a la clase.
+
+### Added — tests
+- **13 tests de regresión** (`tests/providers.robustness.test.js`) que reproducen los fallos originales: fetch mudo,
+  `timeoutMs` inutilizable, 200 sin `choices`, estado corrupto por carga directa y a través del runtime tras reiniciar.
+  Verifican también que la respuesta válida con `content` vacío sigue pasando.
+
+## [1.0.10] — 2026-12-09
+
+Segunda pasada del arnés de evaluación, motivada por la primera corrida con
+modelos reales (4 locales, 2026-12-10). No toca código de producción: `src/` y
+`tools/` quedan igual y `core.v2` sigue siendo la referencia del gate. Detalle en
+`docs/revision-r3.md`.
 
 ### Fixed — arnés de evaluación
 - **`requires: ["vision"]` se ignoraba.** El corpus ya marcaba los casos de visión, pero `hasRequirement` caía en el
