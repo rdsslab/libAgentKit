@@ -81,6 +81,21 @@ export function createRuntime({
 } = {}) {
   if (!provider) throw new AgentKitError("INPUT_INVALID", "createRuntime requires a provider");
   const q = { ...DEFAULT_QUEUE, ...(queue ?? {}) };
+  // `maxConcurrent` es el único ajuste que puede COLGAR el servicio en vez de
+  // dar un error: con 0 o negativo, `active < maxConcurrent` nunca se cumple y
+  // todo `send()` espera un slot que nadie va a soltar — sin timeout, sin log y
+  // sin excepción, el proceso entero se queda mudo (reproducido: el turno nunca
+  // resuelve). Un valor mal calculado por el host (p. ej. `cpus().length - 4`
+  // en una máquina de 2 núcleos) es una errata, no una intención: se rechaza al
+  // construir en lugar de descubrirlo en producción.
+  const concurrency = q.maxConcurrent;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new AgentKitError("INPUT_INVALID", `queue.maxConcurrent must be an integer >= 1 (got ${String(concurrency)})`);
+  }
+  const depth = q.maxDepthPerScope;
+  if (!Number.isInteger(depth) || depth < 1) {
+    throw new AgentKitError("INPUT_INVALID", `queue.maxDepthPerScope must be an integer >= 1 (got ${String(depth)})`);
+  }
   const life = { ...DEFAULT_LIFECYCLE, ...(lifecycle ?? {}) };
   const fp = { ...DEFAULT_FINGERPRINT, ...(fingerprint ?? {}) };
 
