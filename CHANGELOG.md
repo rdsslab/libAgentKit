@@ -2,7 +2,7 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
-## [Sin publicar]
+## [1.1.1] — 2026-12-10
 
 Nada de la API cambia; son arreglos de empaquetado y de la línea de comandos
 detectados revisando el repo para producción.
