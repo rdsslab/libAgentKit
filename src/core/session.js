@@ -307,6 +307,11 @@ export class AgentSession {
       });
     }
 
+    // El turno se identifica ANTES de compactar: si es este mensaje el que
+    // dispara la compactación, `compaction.*` debe poder decir cuál (antes salía
+    // sin messageId porque el id se asignaba más abajo).
+    this.#activeMessageId = userMessageId;
+
     // Auto-compaction triggers (§13).
     await this.#autoCompact();
 
@@ -501,7 +506,11 @@ export class AgentSession {
 
   /** Manual compaction (§13). Returns stats; emits derived-summary warnings. */
   async compact({ reason = "manual" } = {}) {
-    this.#emit(EVENT_TYPES.COMPACTION_STARTED, { reason, before: this.#history.length });
+    this.#emit(EVENT_TYPES.COMPACTION_STARTED, {
+      reason,
+      before: this.#history.length,
+      beforeTokens: estimateMessagesTokens(this.#history),
+    });
     // Un resumen marcado `stale` tras una redacción NO se reinyecta: si se
     // pasara a compactHistory, su texto volvería a nacer como resumen fresco.
     const previousSummary = this.#summary?.stale ? null : this.#summary;
@@ -517,7 +526,17 @@ export class AgentSession {
     this.#summary = result.summary;
     this.#summaryTruncated = Boolean(result.stats?.summaryTruncated || result.summary?.truncated);
     this.#enforceAuditCap();
-    this.#emit(EVENT_TYPES.COMPACTION_FINISHED, { reason, stats: result.stats });
+    this.#emit(EVENT_TYPES.COMPACTION_FINISHED, {
+      reason,
+      // Campos planos (además de `stats`) para que el adaptador no tenga que
+      // saber la forma interna: "compactado 42 → 12 mensajes, resumen 1.2 KB".
+      before: result.stats?.before ?? null,
+      after: result.stats?.after ?? null,
+      dropped: result.stats?.dropped ?? null,
+      summaryChars: result.stats?.summaryChars ?? 0,
+      truncated: Boolean(result.stats?.summaryTruncated),
+      stats: result.stats,
+    });
     return result.stats;
   }
 

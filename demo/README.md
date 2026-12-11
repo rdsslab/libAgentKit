@@ -3,13 +3,17 @@
 Ejemplos de uso, ordenados del más simple al más complejo. Cada script es
 independiente: `node demo/demo-XX-*.mjs`.
 
-Y dos que no necesitan nada instalado (llevan un proveedor de guion propio), para
-ver el flujo completo sin levantar un modelo:
+Y tres que no necesitan nada instalado (llevan un proveedor de guion propio),
+para ver el flujo completo sin levantar un modelo:
 
 ```bash
 node demo/demo-07-eventos-chat.mjs   # eventos con identidad (bot multi-chat)
 node demo/demo-08-ask-user.mjs       # preguntar al usuario a mitad de turno
+node demo/demo-09-compaction.mjs     # aviso de inicio/fin de compactación
 ```
+
+`demo-07` y `demo-09` también aceptan `OLLAMA_URL`/`AGENTKIT_MODEL` para correr
+contra un modelo real; sin esas variables usan el guion.
 
 ## Requisitos
 
@@ -41,6 +45,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-06-runtime.mjs` | `createRuntime`: un agent por conversación (`createAgentFor`), idempotencia por `messageId`, `quoted`, store en disco. |
 | `demo-07-eventos-chat.mjs` | **Eventos con identidad**: `tool.started`/`tool.finished` para abrir y cerrar el "consultando…" en el chat correcto (`scopeId`+`sessionId`+`messageId`). Sin dependencias. |
 | `demo-08-ask-user.mjs` | **Aclaraciones**: el turno se pausa (`needs_input`), se reanuda con `replyToMessageId`, y una pregunta sin responder caduca con `QUESTION_EXPIRED`. Sin dependencias. |
+| `demo-09-compaction.mjs` | **Compactación avisada**: `compaction.started`/`compaction.finished` llegan al host con `scopeId`+`messageId` y con `before`/`after`/`dropped`/`summaryChars`, para abrir y cerrar el "resumiendo…" en el chat correcto. Incluye la compactación manual (sin `messageId`). Sin dependencias. |
 
 ## Las cuatro ideas que hay que llevarse
 
@@ -50,10 +55,16 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 2. **Los eventos llevan identidad.** Cada evento de `hooks.onEvent` trae
    `scopeId`, `sessionId` y `messageId`: con eso el adaptador sabe en qué chat
    pintar el indicador, sin mantener un mapa paralelo.
-3. **`tool.started` / `tool.finished` son el par de UX.** `tool.requested` es el
+3. **`tool.started` / `tool.finished` son el par de UX de las tools.** `tool.requested` es el
    modelo pidiendo (puede acabar rechazado, y entonces no hay `started`);
    `tool.executed` sigue emitiéndose como alias histórico de `finished`.
-4. **`needs_input` no es un error.** Es un turno en pausa esperando al usuario;
+4. **La compactación también avisa.** `compaction.started` (`{reason, before,
+   beforeTokens}`) y `compaction.finished` (`{reason, before, after, dropped,
+   summaryChars, truncated}`) son el par para el aviso de "resumiendo la
+   conversación". Disparadores: `auto:compactAtMessages`,
+   `auto:compactAtTokens`, `auto:maxHistoryMessages`, `manual` y
+   `provider-switch`. La manual no trae `messageId` porque no hay turno.
+5. **`needs_input` no es un error.** Es un turno en pausa esperando al usuario;
    se reanuda respondiendo al `questionId` del bloque o al `messageId` del
    envelope. Cualquier tool puede preguntar con `ctx.askUser({ text, options })`.
 
