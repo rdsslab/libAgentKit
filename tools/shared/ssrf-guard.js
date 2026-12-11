@@ -12,11 +12,23 @@
  * refused (fail closed). The guarded fetch re-validates EVERY redirect hop,
  * caps the response size and enforces http(s) content types only.
  *
- * Honest limit (documented in the original): the literal check is
- * synchronous and cannot prevent DNS rebinding/TOCTOU by itself. Hosts that
- * need stronger guarantees must supply a `fetchImpl` that pins the resolved
- * address (v2 §8 explicitly allows delegating transport safety to the host).
+ * The literal check alone is not enough: a name like `127.0.0.1.nip.io`
+ * (or `localtest.me`, `*.sslip.io`) is a perfectly public-looking hostname that
+ * resolves to loopback, so `guardedFetch` ALSO resolves the host before each
+ * request and refuses the hop when any address is private. Resolution failures
+ * fall through (the transport will fail identically); a transport that does not
+ * use the system resolver — i.e. an injected `fetchImpl` — keeps the literal
+ * check unless the caller passes `lookup`.
+ *
+ * Honest limit: resolving first and connecting later leaves a narrow TOCTOU
+ * window (DNS rebinding between both steps). Hosts that need stronger
+ * guarantees must supply a `fetchImpl` that pins the resolved address (v2 §8
+ * explicitly allows delegating transport safety to the host).
  */
+
+import dns from "node:dns/promises";
+
+const GLOBAL_FETCH = typeof fetch === "function" ? fetch : null;
 
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -160,14 +172,46 @@ export class SsrfBlockedError extends Error {
 }
 
 /**
+ * Resuelve el nombre y rechaza el salto si CUALQUIER dirección es privada.
+ *
+ * Es lo que separa `example.com` de `127.0.0.1.nip.io`: el segundo es un nombre
+ * público que apunta a loopback. Sin este paso, la comprobación literal deja
+ * pasar metadata y servicios internos con un dominio de 20 caracteres.
+ *
+ * Un fallo de resolución NO bloquea: el transporte fallaría igual, y un
+ * `fetchImpl` inyectado puede no usar el resolutor del sistema.
+ */
+async function assertPublicResolution(hostname, lookup) {
+  let resolved;
+  try {
+    resolved = await lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    return;
+  }
+  const entries = Array.isArray(resolved) ? resolved : [resolved];
+  for (const entry of entries) {
+    const address = typeof entry === "string" ? entry : entry?.address;
+    if (typeof address === "string" && address.length > 0 && isPrivateHost(address)) {
+      throw new SsrfBlockedError(`URL refused by SSRF guard: ${hostname} resolves to ${address}`);
+    }
+  }
+}
+
+/**
  * Fetch with SSRF guard: validates every URL (initial + each redirect),
- * caps the download size while streaming, and only accepts textual
- * content types. `allowPrivateNetwork` must be an explicit host opt-in
- * (e.g. for internal documentation servers) — the guard still enforces
- * scheme and size.
+ * resolves the name and refuses private destinations, caps the download size
+ * while streaming, and only accepts textual content types.
+ * `allowPrivateNetwork` must be an explicit host opt-in (e.g. for internal
+ * documentation servers) — the guard still enforces scheme and size.
+ *
+ * `lookup` defaults to the system resolver when the transport is the built-in
+ * `fetch`. With an injected `fetchImpl` the guard cannot know how names are
+ * resolved, so pass `lookup` (or `allowPrivateNetwork: true`) if that transport
+ * reaches the network for real.
  */
 export async function guardedFetch(url, {
   fetchImpl = fetch,
+  lookup = null,
   signal,
   timeoutMs = 10_000,
   maxBytes = 2 * 1024 * 1024,
@@ -176,10 +220,11 @@ export async function guardedFetch(url, {
   headers = {},
 } = {}) {
   let target = String(url ?? "").trim();
+  const resolver = lookup ?? (fetchImpl === GLOBAL_FETCH ? dns.lookup : null);
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    if (!allowPrivateNetwork && !isPublicHttpUrl(target)) {
-      throw new SsrfBlockedError(`URL refused by SSRF guard: ${new URL(target).hostname}`);
-    }
+    // Parsear ANTES de la comprobación: con una URL inválida el mensaje de
+    // rechazo hacía `new URL(...)` dentro del propio throw y salía un TypeError
+    // crudo (ERR_INVALID_URL) en vez de SSRF_BLOCKED.
     let parsed;
     try {
       parsed = new URL(target);
@@ -188,6 +233,13 @@ export async function guardedFetch(url, {
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new SsrfBlockedError("only http(s) URLs are allowed");
+    }
+    if (!allowPrivateNetwork) {
+      if (isPrivateHost(parsed.hostname)) {
+        throw new SsrfBlockedError(`URL refused by SSRF guard: ${parsed.hostname}`);
+      }
+      const isLiteral = parseIPv4Loose(parsed.hostname) !== null || parsed.hostname.includes(":");
+      if (!isLiteral && resolver) await assertPublicResolution(parsed.hostname, resolver);
     }
     const timeout = AbortSignal.timeout(timeoutMs);
     const composed = signal ? AbortSignal.any([signal, timeout]) : timeout;
