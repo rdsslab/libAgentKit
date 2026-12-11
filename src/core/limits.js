@@ -79,7 +79,10 @@ function assertPositiveIntOrNull(key, value) {
   const minimum =
     key === "providerRetries" || key === "minResponseTextChars" ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
-    throw new TypeError(`limits.${key} must be a non-negative integer or null`);
+    // El mensaje decía «non-negative» para TODAS las claves mientras el mínimo
+    // real era 1 en casi todas: a quien pasaba `maxHistoryMessages: 0` se le
+    // respondía que 0 sí valía. El texto anuncia ahora el mínimo que se aplica.
+    throw new TypeError(`limits.${key} must be an integer >= ${minimum} or null (got ${String(value)})`);
   }
   return value;
 }
@@ -100,6 +103,11 @@ export function resolveLimits(overrides = {}) {
     resolved.retainAttachmentBytes = overrides.retainAttachmentBytes;
   }
   const artifactOverrides = overrides.artifacts ?? {};
+  // `artifacts: 5` reventaba con «Cannot use 'in' operator» desde dentro del
+  // bucle: un TypeError crudo del motor en vez de decir qué opción está mal.
+  if (typeof artifactOverrides !== "object" || Array.isArray(artifactOverrides)) {
+    throw new TypeError("limits.artifacts must be an object");
+  }
   const artifacts = { ...DEFAULT_LIMITS.artifacts };
   for (const key of Object.keys(artifacts)) {
     if (key in artifactOverrides) {
