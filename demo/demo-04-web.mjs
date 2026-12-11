@@ -2,22 +2,26 @@
 /**
  * demo-04-web.mjs — Búsqueda web con SearXNG (web_search + fetch_page).
  *
- * Requiere: SearXNG levantado en http://127.0.0.1:8888 (formato json habilitado).
+ * Requiere: SearXNG con formato json habilitado.
+ *   AGENTKIT_SEARXNG_URL=http://127.0.0.1:8888 node demo/demo-04-web.mjs
  * Ejecutar: node demo/demo-04-web.mjs
  */
 import { createAgent, createOllamaProvider } from "../src/index.js";
 import { createWebSearchTool, searxngSearch } from "../tools/web-search/index.js";
 import { createFetchPageTool } from "../tools/web-fetch/index.js";
 
-const provider = createOllamaProvider({
-  baseUrl: "http://127.0.0.1:11434",
-  model: "qwen3.5:0.8b",
-});
+// Configurable por entorno, para no editar el fichero ni asumir el puerto:
+//   OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic.mjs
+const OLLAMA_URL = process.env.OLLAMA_URL ?? "http://127.0.0.1:11434";
+const SEARXNG_URL = process.env.AGENTKIT_SEARXNG_URL ?? "http://127.0.0.1:8888";
+const MODEL = process.env.AGENTKIT_MODEL ?? "qwen3.5:0.8b";
+
+const provider = createOllamaProvider({ baseUrl: OLLAMA_URL, model: MODEL });
 
 const agent = createAgent({
   provider,
   tools: [
-    createWebSearchTool({ search: (input) => searxngSearch({ baseUrl: "http://127.0.0.1:8888", ...input }) }),
+    createWebSearchTool({ search: (input) => searxngSearch({ baseUrl: SEARXNG_URL, ...input }) }),
     createFetchPageTool(),
   ],
   limits: { maxToolRounds: 6, timeoutMs: 600_000 },

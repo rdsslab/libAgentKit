@@ -14,10 +14,12 @@ import { createCreateFileTool } from "../tools/create-file/index.js";
 const OUT_DIR = path.join(process.cwd(), "demo-output");
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
-const provider = createOllamaProvider({
-  baseUrl: "http://127.0.0.1:11434",
-  model: "qwen3.5:0.8b",
-});
+// Configurable por entorno, para no editar el fichero ni asumir el puerto:
+//   OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic.mjs
+const OLLAMA_URL = process.env.OLLAMA_URL ?? "http://127.0.0.1:11434";
+const MODEL = process.env.AGENTKIT_MODEL ?? "qwen3.5:0.8b";
+
+const provider = createOllamaProvider({ baseUrl: OLLAMA_URL, model: MODEL });
 
 const agent = createAgent({
   provider,
