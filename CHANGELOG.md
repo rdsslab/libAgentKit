@@ -2,6 +2,71 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.1.0] — 2026-12-10
+
+Los eventos ahora dicen **de quién son**: un host con varios chats (Telegram,
+Discord, hilos) puede enrutar cada aviso con los campos del evento, sin mantener
+un mapa paralelo scope→sesión. Además cualquier tool propia puede pedir una
+aclación al usuario y la compactación se puede pintar sin bucear en `stats`.
+Ninguna firma cambia: `tool.executed` sigue emitiéndose y
+`compaction.finished.stats` sigue ahí.
+
+### Added — eventos
+- **Identidad en todos los eventos.** `turn.*`, `tool.*` y `model.*` llevan
+  `scopeId`, `sessionId`, `messageId` y `at` (antes solo `turn.*` los tenía); el
+  host sabe a qué conversación y a qué mensaje pertenece cada aviso.
+- **`tool.started` / `tool.finished`.** Faltaba «empieza a ejecutarse»:
+  `tool.requested` es el modelo pidiendo (puede acabar en `tool.rejected`) y
+  `tool.executed` es el final. Una tool rechazada ya no emite `started`, y una
+  que se pausa para preguntar cierra con
+  `{ok:false, code:"ASK_USER", awaitingUser:true}` para no pintarla como error.
+  `tool.executed` se mantiene como alias de `finished` (hosts desplegados).
+- **`hooks.onEvent` del runtime reenvía los eventos de la sesión.** Antes
+  solo salían los propios (`session.queued`, `evicted`, `reset`): un bot
+  montado sobre el runtime no podía mostrar «consultando internet…» porque
+  nunca se enteraba de la tool.
+- **`turn.completed` lleva `inReplyTo`**, el mensaje del usuario que provocó el
+  turno: sin él no se puede cerrar el indicador abierto en `turn.started`.
+- **`EVENT_TYPES`** gana `TOOL_STARTED`, `TOOL_FINISHED` y `TOOL_BATCH_PARALLEL`
+  (dejaba de ser una cadena suelta).
+
+### Added — tools
+- **`ctx.askUser` en cualquier tool.** `AskUserSignal` vivía encerrada en el
+  módulo de la tool `ask_user` y no se exportaba: una tool que necesita un dato
+  que no tiene (cotizar un envío sin país) no podía pausar el turno. Ahora la
+  señal vive en `tools.js`, se exporta desde `src/index.js` y cada handler la
+  recibe lista para hacer `await ctx.askUser({text, options})`.
+- **Registrar `ask_user` a mano da un error que explica el porqué** (la sesión la
+  registra sola; pasar `clarification: false` si se quiere fuera).
+
+### Added — compactación
+- **`compaction.started` trae `before` / `beforeTokens`** y conserva `reason`;
+  `compaction.finished` trae `after`, `dropped`, `summaryChars`, `truncated` y
+  `stats` (se conserva). Pintar «compactado 42 → 12 mensajes» ya no exige
+  conocer la forma interna.
+- **El par de un turno llega con `messageId`** (`#activeMessageId` se asignaba
+  después de `#autoCompact()`, así que antes salía anónimo). La compactación
+  **manual** sigue sin `messageId`: no hay turno en curso y fingir uno sería
+  peor.
+
+### Added — demos
+- **`demo-07-eventos-chat.mjs`**: bot multi-chat con tres conversaciones
+  concurrentes; un indicador por chat que se abre con `tool.started` y se cierra
+  con `tool.finished`, enrutado solo con los campos del evento.
+- **`demo-08-ask-user.mjs`**: turno en pausa (`needs_input`), reanudación por
+  `questionId` o `messageId`, y caducidad con `QUESTION_EXPIRED`.
+- **`demo-09-compaction.mjs`**: el aviso de «resumiendo la conversación» abierto
+  por `compaction.started` y cerrado por `compaction.finished`.
+- Las seis demos existentes leen `OLLAMA_URL`, `AGENTKIT_MODEL` y
+  `AGENTKIT_SEARXNG_URL` en vez de un Ollama hardcodeado; el README de demos
+  dice Node ≥ 20.11 (coincide con `engines`).
+
+### Added — tests
+- **19 tests nuevos**: `tests/events.identity.test.js` (9),
+  `tests/events.compaction.test.js` (5) y `tests/core.ask-user.test.js` (5).
+- **Auditoría A28–A29**: `compaction.*` llega al host con `scopeId`/`messageId` y
+  números planos.
+
 ## [1.0.11] — 2026-12-10
 
 Robustez del núcleo: tres fallos de borde que solo aparecían cuando algo sale
