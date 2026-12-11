@@ -9,3 +9,4 @@ coverage/
 .tmp/
 graphify-out/
 results/
+demo-output/

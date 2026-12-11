@@ -8,6 +8,7 @@
     "agentkit": "scripts/cli.mjs"
   },
   "files": [
+    "CHANGELOG.md",
     "src/",
     "tools/",
     "eval/",

@@ -2,6 +2,21 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [Sin publicar]
+
+Nada de la API cambia; son arreglos de empaquetado y de la línea de comandos
+detectados revisando el repo para producción.
+
+- **paquete**: `CHANGELOG.md` viaja en el tarball. `files` es una lista blanca y
+  npm no añade el CHANGELOG por su cuenta, así que el trabajo `package` del CI
+  llevaba en rojo desde 1.0.11 y quien instalaba la librería no podía leer qué
+  había cambiado.
+- **cli**: `--help` y `--version` (antes daban una traza con código 1), los
+  errores de uso imprimen el mensaje y sugieren `--help`, y la traza completa
+  queda detrás de `AGENTKIT_DEBUG=1`.
+- **repo**: `demo-output/` deja de versionarse; lo genera `demo-05` y ensuciaba
+  el árbol en cada ejecución.
+
 ## [1.1.0] — 2026-12-10
 
 Los eventos ahora dicen **de quién son**: un host con varios chats (Telegram,

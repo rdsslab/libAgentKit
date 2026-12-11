@@ -28,6 +28,41 @@ import pkg from "../package.json" with { type: "json" };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+const USAGE = `agentkit ${pkg.version} — arnés interactivo de pruebas
+
+Uso:
+  agentkit [opciones]                    sesión interactiva
+  agentkit --ask "¿7*6?"                 un solo turno y sale
+  agentkit --analyze <sesion.jsonl>      analiza un log de sesión
+  agentkit --help | --version
+
+Proveedor:
+  --provider <ollama|openai|scripted>    por defecto ollama
+  --model <nombre>                       por defecto qwen3.5:4b
+  --base-url <url>                       por defecto http://127.0.0.1:11434
+  --api-key <clave>                      para proveedores OpenAI-compatibles
+  --script <pasos.json>                  guion fijo (--provider scripted, sin red)
+
+Tools:
+  --tools <a,b,c>                        por defecto calculator,create_file
+  --allow-binaries <a,b>                 permite ejecutables a run-command
+  --searxng <url>                        buscador para web_search
+
+Sesión:
+  --system <texto>                       prompt de sistema
+  --session-id <id>                      nombre estable de la sesión
+  --log <ruta>                           ruta del log JSONL
+  --timeout-ms <n>                       por defecto 600000
+
+Modelo (Ollama):
+  --temperature --top-p --top-k --repeat-penalty --num-predict --num-ctx
+  --num-thread --num-gpu --seed --no-profile
+
+Entorno: OLLAMA_URL, AGENTKIT_MODEL, AGENTKIT_SEARXNG_URL, SEARXNG_URL.
+Salida: cada turno imprime estado, texto, uso de tools, artefactos y warnings;
+todo queda en el log JSONL para analizarlo después.`;
+
+
 function slugify(value) {
   return String(value ?? "unknown").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "unknown";
 }
@@ -188,8 +223,19 @@ async function main() {
       seed: { type: "string" },
       "num-gpu": { type: "string" },
       "no-profile": { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+      version: { type: "boolean", short: "v", default: false },
     },
   });
+
+  if (values.help) {
+    console.log(USAGE);
+    return;
+  }
+  if (values.version) {
+    console.log(`${pkg.name} ${pkg.version}`);
+    return;
+  }
 
   if (values.analyze) {
     const report = analyzeCliLog(values.analyze);
@@ -333,6 +379,19 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`[error] ${error?.stack ?? error}`);
+  // Un fallo esperado (falta un modelo, una opción mal puesta) no es una traza:
+  // el usuario necesita el mensaje. La traza completa sigue disponible con
+  // AGENTKIT_DEBUG=1 para depurar el propio CLI.
+  if (String(error?.code ?? "").startsWith("ERR_PARSE_ARGS")) {
+    // Opción desconocida o valor ausente: es un error de uso, no un fallo del
+    // programa. Un mensaje corto y dónde mirar.
+    console.error(`${error.message}\n\nPrueba: agentkit --help`);
+  } else if (error instanceof AgentKitError) {
+    console.error(`✖ ${error.code}: ${error.message}`);
+  } else if (process.env.AGENTKIT_DEBUG) {
+    console.error(`[error] ${error?.stack ?? error}`);
+  } else {
+    console.error(`[error] ${String(error?.message ?? error)} (AGENTKIT_DEBUG=1 para la traza)`);
+  }
   process.exitCode = 1;
 });
