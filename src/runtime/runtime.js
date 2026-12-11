@@ -221,7 +221,7 @@ export function createRuntime({
     return loadPromise;
   }
 
-  async function persist(scopeId, entry) {
+  async function persist(scopeId, entry, { envelope = null } = {}) {
     // Un turno en vuelo puede terminar después de deleteScope(): la entrada está
     // capturada en su closure. Sin este guard el estado borrado reaparecía en el
     // store al terminar el turno ("bórrame los datos" durante una generación).
@@ -230,7 +230,24 @@ export function createRuntime({
     state.session.policyFingerprint = entry.fingerprint;
     state.session.recentMessageIds = entry.recentIds.slice(-entry.recentIdsMax);
     state.updatedAt = new Date().toISOString();
-    await store.save(scopeId, state);
+    try {
+      await store.save(scopeId, state);
+    } catch (error) {
+      // STATE_CONFLICT: otro escritor guardó este scope mientras el turno corría.
+      // El turno SÍ se completó (la respuesta es buena); lo que no se puede es
+      // escribir encima del otro sin avisar. Se marca en el envelope y se emite
+      // el evento: el host decide (recargar el scope, reintentar o aislar).
+      if (error instanceof AgentKitError && error.code === "STATE_CONFLICT") {
+        if (envelope) {
+          addWarning(envelope, "STATE_CONFLICT",
+            "another writer saved this scope while the turn was running: this turn's state was NOT persisted");
+        }
+        emit("warning", { code: "STATE_CONFLICT", scopeId, message: error.message });
+        entry.updatedAt = Date.now();
+        return;
+      }
+      throw error;
+    }
     entry.updatedAt = Date.now();
   }
 
@@ -356,7 +373,7 @@ export function createRuntime({
     }
     // El persist ocurre FUERA del slot global: el I/O lento no bloquea la
     // generación de otros scopes. El tail de este scope sí sigue esperando.
-    await persist(scopeId, entry);
+    await persist(scopeId, entry, { envelope });
     return { envelope, deduped: false, replayable: true, scopeId };
   }
 

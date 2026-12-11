@@ -19,6 +19,9 @@ export const ERROR_CODES = Object.freeze({
   STATE_INVALID: { recoverable: false, source: "input" },
   STATE_INCOMPATIBLE: { recoverable: false, source: "input" },
   STATE_AND_HISTORY: { recoverable: false, source: "input" },
+  // Otro escritor guardó este scope entre nuestra carga y nuestro guardado: el
+  // estado que teníamos en memoria ya no es la verdad en disco (multiproceso).
+  STATE_CONFLICT: { recoverable: true, source: "session" },
   // provider
   PROVIDER_UNAVAILABLE: { recoverable: true, source: "provider" },
   PROVIDER_TIMEOUT: { recoverable: true, source: "provider" },
@@ -64,6 +67,7 @@ export const WARNING_CODES = Object.freeze([
   "CONTEXT_UNKNOWN",
   "ATTACHMENTS_TRUNCATED",
   "CONTEXT_IMAGES_OVER_BUDGET",
+  "STATE_CONFLICT",
 ]);
 
 export class AgentKitError extends Error {
