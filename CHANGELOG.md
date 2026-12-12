@@ -2,6 +2,56 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.5.0] — 2026-12-12
+
+### Changed — timeouts alineados (un deadline que manda)
+- **Invariante de alineación en `resolveLimits`**: el deadline por llamada al
+  proveedor (`providerTimeoutMs`) nunca gobierna más que el del turno
+  (`timeoutMs`). Antes los defaults eran 120 s de turno vs 240 s de proveedor:
+  el segundo jamás llegaba a dispararse (el turno entero moría antes por su
+  propia señal — *config fantasma*) y los reintentos de `PROVIDER_TIMEOUT`
+  eran ilusorios (240 s × 3 intentos, capados a 120 s). Ahora:
+  - `providerTimeoutMs` no explícito → **sigue** a `timeoutMs` (subir el turno
+    sube la llamada; en CPU una generación larga es trabajo real, no un cuelgue).
+  - `providerTimeoutMs` explícito → techo interno respetado, **clamped** al
+    turno si lo excede. El patrón de la auditoría (`80 < 3000`) sigue intacto.
+  - Defaults alineados: ambos 120 000 ms (antes 120 000 / 240 000).
+
+### Added — timeouts auto-ajustables por modelo y entorno
+- **`resolveModelProfile` devuelve también `limits` alineados** por clase de
+  tamaño y host (evidencia del corpus en CPU-only: imagen 0.8B 183 s, landing
+  2B ~300 s, matemáticas 4B 497 s): tiny 240 s · small 360 s · medium-cpu 600 s
+  · large-cpu 900 s · safe-default 360 s; host GPU/API remota 120 s.
+  `host.timeoutScale` es el dial de entorno (×0.5 rápido, ×2 compartida).
+- **`suggestLimits({ parameterSizeB, contextLength, capabilities, host, task, overrides })`**
+  (`src/providers/model-profile.js`): límites sugeridos con overrides del host
+  encima (lo explícito siempre gana; un override de solo `timeoutMs` arrastra
+  al `providerTimeoutMs`).
+- **`detectHostHints()`**: deriva `ramGb`/`numThread` del entorno real vía
+  `node:os`; `cpuOnly` por defecto `true` (no es detectable desde Node — el
+  sesgo conservador sobre-estima tiempos, jamás corta turnos reales).
+- **`suggestLimitsForOllamaModel({ baseUrl, model, ... })`**
+  (`src/providers/capabilities.js`): detección real (tamaño + ventana) →
+  límites derivados; endpoint caído → *safe-default*, nunca lanza.
+- **CLI**: `--timeout-ms auto` (nuevo default) usa el perfil del modelo; un
+  entero lo fija explícito. El log de sesión registra los límites resueltos.
+- **`createBatteriesRuntime({ limits: "auto" })`**: deriva de lo que el
+  provider ya conoce en memoria; **`createBatteriesRuntimeAsync`** refresca
+  las capacidades Ollama antes de resolver (auto completo, best-effort).
+  Exportado `autoLimitsFromProvider(provider)` para inspección.
+
+### Docs
+- README: nueva sección «Timeouts: un deadline que manda, alineado y
+  auto-ajustable» (invariante, tabla por clase, recetas). `docs/ARCHITECTURE.md`:
+  la lección H17 reformulada (un knob que gobierna + techo interno clamped).
+
+### Pruebas
+- `tests/timeouts.auto.test.js` (21 pruebas offline): invariante en
+  `resolveLimits` (seguimiento, clamp, techo interno, combinaciones), tabla de
+  timeouts por clase, `timeoutScale`, overrides en `suggestLimits`,
+  `suggestLimitsForOllamaModel` (ok/caída/override), auto en baterías
+  (sync/async/fallo) e integración de turno con provider mudo.
+
 ## [1.4.0] — 2026-12-12
 
 ### Added — tools

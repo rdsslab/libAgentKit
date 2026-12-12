@@ -52,7 +52,8 @@ Sesión:
   --system <texto>                       prompt de sistema
   --session-id <id>                      nombre estable de la sesión
   --log <ruta>                           ruta del log JSONL
-  --timeout-ms <n>                       por defecto 600000
+  --timeout-ms <n|auto>                  auto (por defecto): lo deriva el perfil del
+                                         modelo y el host; un entero lo fija explícito
 
 Modelo (Ollama):
   --temperature --top-p --top-k --repeat-penalty --num-predict --num-ctx
@@ -183,7 +184,7 @@ function defaultLogPath(provider, model) {
   return path.resolve(ROOT, "results", "cli", slugify(provider), slugify(model), `${runId}.jsonl`);
 }
 
-async function runTurn(session, { text, turn, logger, artifactsDir, timeoutMs }) {
+async function runTurn(session, { text, turn, logger, artifactsDir }) {
   const controller = new AbortController();
   const started = Date.now();
   logger.event({ type: "turn.input", turn, messageId: `${turn}`, text });
@@ -210,7 +211,7 @@ async function main() {
       log: { type: "string" },
       ask: { type: "string" },
       script: { type: "string" },
-      "timeout-ms": { type: "string", default: "600000" },
+      "timeout-ms": { type: "string", default: "auto" },
       searxng: { type: "string" },
       analyze: { type: "string" },
       temperature: { type: "string" },
@@ -263,6 +264,9 @@ async function main() {
   // Resolve options by model characteristics (Ollama only). CLI flags override.
   let effectiveOptions = {};
   let profileInfo = null;
+  // Safe-default fallback (also used when --provider is not ollama or the
+  // endpoint is unreachable): aligned timeouts from the conservative profile.
+  let profileLimits = resolveModelProfile({}).limits;
   if (values.provider === "ollama" && !values["no-profile"]) {
     try {
       const { modelInfo, detected } = await detectOllamaCapabilities({ baseUrl: values["base-url"] ?? "http://127.0.0.1:11434", model: values.model });
@@ -274,6 +278,7 @@ async function main() {
         task: "long",
       });
       profileInfo = { name: profile.name, notes: profile.notes, detected: profile.detected, detectedRaw: modelInfo };
+      profileLimits = profile.limits;
       effectiveOptions = mergeOptions(profile.options, {
         temperature: numArg(values.temperature),
         num_predict: numArg(values["num-predict"]),
@@ -285,7 +290,7 @@ async function main() {
         seed: numArg(values.seed),
         num_gpu: numArg(values["num-gpu"]),
       });
-      console.error(`[agentkit] perfil=${profile.name} options=${JSON.stringify(effectiveOptions)}`);
+      console.error(`[agentkit] perfil=${profile.name} options=${JSON.stringify(effectiveOptions)} limits=${JSON.stringify(profileLimits)}`);
     } catch (error) {
       console.error(`[agentkit] no se pudo detectar perfil, usando defaults seguros: ${String(error?.message ?? error)}`);
       effectiveOptions = mergeOptions(resolveModelProfile({}).options, {
@@ -303,8 +308,24 @@ async function main() {
   }
 
   const provider = createProvider({ provider: values.provider, model: values.model, baseUrl: values["base-url"], apiKey: values["api-key"], script: values.script, options: effectiveOptions });
-  const timeoutMs = Number(values["timeout-ms"]);
-  const limits = { timeoutMs, providerTimeoutMs: timeoutMs };
+
+  // Timeout del turno: explícito (--timeout-ms <n>) o derivado del perfil
+  // (auto). El deadline por llamada al proveedor lo fija el núcleo (sigue al
+  // del turno salvo que el host pase providerTimeoutMs explícito).
+  const rawTimeout = String(values["timeout-ms"] ?? "auto").trim();
+  let limits;
+  let timeoutSource;
+  if (rawTimeout !== "auto" && rawTimeout !== "") {
+    const parsed = Number(rawTimeout);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new Error(`--timeout-ms debe ser un entero positivo o "auto" (got "${rawTimeout}")`);
+    }
+    limits = { timeoutMs: parsed };
+    timeoutSource = `explícito (${Math.round(parsed / 1000)} s)`;
+  } else {
+    limits = { ...profileLimits };
+    timeoutSource = `auto · perfil ${profileInfo?.name ?? "safe-default"} (${Math.round(limits.timeoutMs / 1000)} s)`;
+  }
 
   const logPath = values.log ? path.resolve(values.log) : defaultLogPath(values.provider, values.model);
   const artifactsDir = path.join(path.dirname(logPath), "artifacts");
@@ -320,14 +341,14 @@ async function main() {
     onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }),
   });
 
-  console.error(`[agentkit] ${values.provider}/${values.model} · tools: ${toolNames.join(", ") || "ninguna"} · log: ${logger.path}`);
+  console.error(`[agentkit] ${values.provider}/${values.model} · timeout ${timeoutSource} · tools: ${toolNames.join(", ") || "ninguna"} · log: ${logger.path}`);
   console.error("[agentkit] comandos: /tools /history /exit — Ctrl+C para salir");
 
   const turns = [];
   let turn = 0;
   const askAndPrint = async (text) => {
     turn += 1;
-    const { envelope, durationMs } = await runTurn(session, { text, turn, logger, artifactsDir, timeoutMs });
+    const { envelope, durationMs } = await runTurn(session, { text, turn, logger, artifactsDir });
     turns.push({ envelope, durationMs });
     if (envelope.status === "needs_input") {
       const pending = session.pendingQuestion();

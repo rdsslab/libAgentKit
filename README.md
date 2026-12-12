@@ -36,7 +36,7 @@ const agent = createAgent({
     options: { num_ctx: 4096 },   // la ventana con la que el servidor sirve de verdad
   }),
   tools: [createCalculatorTool()],
-  limits: { maxToolRounds: 4, timeoutMs: 60_000 },
+  limits: { maxToolRounds: 4, timeoutMs: 120_000 },
 });
 
 const session = agent.createSession({ id: "conv-1", system: "Eres un asistente útil y honesto." });
@@ -120,6 +120,52 @@ verificación de checksum (`assembleArtifact`).
   (`host-override > detected > declared`); Ollama se detecta vía `/api/tags`
   con caché TTL.
 
+### Timeouts: un deadline que manda, alineado y auto-ajustable
+
+Dos knobs, una invariante (`resolveLimits` la impone siempre):
+
+- `limits.timeoutMs` — deadline del **turno completo** (todas las rondas
+  modelo→tool→modelo). Es el que gobierna.
+- `limits.providerTimeoutMs` — deadline de **una llamada** al proveedor.
+  Si no lo fijas, **sigue** a `timeoutMs` (subir el turno sube la llamada).
+  Si lo fijas mayor que el turno, se **clampa** al turno: un deadline por
+  llamada que excede al turno jamás dispararía (el turno entero muere antes).
+
+Los defaults (120 s alineados) valen para APIs rápidas o modelos tiny; en
+CPU-only un turno real puede tardar mucho más. Para no adivinar, los perfiles
+de modelo derivan ambos alineados a partir del tamaño detectado y el host:
+
+| Clase (CPU-only) | Timeout del turno |
+|---|---|
+| `tiny` (≤1.5B) | 240 s |
+| `small` (≤3B) | 360 s |
+| `medium-cpu` (≤8B) | 600 s |
+| `large-cpu` (>8B) | 900 s |
+| `safe-default` (desconocido) | 360 s |
+| host GPU / API remota | 120 s |
+
+```js
+import { suggestLimits, detectHostHints, suggestLimitsForOllamaModel } from "@rdsslab/agentkit";
+
+// Sin red: tamaño conocido o estimado
+const { limits } = suggestLimits({ parameterSizeB: 4, host: detectHostHints() });
+createAgent({ provider, limits });            // 600 s alineados (4B en CPU)
+
+// Con Ollama: detección real; endpoint caído → safe-default, nunca lanza
+const { limits: autoLimits } = await suggestLimitsForOllamaModel({ baseUrl, model });
+createAgent({ provider, limits: autoLimits });
+
+// El host siempre gana: cualquier clave explícita pisa lo derivado
+suggestLimits({ parameterSizeB: 4, overrides: { timeoutMs: 900_000 } });
+```
+
+El dial de entorno es `host.timeoutScale` (×0.5 máquina rápida, ×2 caja
+compartida; `detectHostHints()` lee RAM/hilos reales). En el CLI,
+`--timeout-ms auto` (por defecto) usa el perfil del modelo; un número lo fija
+explícito. En `createBatteriesRuntime`, `limits: "auto"` deriva de lo que el
+provider ya conoce, y `createBatteriesRuntimeAsync` refresca la detección
+Ollama antes de resolver.
+
 ## Tools opcionales (`tools/`, código de producción fuera del núcleo)
 
 | Tool | Descripción |
@@ -202,6 +248,7 @@ import { createBatteriesRuntime } from "@rdsslab/agentkit/compose/batteries-runt
 const runtime = createBatteriesRuntime({
   provider: createOllamaProvider({ model: "qwen3.5:4b" }),
   store: createFileStore({ dir: "./state" }),
+  limits: "auto", // timeout derivado del modelo/host que el provider ya conoce
   // misma config de tools:
   runCommand: { allowedBinaries: ["ls"] },
   speak: { baseUrl: "http://127.0.0.1:8001" },
@@ -214,6 +261,7 @@ await runtime.send({ scopeId: String(chatId), messageId: String(msgId), text });
 - `true` activa con defaults (para tools sin config externa); `false`/`null` desactiva.
 - `runCommand`, `speak` y `transcribeAudio` requieren un objeto de configuración (o un `speaker`/`transcriber` ya construido); si no se pasan, quedan fuera.
 - `createBatteriesTools(config)` devuelve solo el array de tools, útil con `createAgent`/`createRuntime` o dentro de `createAgentFor(scopeId)` (que debe devolver opciones, no un Agent).
+- `limits: "auto"` deriva los timeouts del modelo/host conocidos en memoria; `createBatteriesRuntimeAsync` refresca antes la detección Ollama (auto completo, *best-effort*). Ver la sección de timeouts.
 
 ### `web_search` (Bing por defecto, SearXNG recomendado)
 
@@ -305,6 +353,11 @@ node scripts/cli.mjs --provider ollama --model qwen3.5:4b --tools calculator,web
 node scripts/cli.mjs --provider ollama --model qwen3.5:4b --ask "¿Cuánto es 7*6?"
 node scripts/cli.mjs --analyze results/cli/<log>.jsonl      # análisis del log
 ```
+
+El timeout del turno va con `--timeout-ms auto` (por defecto): se deriva del
+perfil del modelo detectado (240 s para un 0.8B, 600 s para un 4B en CPU…);
+un entero (`--timeout-ms 120000`) lo fija explícito. El log de sesión registra
+los límites resueltos.
 
 REPL con `you>`: muestra `status`, texto, uso de **tools verificado por turno**
 (🔧 ok/✖ código + duración), artefactos **guardados en disco** (el CLI actúa

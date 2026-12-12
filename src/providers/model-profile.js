@@ -4,9 +4,33 @@
  *
  * The resolver is pure and conservative: it never forces a seed, and callers can
  * override any option. Host limits (CPU-only, RAM) are passed explicitly.
+ *
+ * Since 1.5 it also derives ALIGNED turn timeouts per size class (see
+ * `suggestLimits`): the turn deadline governs and the per-provider-call
+ * deadline equals it (an inner shorter ceiling only makes sense when the host
+ * sets `limits.providerTimeoutMs` explicitly — the core clamps it).
  */
 
+import os from "node:os";
+
 const CPU_ONLY_HOST = Object.freeze({ cpuOnly: true, ramGb: 7.5 });
+
+/**
+ * Turn timeout per size class, CPU-only host. Evidence from the eval corpus on
+ * the reference host (i3-1115G4, no GPU): imagen (0.8B) 183 s, landing
+ * (lfm3-omni:2b) ~300 s, matemáticas (4B) 497 s. The per-call deadline equals
+ * the turn deadline: on CPU a long generation is real work, not a hang.
+ * Non-CPU hosts (GPU / remote API) use the fast default.
+ */
+const TIMEOUT_PROFILE_MS = Object.freeze({
+  tiny: 240_000,
+  small: 360_000,
+  "medium-cpu": 600_000,
+  "large-cpu": 900_000,
+  "safe-default": 360_000,
+});
+const TIMEOUT_REMOTE_MS = 120_000;
+const TIMEOUT_MIN_MS = 30_000;
 
 /** Parse "0.8B"/"360M" style sizes to billions of parameters. */
 export function parseParameterSizeB(value) {
@@ -36,7 +60,7 @@ function clampNumCtx(wanted, contextLength) {
  * @param {object} [input.capabilities] - merged capabilities (vision/toolCalling/contextWindow)
  * @param {object} [input.host] - host hints
  * @param {"short"|"long"} [input.task] - generation length hint
- * @returns {{ name: string, options: object, notes: string[] }}
+ * @returns {{ name: string, options: object, limits: {timeoutMs: number, providerTimeoutMs: number}, notes: string[] }}
  */
 export function resolveModelProfile({
   parameterSizeB = null,
@@ -115,6 +139,15 @@ export function resolveModelProfile({
   if (cpuOnly) options.num_gpu = 0;
   if (host?.numThread) options.num_thread = host.numThread;
 
+  // Aligned turn timeout: per size class on CPU-only hosts, fast default otherwise.
+  // `host.timeoutScale` is the environment dial (e.g. 0.5 on a fast desktop,
+  // 2 on a loaded shared box); explicit `limits` from the host always win.
+  const baseTimeout = cpuOnly ? (TIMEOUT_PROFILE_MS[name] ?? TIMEOUT_PROFILE_MS["safe-default"]) : TIMEOUT_REMOTE_MS;
+  const scale = Number.isFinite(host?.timeoutScale) && host.timeoutScale > 0 ? host.timeoutScale : 1;
+  const timeoutMs = Math.max(TIMEOUT_MIN_MS, Math.round((baseTimeout * scale) / 1000) * 1000);
+  if (scale !== 1) notes.push(`timeout escalado ×${scale} por host.timeoutScale.`);
+  notes.push(`timeout del turno ${Math.round(timeoutMs / 1000)} s (${cpuOnly ? `CPU-only, clase ${name}` : "host rápido/API remota"}); providerTimeoutMs igualado.`);
+
   // Never exceed detected context window.
   options.num_ctx = clampNumCtx(options.num_ctx, ctxDetected);
   if (ctxDetected && options.num_ctx === ctxDetected) {
@@ -122,7 +155,72 @@ export function resolveModelProfile({
   }
 
   // Do not set seed by default (caller may pass it explicitly).
-  return { name, options, notes, detected: { parameterSizeB: size, contextLength: ctxDetected ?? null } };
+  return {
+    name,
+    options,
+    limits: { timeoutMs, providerTimeoutMs: timeoutMs },
+    notes,
+    detected: { parameterSizeB: size, contextLength: ctxDetected ?? null },
+  };
+}
+
+/**
+ * Host hints detected from the machine (node:os). `cpuOnly` is NOT reliably
+ * detectable from Node: it defaults to true (conservative — a GPU host just
+ * gets generous timeouts; the inverse would cut real CPU turns short).
+ *
+ * @param {object} [hints]
+ * @param {boolean} [hints.cpuOnly] - force the CPU-only assumption (default true)
+ * @param {number} [hints.timeoutScale] - multiplier for the derived timeouts
+ * @returns {{ cpuOnly: boolean, ramGb: number, numThread: number|null, timeoutScale: number }}
+ */
+export function detectHostHints({ cpuOnly = true, timeoutScale } = {}) {
+  const cores = os.cpus().length || null;
+  return {
+    cpuOnly: cpuOnly !== false,
+    ramGb: Number((os.totalmem() / 1024 ** 3).toFixed(1)),
+    numThread: cores,
+    timeoutScale: Number.isFinite(timeoutScale) && timeoutScale > 0 ? timeoutScale : 1,
+  };
+}
+
+/**
+ * Suggested limits (aligned turn + provider-call timeouts) for a model/host,
+ * with host overrides applied on top (explicit values always win). The result
+ * is meant to be spread into `createAgent`/`createRuntime`:
+ *
+ *   const { limits, notes } = suggestLimits({ parameterSizeB: 4, host: detectHostHints() });
+ *   createAgent({ provider, limits });
+ *
+ * The core (`resolveLimits`) still enforces the alignment invariant, so even a
+ * hand-rolled `providerTimeoutMs` can never outlive the turn deadline.
+ *
+ * @param {object} [input] - same inputs as `resolveModelProfile`, plus:
+ * @param {object} [input.overrides] - explicit `limits` keys from the host
+ * @returns {{ name: string, options: object, limits: object, notes: string[], detected: object }}
+ */
+export function suggestLimits({
+  parameterSizeB = null,
+  contextLength = null,
+  capabilities = null,
+  host = detectHostHints(),
+  task = "short",
+  overrides = {},
+} = {}) {
+  const profile = resolveModelProfile({ parameterSizeB, contextLength, capabilities, host, task });
+  const limits = { ...profile.limits };
+  for (const [key, value] of Object.entries(overrides ?? {})) {
+    if (value !== undefined && value !== null) limits[key] = value;
+  }
+  // Misma regla que el núcleo: un override de solo timeoutMs arrastra al
+  // providerTimeoutMs (si el host no fijó ese explícitamente).
+  if (limits.timeoutMs != null && overrides?.providerTimeoutMs == null) {
+    limits.providerTimeoutMs = limits.timeoutMs;
+  }
+  if (Object.keys(overrides ?? {}).some((key) => overrides[key] != null)) {
+    profile.notes.push("overrides explícitos del host aplicados sobre el perfil.");
+  }
+  return { ...profile, limits };
 }
 
 /**

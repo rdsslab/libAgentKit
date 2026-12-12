@@ -10,7 +10,8 @@ src/                      NÚCLEO — sin dependencias salvo ajv
   contracts/              errores estables, envelope v1, eventos metadata-only
   core/                   ids, límites, tools (ajv+permisos), loop, sesión,
                           ask_user, artefactos, adjuntos, hilos, compactación, estado
-  providers/              ollama.js · openai-compat.js (fetch nativo) · capacidades+caché
+  providers/              ollama.js · openai-compat.js (fetch nativo) · capacidades+caché ·
+                          model-profile.js (perfil por tamaño: opciones + límites alineados)
 
 tools/                    OPCIONALES DE PRODUCCIÓN — una carpeta por tool
   calculator/  run-command/  web-search/  create-file/
@@ -21,7 +22,7 @@ tools/                    OPCIONALES DE PRODUCCIÓN — una carpeta por tool
                           única tool con dependencia npm (allowlist en el test)
 
 eval/ + scripts/          corpus versionado, evaluadores, runner, comparador
-tests/                    123 pruebas offline (node:test, ~2 s)
+tests/                    354 pruebas offline (node:test)
 examples/                 (reservado; demos mínimas de documentación)
 ```
 
@@ -67,8 +68,11 @@ video:  host → frames adapter → fotogramas (timestamps) + audio →
 
 - Ambos adaptadores usan `fetch` nativo, **no streaming** por ahora
   (documentado como pendiente; §7 lo condiciona).
-- Un solo knob de timeout (lección H17 del repo previo: dos knobs causaban
-  generaciones zombis).
+- Un solo knob de timeout que GOBIERNA (lección H17 del repo previo: dos knobs
+  causaban generaciones zombis): `limits.timeoutMs` acota el turno completo y
+  `limits.providerTimeoutMs` (por llamada) lo sigue salvo que el host lo fije
+  explícito como techo interno — `resolveLimits` lo clampa si lo excede. Los
+  perfiles por modelo (`suggestLimits`) derivan ambos alineados.
 - Capacidades: `/api/tags` + `/api/show` para Ollama con caché TTL 60 s e
   invalidación en `setProvider`; OpenAI-compatible → `unknown` salvo
   declaración del host. `unknown` nunca se trata como soporte.

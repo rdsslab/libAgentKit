@@ -8,7 +8,10 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxToolRounds: 3,
   maxToolCallsPerTurn: 6,
   timeoutMs: 120_000,
-  providerTimeoutMs: 240_000,
+  // Alineado con timeoutMs (invariante de abajo): un deadline por llamada MAYOR
+  // que el del turno nunca llegaría a dispararse — el turno entero muere antes
+  // por su propia señal (config fantasma, detectado en la revisión de 1.5).
+  providerTimeoutMs: 120_000,
   providerRetries: 2,
   maxArgBytes: 32 * 1024,
   maxToolResultBytes: 64 * 1024,
@@ -95,6 +98,24 @@ export function resolveLimits(overrides = {}) {
   const resolved = { ...DEFAULT_LIMITS };
   for (const key of POSITIVE_INT_KEYS) {
     if (key in overrides) resolved[key] = assertPositiveIntOrNull(key, overrides[key]);
+  }
+  // Invariante de alineación de deadlines (lección H17, revisión 1.5): el
+  // deadline por llamada al proveedor nunca gobierna más que el del turno.
+  //   - providerTimeoutMs NO explícito → SIGUE a timeoutMs: subir el turno sube
+  //     la llamada (un solo número domina; en CPU una generación larga es
+  //     trabajo real, no un cuelgue).
+  //   - providerTimeoutMs explícito → se respeta como techo INTERNO, pero se
+  //     clampa a timeoutMs si lo excede (si no, jamás dispararía: el turno
+  //     entero muere antes por su propia señal).
+  // Solo aplica cuando ambos son enteros positivos: null/valores no utilizables
+  // conservan su semántica previa (fallback del transporte en provider.js).
+  const providerExplicit = overrides.providerTimeoutMs != null;
+  if (Number.isInteger(resolved.timeoutMs) && resolved.timeoutMs > 0) {
+    if (!providerExplicit) {
+      resolved.providerTimeoutMs = resolved.timeoutMs;
+    } else if (Number.isInteger(resolved.providerTimeoutMs) && resolved.providerTimeoutMs > resolved.timeoutMs) {
+      resolved.providerTimeoutMs = resolved.timeoutMs;
+    }
   }
   if ("retainAttachmentBytes" in overrides) {
     if (typeof overrides.retainAttachmentBytes !== "boolean") {

@@ -12,10 +12,32 @@
 
 import { createRuntime } from "../src/runtime/runtime.js";
 import { createBatteriesTools } from "../tools/batteries.js";
+import { detectHostHints, suggestLimits } from "../src/providers/model-profile.js";
+
+/**
+ * Límites "auto" SÍNCRONOS: usa lo que el provider ya conoce en memoria
+ * (`modelInfo()`/`capabilities()` de un provider Ollama tras
+ * `refreshCapabilities()`). Sin detección previa cae al perfil safe-default —
+ * para auto COMPLETO (con detección en red) usa `createBatteriesRuntimeAsync`.
+ * Exportado: los hosts pueden inspeccionar/regar los límites derivados.
+ */
+export function autoLimitsFromProvider(provider) {
+  const modelInfo = typeof provider?.modelInfo === "function" ? provider.modelInfo() : null;
+  const capabilities = typeof provider?.capabilities === "function" ? provider.capabilities() : null;
+  const contextWindow = capabilities?.contextWindow?.value ?? null;
+  return suggestLimits({
+    parameterSizeB: modelInfo?.parameterSizeB ?? null,
+    contextLength: modelInfo?.contextLength ?? null,
+    capabilities: contextWindow ? { contextWindow: { value: contextWindow } } : null,
+    host: detectHostHints(),
+  }).limits;
+}
 
 /**
  * @param {object} options
  * @param {object} options.provider  Provider (obligatorio).
+ * @param {object|"auto"} [options.limits]  Límites del host; "auto" los deriva
+ *   del modelo/host conocidos por el provider (ver `createBatteriesRuntimeAsync`).
  * @param {import("./batteries.js").ToolConfig} [options.calculator]
  * @param {import("./batteries.js").ToolConfig} [options.webSearch]
  * @param {import("./batteries.js").ToolConfig} [options.fetchPage]
@@ -26,7 +48,7 @@ import { createBatteriesTools } from "../tools/batteries.js";
  * @param {Array} [options.extraTools]
  * @param {Array} [options.tools] Alias de extraTools (se concatenan).
  * @param {object} [rest] Resto de opciones de createRuntime (store, queue,
- *   lifecycle, hooks, fingerprint, createAgentFor, limits, clarification,
+ *   lifecycle, hooks, fingerprint, createAgentFor, clarification,
  *   permissions, summarizer, context, system, onEvent, etc.).
  * @returns {ReturnType<typeof createRuntime>}
  */
@@ -41,9 +63,30 @@ export function createBatteriesRuntime({
   speak = false,
   extraTools = [],
   tools: extraToolsAlias = [],
+  limits,
   ...runtimeOptions
 } = {}) {
   const mergedExtra = [...(Array.isArray(extraTools) ? extraTools : []), ...(Array.isArray(extraToolsAlias) ? extraToolsAlias : [])];
   const tools = createBatteriesTools({ calculator, webSearch, fetchPage, createFile, runCommand, transcribeAudio, speak, extraTools: mergedExtra });
-  return createRuntime({ provider, tools, ...runtimeOptions });
+  const resolvedLimits = limits === "auto" ? autoLimitsFromProvider(provider) : limits;
+  return createRuntime({
+    provider,
+    tools,
+    ...(resolvedLimits !== undefined ? { limits: resolvedLimits } : {}),
+    ...runtimeOptions,
+  });
+}
+
+/**
+ * Variante async para `limits: "auto"` COMPLETO: refresca las capacidades del
+ * provider (Ollama: tamaño del modelo y ventana de contexto reales) antes de
+ * resolver los límites. Sin endpoint disponible cae al safe-default, nunca
+ * lanza. Con `limits` explícito es equivalente a `createBatteriesRuntime`.
+ */
+export async function createBatteriesRuntimeAsync(options = {}) {
+  const { limits, provider } = options;
+  if (limits === "auto" && typeof provider?.refreshCapabilities === "function") {
+    await provider.refreshCapabilities().catch(() => {}); // best-effort
+  }
+  return createBatteriesRuntime(options);
 }

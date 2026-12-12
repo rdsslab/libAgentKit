@@ -360,8 +360,8 @@ session.send(input, signal)
 |---|---|---|
 | `maxToolRounds` | 4 | rondas modelo→tool→modelo (§5) |
 | `maxToolCallsPerTurn` | 8 | total de llamadas por turno |
-| `timeoutMs` | 60 000 ms | turno completo; el knob del proveedor lo acota también |
-| `providerTimeoutMs` | 240 000 ms | con adjuntos de media en CPU (lección H17) |
+| `timeoutMs` | 120 000 ms | turno completo; es el deadline que gobierna (desde 1.5) |
+| `providerTimeoutMs` | 120 000 ms | por llamada; sigue a `timeoutMs` salvo explícito, y se clampa si lo excede (invariante 1.5; lección H17) |
 | `maxArgBytes` | 32 KiB | por llamada a tool |
 | `maxToolResultBytes` | 64 KiB | acotado estructurado, nunca secreto |
 | `maxHistoryMessages` | 200 | con compactación obligatoria al superar |

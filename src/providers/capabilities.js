@@ -7,6 +7,8 @@
  * repo: a static table lies; the endpoint data exists and is generic.
  */
 
+import { suggestLimits } from "./model-profile.js";
+
 export const CAPABILITY_TTL_MS = 60_000;
 
 export function createCapabilityCache({ ttlMs = CAPABILITY_TTL_MS, now = Date.now } = {}) {
@@ -138,4 +140,47 @@ export function parseParameterSizeB(value) {
 function withTimeout(signal, timeoutMs) {
   const timeout = AbortSignal.timeout(timeoutMs);
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/**
+ * Suggested limits derived from a live Ollama endpoint (model size + context
+ * window + host hints). Detection failure degrades to the safe-default profile
+ * (never throws) — same contract as `detectOllamaCapabilities`.
+ *
+ * @param {object} input
+ * @param {string} input.baseUrl - Ollama base URL
+ * @param {string} input.model - model name
+ * @param {object} [input.host] - host hints (default: `detectHostHints()`)
+ * @param {"short"|"long"} [input.task] - generation length hint
+ * @param {object} [input.overrides] - explicit limits keys (they always win)
+ * @returns {Promise<{ name: string, options: object, limits: object, notes: string[], detected: object }>}
+ */
+export async function suggestLimitsForOllamaModel({
+  baseUrl,
+  model,
+  host,
+  task = "short",
+  overrides = {},
+  fetchImpl = fetch,
+  timeoutMs = 5_000,
+} = {}) {
+  let sizeB = null;
+  let contextLength = null;
+  let contextWindow = null;
+  try {
+    const { modelInfo, detected } = await detectOllamaCapabilities({ baseUrl, model, fetchImpl, timeoutMs });
+    sizeB = modelInfo?.parameterSizeB ?? null;
+    contextLength = modelInfo?.contextLength ?? null;
+    contextWindow = detected?.contextWindow ?? null;
+  } catch {
+    // endpoint unavailable → safe-default profile (never assumed)
+  }
+  return suggestLimits({
+    parameterSizeB: sizeB,
+    contextLength,
+    capabilities: contextWindow ? { contextWindow: { value: contextWindow } } : null,
+    ...(host ? { host } : {}),
+    task,
+    overrides,
+  });
 }

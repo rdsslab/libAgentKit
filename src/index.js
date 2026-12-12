@@ -11,6 +11,8 @@ export { createMemoryStore } from "./runtime/store-memory.js";
 export { createFileStore } from "./runtime/store-file.js";
 export { createOllamaProvider } from "./providers/ollama.js";
 export { createOpenAICompatibleProvider } from "./providers/openai-compat.js";
+export { suggestLimits, detectHostHints } from "./providers/model-profile.js";
+export { suggestLimitsForOllamaModel } from "./providers/capabilities.js";
 export { defineTool, createToolRegistry, AskUserSignal } from "./core/tools.js";
 export { ASK_USER_TOOL_NAME, createAskUserTool } from "./core/ask-user.js";
 export { createArtifact, assembleArtifact, sanitizeFilename, chunkArtifact } from "./core/artifacts.js";
