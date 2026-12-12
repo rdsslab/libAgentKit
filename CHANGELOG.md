@@ -2,6 +2,18 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.3.0] — 2026-12-12
+
+### Changed — tools
+- **`web_search`: la interfaz inyectable `search` recibe el contexto de tool como 2º argumento** (`{scopeId, sessionId, messageId, callId, signal}`). Antes solo llegaba `{query, maxResults, signal}`, así que un provider no podía saber qué scope pedía la búsqueda ni capturar resultados por conversación — lo que obligaba a envolver la tool (`kitWithWebCapture`) para validar fuentes citadas. Los providers existentes ignoran el segundo argumento sin costo (cambio compatible).
+- Eliminada la opción muerta `fetchPages` de `createWebSearchTool` (se declaraba y nunca se leía).
+
+### Docs
+- README: ejemplo de captura por scope con el nuevo `ctx` y nota de que los resultados también llegan como bloque `json` del envelope (`block.tool === "web_search"`), suficiente para validación post-turno sin envolver la tool.
+
+### Nota de empaquetado
+- `createBatteriesRuntime` vive en `compose/batteries-runtime.js` (no en `tools/`): la prueba de arquitectura exige que las tools solo importen `src/core`/`src/contracts`, y orquestar `src/runtime` es papel de un compositor. `compose/` viaja en el tarball (`files`).
+
 ## [1.2.1] — 2026-12-12
 
 ### Added — tools

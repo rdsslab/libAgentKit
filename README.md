@@ -135,7 +135,7 @@ verificación de checksum (`assembleArtifact`).
 
 ### Fábrica con baterías incluidas (`tools/batteries.js`)
 
-Para no cablear cada tool a mano, `createBatteriesTools` / `createBatteriesAgent` / `createBatteriesRuntime`
+Para no cablear cada tool a mano, `createBatteriesTools` / `createBatteriesAgent` / `createBatteriesRuntime` (este último en `compose/batteries-runtime.js`)
 registran las tools estándar según configuración. Las que requieren
 parametrización/infra externa quedan **desactivadas** si no se configuran: no se
 registran (el modelo no las ve).
@@ -159,7 +159,7 @@ Para un bot/host multi-conversación (Telegram, Slack, etc.) usa `createBatterie
 
 ```js
 import { createOllamaProvider, createFileStore } from "@rdsslab/agentkit";
-import { createBatteriesRuntime } from "@rdsslab/agentkit/tools/batteries.js";
+import { createBatteriesRuntime } from "@rdsslab/agentkit/compose/batteries-runtime.js";
 
 const runtime = createBatteriesRuntime({
   provider: createOllamaProvider({ model: "qwen3.5:4b" }),
@@ -189,7 +189,21 @@ const web = createWebSearchTool({ search: (q) => searxngSearch({ baseUrl: "http:
 
 // Por defecto (sin config): Bing/auto scraping
 const webDefault = createWebSearchTool(); // usa bingSearch por defecto
+
+// La interfaz inyectable recibe el contexto de tool como 2º argumento
+// (scopeId/sessionId/messageId/callId/signal): útil para cachear por scope o
+// capturar resultados (p. ej. validación de fuentes citadas) sin envolver la tool.
+const captura = new Map(); // scopeId → resultados del último search
+const webConCaptura = createWebSearchTool({
+  search: async (input, ctx) => {
+    const out = await searxngSearch({ baseUrl: "http://127.0.0.1:8888", ...input });
+    if (ctx?.scopeId) captura.set(ctx.scopeId, out.results);
+    return out;
+  },
+});
 ```
+
+Nota: además del provider, los resultados estructurados de `web_search` (`output: "json"`) llegan al consumidor como bloque `json` del envelope (`block.tool === "web_search"`), así que la captura post-turno por mensaje también es posible sin envolver nada.
 
 SearXNG: habilitar `format: json` en `settings.yml` y exponerlo solo en localhost.
 

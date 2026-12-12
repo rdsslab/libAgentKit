@@ -252,3 +252,23 @@ test("web_search tool: results are labeled untrusted; empty results say so", asy
   const empty = await executeTool(tool, { query: "vacio" }, {}, limits);
   assert.match(JSON.parse(empty.modelText).note, /No results/);
 });
+
+test("web_search tool: el provider inyectable recibe el contexto de tool (scopeId) como 2º argumento", async () => {
+  const captured = [];
+  const search = async (input, ctx) => {
+    captured.push(ctx ?? null);
+    return { engine: "fake", results: [{ title: "T", url: "https://x.example/a", snippet: "s" }] };
+  };
+  const tool = createWebSearchTool({ search });
+  // Con ctx completo (como lo pasa el loop: callId + toolContext de la sesión).
+  await executeTool(tool, { query: "clima" }, { callId: "c1", scopeId: "chat-9", sessionId: "s-1", messageId: "m-1" }, limits);
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].scopeId, "chat-9");
+  assert.equal(captured[0].sessionId, "s-1");
+  assert.equal(captured[0].messageId, "m-1");
+  assert.equal(captured[0].callId, "c1");
+  // Standalone (sin ctx): el segundo argumento existe pero llega undefined/null-safe.
+  await executeTool(tool, { query: "otra" }, {}, limits);
+  assert.equal(captured.length, 2);
+  assert.equal(captured[1].scopeId, undefined);
+});

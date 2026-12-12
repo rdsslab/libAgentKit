@@ -11,7 +11,8 @@
  *
  * Ejecutar: node demo/demo-10-batteries.mjs
  */
-import { createBatteriesTools, createBatteriesAgent, createBatteriesRuntime } from "../tools/batteries.js";
+import { createBatteriesTools, createBatteriesAgent } from "../tools/batteries.js";
+import { createBatteriesRuntime } from "../compose/batteries-runtime.js";
 import { createCalculatorTool } from "../tools/calculator/index.js";
 
 function names(tools) { return tools.map((t) => t.name); }

@@ -306,11 +306,13 @@ export async function httpJsonSearch({ url, method = "GET", queryParam = "q", li
  * search provider.
  *
  * @param {object} [options]
- * @param {(input: {query: string, maxResults: number, signal?: AbortSignal}) => Promise<{engine: string, results: Array}>} [options.search]
+ * @param {(input: {query: string, maxResults: number, signal?: AbortSignal}, ctx?: {scopeId: string, sessionId: string, messageId: string, callId: string, signal?: AbortSignal}) => Promise<{engine: string, results: Array}>} [options.search]
+ *   `ctx` es el contexto de tool del harness (scopeId/sessionId/messageId/
+ *   callId/signal): permite cachear o capturar resultados por scope sin
+ *   envolver la tool. Los providers existentes lo ignoran sin costo.
  * @param {number} [options.maxResults]
- * @param {boolean} [options.fetchPages] allow downloading a result page (SSRF-guarded).
  */
-export function createWebSearchTool({ search = autoWebSearch, maxResults = 5, fetchPages = false } = {}) {
+export function createWebSearchTool({ search = autoWebSearch, maxResults = 5 } = {}) {
   return defineTool({
     name: WEB_SEARCH_TOOL_NAME,
     description:
@@ -333,7 +335,11 @@ export function createWebSearchTool({ search = autoWebSearch, maxResults = 5, fe
     handler: async (args, ctx) => {
       const query = String(args.query).trim();
       const limit = Math.min(Math.max(Number(args.max_results) || maxResults, 1), 10);
-      const outcome = await search({ query, maxResults: limit, signal: ctx?.signal });
+      // Segundo argumento con el contexto de tool (scopeId/sessionId/messageId/
+      // callId/signal): el provider inyectable puede cachear por scope o
+      // capturar resultados sin envolver la tool. Los providers que solo
+      // leen `input` siguen funcionando igual.
+      const outcome = await search({ query, maxResults: limit, signal: ctx?.signal }, ctx);
       const results = (outcome?.results ?? []).slice(0, limit).map((row) => ({
         title: String(row.title ?? "").slice(0, 300),
         url: String(row.url ?? "").slice(0, 500),

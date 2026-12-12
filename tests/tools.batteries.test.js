@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createBatteriesTools, createBatteriesAgent, createBatteriesRuntime } from "../tools/batteries.js";
+import { createBatteriesTools, createBatteriesAgent } from "../tools/batteries.js";
+import { createBatteriesRuntime } from "../compose/batteries-runtime.js";
 import { createCalculatorTool } from "../tools/calculator/index.js";
 
 function mockProvider() {
