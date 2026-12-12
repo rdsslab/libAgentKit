@@ -135,7 +135,7 @@ verificación de checksum (`assembleArtifact`).
 
 ### Fábrica con baterías incluidas (`tools/batteries.js`)
 
-Para no cablear cada tool a mano, `createBatteriesTools` / `createBatteriesAgent`
+Para no cablear cada tool a mano, `createBatteriesTools` / `createBatteriesAgent` / `createBatteriesRuntime`
 registran las tools estándar según configuración. Las que requieren
 parametrización/infra externa quedan **desactivadas** si no se configuran: no se
 registran (el modelo no las ve).
@@ -155,9 +155,27 @@ const agent = createBatteriesAgent({
 });
 ```
 
+Para un bot/host multi-conversación (Telegram, Slack, etc.) usa `createBatteriesRuntime` (no `createBatteriesAgent`):
+
+```js
+import { createOllamaProvider, createFileStore } from "@rdsslab/agentkit";
+import { createBatteriesRuntime } from "@rdsslab/agentkit/tools/batteries.js";
+
+const runtime = createBatteriesRuntime({
+  provider: createOllamaProvider({ model: "qwen3.5:4b" }),
+  store: createFileStore({ dir: "./state" }),
+  // misma config de tools:
+  runCommand: { allowedBinaries: ["ls"] },
+  speak: { baseUrl: "http://127.0.0.1:8001" },
+  hooks: { onEvent: (e) => console.log(e.type, e.scopeId) },
+});
+
+await runtime.send({ scopeId: String(chatId), messageId: String(msgId), text });
+```
+
 - `true` activa con defaults (para tools sin config externa); `false`/`null` desactiva.
 - `runCommand`, `speak` y `transcribeAudio` requieren un objeto de configuración (o un `speaker`/`transcriber` ya construido); si no se pasan, quedan fuera.
-- `createBatteriesTools(config)` devuelve solo el array de tools, útil con `createAgent` o `createRuntime`.
+- `createBatteriesTools(config)` devuelve solo el array de tools, útil con `createAgent`/`createRuntime` o dentro de `createAgentFor(scopeId)` (que debe devolver opciones, no un Agent).
 
 ### `web_search` (Bing por defecto, SearXNG recomendado)
 

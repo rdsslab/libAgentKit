@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createBatteriesTools, createBatteriesAgent } from "../tools/batteries.js";
+import { createBatteriesTools, createBatteriesAgent, createBatteriesRuntime } from "../tools/batteries.js";
 import { createCalculatorTool } from "../tools/calculator/index.js";
 
 function mockProvider() {
@@ -64,4 +64,16 @@ test("batteries: createBatteriesAgent crea un agente funcional con tools integra
   assert.equal(typeof session.send, "function");
   const envelope = await session.send({ messageId: "u1", text: "hola" });
   assert.equal(envelope.status, "completed");
+});
+
+test("batteries: createBatteriesRuntime crea un runtime listo (multi-scope) con tools integradas", async () => {
+  const runtime = createBatteriesRuntime({
+    provider: mockProvider(),
+    speak: { baseUrl: "http://127.0.0.1:8001" },
+    runCommand: { allowedBinaries: ["echo"] },
+  });
+  const out = await runtime.send({ scopeId: "chat-1", messageId: "m1", text: "hola" });
+  assert.equal(out.envelope.status, "completed");
+  assert.equal(out.scopeId, "chat-1");
+  await runtime.close();
 });

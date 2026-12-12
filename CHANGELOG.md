@@ -2,6 +2,12 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.2.1] — 2026-12-12
+
+### Added — tools
+- **`createBatteriesRuntime`** (`tools/batteries.js`): fábrica de conveniencia que crea un `Runtime` con las tools de baterías incluidas. Útil para bots/hosts multi-conversación (Telegram, Slack) donde `createRuntime` es la opción correcta; `createBatteriesAgent` devuelve un Agent y no aplica a `createRuntime`/`createAgentFor` (que esperan opciones).
+- README y `demo/demo-10-batteries.mjs` actualizados con el patrón de runtime.
+
 ## [1.2.0] — 2026-12-12
 
 ### Added — tools

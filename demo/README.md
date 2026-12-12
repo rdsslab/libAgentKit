@@ -47,7 +47,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-07-eventos-chat.mjs` | **Eventos con identidad**: `tool.started`/`tool.finished` para abrir y cerrar el "consultando…" en el chat correcto (`scopeId`+`sessionId`+`messageId`). Sin dependencias. |
 | `demo-08-ask-user.mjs` | **Aclaraciones**: el turno se pausa (`needs_input`), se reanuda con `replyToMessageId`, y una pregunta sin responder caduca con `QUESTION_EXPIRED`. Sin dependencias. |
 | `demo-09-compaction.mjs` | **Compactación avisada**: `compaction.started`/`compaction.finished` llegan al host con `scopeId`+`messageId` y con `before`/`after`/`dropped`/`summaryChars`, para abrir y cerrar el "resumiendo…" en el chat correcto. Incluye la compactación manual (sin `messageId`). Sin dependencias. |
-| `demo-10-batteries.mjs` | **Fábrica de tools**: `createBatteriesTools`/`createBatteriesAgent` registran las tools estándar; las que requieren config (run_command, speak, transcribe_audio) quedan desactivadas si no se parametrizan. Sin dependencias. |
+| `demo-10-batteries.mjs` | **Fábrica de tools/runtime**: `createBatteriesTools`/`createBatteriesAgent`/`createBatteriesRuntime` registran las tools estándar; las que requieren config (run_command, speak, transcribe_audio) quedan desactivadas si no se parametrizan. Sin dependencias. |
 
 ## Las cuatro ideas que hay que llevarse
 

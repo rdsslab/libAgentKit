@@ -11,7 +11,7 @@
  *
  * Ejecutar: node demo/demo-10-batteries.mjs
  */
-import { createBatteriesTools, createBatteriesAgent } from "../tools/batteries.js";
+import { createBatteriesTools, createBatteriesAgent, createBatteriesRuntime } from "../tools/batteries.js";
 import { createCalculatorTool } from "../tools/calculator/index.js";
 
 function names(tools) { return tools.map((t) => t.name); }
@@ -59,4 +59,13 @@ console.log("\n== 6) Uso real con provider (ejemplo) ==");
 // const r = await session.send({ messageId: "m1", text: "¿Cuánto es 1234*5678?" });
 // console.log(r.status, r.content);
 
-console.log("\n(Descomenta el bloque 6 y configura OLLAMA_URL/MODEL para una ejecución real.)");
+console.log("\n== 7) Bot/Telegram: runtime listo (ejemplo) ==");
+// import { createOllamaProvider, createFileStore } from "../src/index.js";
+// const runtime = createBatteriesRuntime({
+//   provider: createOllamaProvider({ baseUrl: "http://127.0.0.1:11434", model: "qwen3.5:0.8b" }),
+//   store: createFileStore({ dir: "./state" }),
+//   runCommand: { allowedBinaries: ["ls"] },
+// });
+// const out = await runtime.send({ scopeId: String(chatId), messageId: String(msgId), text });
+
+console.log("\n(Descomenta los bloques 6/7 y configura OLLAMA_URL/MODEL para una ejecución real.)");
