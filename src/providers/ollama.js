@@ -5,25 +5,66 @@
  * follow-up); the abort/timeout signal reaches the real request.
  */
 
+import { AgentKitError } from "../contracts/errors.js";
 import { normalizeProviderToolCall, normalizeUsage, postJson, getJson } from "./provider.js";
 import { mergeCapabilities, createCapabilityCache, detectOllamaCapabilities } from "./capabilities.js";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_BASE_URL = "http://127.0.0.1:11434";
+const OPS_TIMEOUT_MS = 5_000;
+
+/**
+ * Ollama rechaza con HTTP 400 un prompt que no cabe en el contexto de la
+ * instancia YA CARGADA, aunque el request pida más `num_ctx`: reutiliza el
+ * modelo en memoria y no lo recarga. Patrón observable (0.40.x):
+ *   {"error":"request (5179 tokens) exceeds the available context size (4096 tokens), ..."}
+ * Los números viajan en el mensaje; si una versión los cambia, el código
+ * estable se mantiene (solo se pierden los detalles numéricos).
+ */
+const CONTEXT_OVERFLOW_RE =
+  /request \((\d+) tokens?\) exceeds the available context size \((\d+) tokens?\)/i;
+const CONTEXT_OVERFLOW_LOOSE_RE = /exceeds the (?:available )?context (?:size|length)/i;
+
+function parseContextOverflow(message) {
+  const text = typeof message === "string" ? message : "";
+  const strict = CONTEXT_OVERFLOW_RE.exec(text);
+  if (strict) {
+    return { requestedTokens: Number(strict[1]), servedTokens: Number(strict[2]) };
+  }
+  return CONTEXT_OVERFLOW_LOOSE_RE.test(text) ? { requestedTokens: null, servedTokens: null } : null;
+}
 
 export function createOllamaProvider({
-  baseUrl = "http://127.0.0.1:11434",
+  baseUrl = DEFAULT_BASE_URL,
   model,
   timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS,
   capabilities: hostOverride = null,
   fetchImpl = fetch,
   options = {},
+  /**
+   * Qué hacer cuando Ollama devuelve el 400 de contexto de la instancia
+   * cargada (reproducido en producción: el host pide num_ctx 32768, el modelo
+   * quedó cargado a 4096 por otra herramienta, y TODO turno muere hasta que
+   * alguien lo descargue).
+   *   - "error"  (default): mapea el fallo a PROVIDER_CONTEXT_OVERFLOW con
+   *     details { httpStatus, requestedTokens, servedTokens } — el host decide.
+   *   - "reload": además descarga el modelo (POST /api/generate con
+   *     keep_alive: 0 — el equivalente HTTP documentado de `ollama stop`) y
+   *     reintenta UNA vez; la recarga con el num_ctx pedido ocurre en esa
+   *     segunda llamada.
+   */
+  contextMismatch = "error",
 } = {}) {
   if (typeof model !== "string" || model.length === 0) {
     throw new TypeError("createOllamaProvider requires a model");
   }
+  if (contextMismatch !== "error" && contextMismatch !== "reload") {
+    throw new TypeError('contextMismatch must be "error" or "reload"');
+  }
   const cache = createCapabilityCache();
   const declared = { vision: "unknown", toolCalling: "unknown", contextWindow: null };
   let lastDetection = null;
+  const base = () => `${String(baseUrl).replace(/\/+$/, "")}`;
 
   async function refreshCapabilities({ signal } = {}) {
     cache.invalidate(baseUrl, model);
@@ -44,6 +85,68 @@ export function createOllamaProvider({
     return cached?.modelInfo ?? lastDetection?.modelInfo ?? { parameterSize: null, parameterSizeB: null, family: null, contextLength: null };
   }
 
+  /**
+   * Contexto de la instancia REALMENTE cargada (GET /api/ps), no el máximo del
+   * modelo (/api/show). Best-effort: endpoint caído o modelo descargado →
+   * { loaded: false, contextLength: null }; nunca lanza ni assume.
+   */
+  async function loadedContext({ signal } = {}) {
+    try {
+      const data = await getJson({
+        url: `${base()}/api/ps`,
+        signal,
+        timeoutMs: OPS_TIMEOUT_MS,
+        fetchImpl,
+      });
+      const entry = (data?.models ?? []).find((m) => m.name === model || m.name === `${model}:latest` || m.model === model);
+      if (!entry) return { loaded: false, contextLength: null, model };
+      const contextLength = Number.isInteger(entry.context_length) && entry.context_length > 0
+        ? entry.context_length
+        : null;
+      return { loaded: true, contextLength, model };
+    } catch {
+      return { loaded: false, contextLength: null, model };
+    }
+  }
+
+  /**
+   * Descarga el modelo si la instancia cargada sirve MENOS contexto que
+   * `numCtx` (la siguiente llamada lo recarga ya con el num_ctx pedido).
+   * Devuelve { reloaded, servedContext } para que el host decida si vale la
+   * pena avisar; los fallos de descarga son best-effort y no lanzan.
+   */
+  async function ensureContext(numCtx, { signal } = {}) {
+    if (!Number.isInteger(numCtx) || numCtx <= 0) {
+      throw new TypeError("ensureContext requires a positive integer numCtx");
+    }
+    const served = await loadedContext({ signal });
+    if (!served.loaded || served.contextLength === null || served.contextLength >= numCtx) {
+      return { reloaded: false, servedContext: served.contextLength };
+    }
+    const reloaded = await unload({ signal });
+    return { reloaded, servedContext: served.contextLength };
+  }
+
+  /**
+   * Descarga el modelo cargado: POST /api/generate con keep_alive: 0 (método
+   * documentado; `ollama stop` es azúcar de CLI sobre esto). Devuelve true si
+   * el endpoint respondió ok. Nunca lanza: es una cura, no un contrato.
+   */
+  async function unload({ signal } = {}) {
+    try {
+      await postJson({
+        url: `${base()}/api/generate`,
+        body: { model, keep_alive: 0 },
+        signal,
+        timeoutMs: OPS_TIMEOUT_MS,
+        fetchImpl,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     id: "ollama",
     model,
@@ -57,6 +160,8 @@ export function createOllamaProvider({
     refreshCapabilities,
     invalidateCapabilities: () => cache.invalidate(baseUrl, model),
     modelInfo,
+    loadedContext,
+    ensureContext,
 
     async chat({ messages, tools, signal, timeoutMs = defaultTimeoutMs }) {
       // Build options without undefined/null values; never force a seed by default.
@@ -71,27 +176,55 @@ export function createOllamaProvider({
         ...cleanOptions,
       };
       if (tools && tools.length > 0) body.tools = tools.map(toWireTool);
-      const data = await postJson({
-        url: `${String(baseUrl).replace(/\/+$/, "")}/api/chat`,
-        body,
-        signal,
-        timeoutMs,
-        fetchImpl,
-      });
-      const message = data?.message ?? {};
-      const toolCalls = (message.tool_calls ?? [])
-        .map(normalizeProviderToolCall)
-        .filter(Boolean)
-        .map((call) => ({ ...call, id: call.id ?? `ollama-${call.name}` }));
-      return {
-        text: typeof message.content === "string" ? message.content : "",
-        toolCalls,
-        usage: normalizeUsage({
-          inputTokens: data?.prompt_eval_count ?? null,
-          outputTokens: data?.eval_count ?? null,
-          reportedBy: "ollama",
-        }),
-      };
+      let attemptedReload = false;
+      for (;;) {
+        let data;
+        try {
+          data = await postJson({
+            url: `${base()}/api/chat`,
+            body,
+            signal,
+            timeoutMs,
+            fetchImpl,
+          });
+        } catch (error) {
+          const overflow = error instanceof AgentKitError && error.code === "PROVIDER_PROTOCOL"
+            ? parseContextOverflow(error.message)
+            : null;
+          if (!overflow) throw error;
+          const enriched = new AgentKitError(
+            "PROVIDER_CONTEXT_OVERFLOW",
+            "the request does not fit the context of the loaded model instance (try reloading the model or increasing num_ctx)",
+            {
+              details: {
+                ...(error.details ?? {}),
+                ...overflow,
+                ...(attemptedReload ? { reloaded: true } : {}),
+              },
+            },
+          );
+          // Un solo intento de autocura: descargar (keep_alive: 0) y reintentar.
+          // Si vuelve a fallar igual, el error enriquecido es la verdad final.
+          if (attemptedReload || contextMismatch !== "reload" || signal?.aborted) throw enriched;
+          attemptedReload = true;
+          await unload({ signal });
+          continue;
+        }
+        const message = data?.message ?? {};
+        const toolCalls = (message.tool_calls ?? [])
+          .map(normalizeProviderToolCall)
+          .filter(Boolean)
+          .map((call) => ({ ...call, id: call.id ?? `ollama-${call.name}` }));
+        return {
+          text: typeof message.content === "string" ? message.content : "",
+          toolCalls,
+          usage: normalizeUsage({
+            inputTokens: data?.prompt_eval_count ?? null,
+            outputTokens: data?.eval_count ?? null,
+            reportedBy: "ollama",
+          }),
+        };
+      }
     },
   };
 }

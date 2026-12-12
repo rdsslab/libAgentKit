@@ -90,3 +90,15 @@ export async function createBatteriesRuntimeAsync(options = {}) {
   }
   return createBatteriesRuntime(options);
 }
+
+/**
+ * Entry point ÚNICO del dominio "baterías": aquí viven las tres fábricas
+ * (`createBatteriesRuntime`/`...Async` arriba, y las de tools/agent re-exportadas).
+ * Lección del bot ollama-bot (1.2.x → 1.3.0): `createBatteriesRuntime` se movió de
+ * `tools/batteries.js` a `compose/` y el import estático del host rompió el módulo
+ * entero. La dirección del acoplamiento es compose → tools (la prueba de
+ * arquitectura prohíbe el inverso), así que el alias de compatibilidad solo puede
+ * vivir aquí: un host que importe desde este módulo encuentra todo el dominio,
+ * hoy y en futuras reubicaciones.
+ */
+export { createBatteriesTools, createBatteriesAgent } from "../tools/batteries.js";

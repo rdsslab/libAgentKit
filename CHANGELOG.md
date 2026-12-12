@@ -2,6 +2,68 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.6.0] — 2026-12-12
+
+Del informe del bot `ollama-bot` (OpenFusionAPI sobre agentkit 1.3.0, ~10 h de
+uso continuado en CPU): puntos 1, 2, 3 y 7 de su tabla de peticiones.
+
+### Added — provider
+- **`PROVIDER_CONTEXT_OVERFLOW`** (código estable, recoverable, source
+  `provider`): el 400 de Ollama «request (N tokens) exceeds the available
+  context size (M tokens)» ya no cae en `PROVIDER_PROTOCOL` genérico. Causa
+  raíz verificada en producción: Ollama reutiliza el modelo YA cargado aunque
+  el request pida más `num_ctx` — el host queda envenenado hasta que alguien
+  descarga el modelo. El error lleva
+  `details: { httpStatus, requestedTokens, servedTokens }` (parseados del
+  propio mensaje cuando la versión los expone); el host decide compactar o
+  reintentar sin parsear prosa.
+- **`provider.loadedContext()`** (Ollama): contexto de la instancia REALMENTE
+  cargada vía `GET /api/ps` — `{ loaded, contextLength, model }`. Best-effort:
+  endpoint caído o modelo descargado → `{ loaded: false, contextLength: null }`,
+  nunca lanza. Complementa `/api/show` (que da el MÁXIMO del modelo, no lo que
+  se sirve ahora).
+- **`provider.ensureContext(numCtx)`** (Ollama): si lo servido es menor que lo
+  pedido, descarga el modelo con `POST /api/generate` + `keep_alive: 0` (el
+  equivalente HTTP documentado de `ollama stop` — el informe daba por perdido
+  este camino por un 404 en `/api/stop`, que no es el endpoint correcto). La
+  siguiente llamada recarga ya con el `num_ctx` pedido. Devuelve
+  `{ reloaded, servedContext }`; la descarga es best-effort.
+- **`createOllamaProvider({ contextMismatch: "error" | "reload" })`**
+  (default `"error"`): en `"reload"`, el 400 de contexto dispara UNA descarga +
+  UN reintento; si vuelve a fallar, `PROVIDER_CONTEXT_OVERFLOW` con
+  `details.reloaded: true`. La autocura agresiva es decisión del host.
+
+### Changed — provider
+- **`details.httpStatus` en todos los errores HTTP** de `postJson`/`getJson`
+  (`PROVIDER_PROTOCOL`/`PROVIDER_UNAVAILABLE`): distinguir «el modelo falló» de
+  «la petición no cupo» ya no exige un regex sobre el mensaje.
+
+### Fixed — runtime
+- **`STATE_CONFLICT` en el envelope lleva `details: { scopeId }`** (el evento
+  `warning` ya lo llevaba; al warning del envelope se le olvidó). Un bot
+  multi-conversación puede saber a qué chat afecta el conflicto sin mapas
+  paralelos. La política NO cambia: el store no fusiona (mergear dos historiales
+  válidos es inseguro) — conflicto explícito y visibilidad completa.
+
+### Changed — empaquetado
+- **`compose/batteries-runtime.js` es el entry point único del dominio
+  «baterías»**: re-exporta también `createBatteriesTools` y
+  `createBatteriesAgent` de `tools/batteries.js`. Lección del incidente
+  1.2.x→1.3.0 (el movimiento de `createBatteriesRuntime` rompió los imports
+  estáticos de los hosts): el alias de compatibilidad solo puede vivir en
+  `compose/` porque la prueba de arquitectura prohíbe que `tools/` importe
+  `src/runtime`. No se añade `exports` al `package.json`: listar subpaths
+  rompería TODOS los deep-imports existentes — peor remedio que la enfermedad.
+
+### Pruebas
+- `tests/providers.ollama.test.js`: +8 (mapeo del 400 de contexto con
+  detalles, 400 ajeno → `PROVIDER_PROTOCOL` con `httpStatus`, reload feliz,
+  reload con segundo fallo → `reloaded: true` y una sola descarga, modo error
+  sin descarga, validación de la opción, `loadedContext` con/sin modelo,
+  `ensureContext` con/sin descarga). `tests/runtime.store-conflict.test.js`:
+  el warning del envelope lleva `scopeId`. `tests/tools.batteries.test.js`:
+  entry point único de `compose/`. +9 pruebas; total 363 offline.
+
 ## [1.5.0] — 2026-12-12
 
 ### Changed — timeouts alineados (un deadline que manda)

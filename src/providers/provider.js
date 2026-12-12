@@ -76,10 +76,14 @@ export async function postJson({ url, body, headers = {}, signal, timeoutMs, fet
   });
   if (!response.ok) {
     const detail = boundText(await response.text().catch(() => ""), 200);
+    // El status HTTP viaja en details: el host decide reintentar/compactar sin
+    // parsear la prosa del mensaje (lección del bot ollama-bot: distinguir
+    // "el modelo falló" de "la petición no cupo" exigía un regex sobre texto).
+    const details = { httpStatus: response.status };
     if (response.status >= 500 || response.status === 429) {
-      throw new AgentKitError("PROVIDER_UNAVAILABLE", `HTTP ${response.status} from provider: ${detail}`);
+      throw new AgentKitError("PROVIDER_UNAVAILABLE", `HTTP ${response.status} from provider: ${detail}`, { details });
     }
-    throw new AgentKitError("PROVIDER_PROTOCOL", `HTTP ${response.status} from provider: ${detail}`);
+    throw new AgentKitError("PROVIDER_PROTOCOL", `HTTP ${response.status} from provider: ${detail}`, { details });
   }
   try {
     return await response.json();
@@ -93,10 +97,11 @@ export async function getJson({ url, headers = {}, signal, timeoutMs, fetchImpl 
   const response = await fetchWithDeadline({ url, init: { method: "GET", headers }, signal, timeoutMs, fetchImpl });
   if (!response.ok) {
     const detail = boundText(await response.text().catch(() => ""), 200);
+    const details = { httpStatus: response.status };
     if (response.status >= 500 || response.status === 429) {
-      throw new AgentKitError("PROVIDER_UNAVAILABLE", `HTTP ${response.status} from provider: ${detail}`);
+      throw new AgentKitError("PROVIDER_UNAVAILABLE", `HTTP ${response.status} from provider: ${detail}`, { details });
     }
-    throw new AgentKitError("PROVIDER_PROTOCOL", `HTTP ${response.status} from provider: ${detail}`);
+    throw new AgentKitError("PROVIDER_PROTOCOL", `HTTP ${response.status} from provider: ${detail}`, { details });
   }
   try {
     return await response.json();

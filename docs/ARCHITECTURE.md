@@ -22,7 +22,12 @@ tools/                    OPCIONALES DE PRODUCCIÓN — una carpeta por tool
                           única tool con dependencia npm (allowlist en el test)
 
 eval/ + scripts/          corpus versionado, evaluadores, runner, comparador
-tests/                    354 pruebas offline (node:test)
+compose/                  baterías-runtime: fábrica de runtime con tools estándar
+                          (entry point único del dominio «baterías»; re-exporta
+                          las fábricas de tools/batteries.js — el alias de
+                          compatibilidad solo puede vivir aquí: tools/ no puede
+                          importar src/)
+tests/                    363 pruebas offline (node:test)
 examples/                 (reservado; demos mínimas de documentación)
 ```
 
@@ -76,6 +81,13 @@ video:  host → frames adapter → fotogramas (timestamps) + audio →
 - Capacidades: `/api/tags` + `/api/show` para Ollama con caché TTL 60 s e
   invalidación en `setProvider`; OpenAI-compatible → `unknown` salvo
   declaración del host. `unknown` nunca se trata como soporte.
+- El contexto que SIRVE de verdad: `/api/show` da el máximo del modelo, pero
+  Ollama reutiliza la instancia cargada aunque el request pida más `num_ctx`
+  (reproducido en producción: host envenenado a 4096 hasta descargar el
+  modelo). `loadedContext()` (`GET /api/ps`) expone lo servido,
+  `ensureContext(numCtx)` descarga vía `keep_alive: 0` cuando conviene, y el
+  400 de contexto mapea a `PROVIDER_CONTEXT_OVERFLOW` con los tokens de cada
+  lado en `details`.
 
 ## Números medidos (2026-12-06)
 

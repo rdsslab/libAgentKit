@@ -252,8 +252,12 @@ export function createRuntime({
       // el evento: el host decide (recargar el scope, reintentar o aislar).
       if (error instanceof AgentKitError && error.code === "STATE_CONFLICT") {
         if (envelope) {
+          // El scopeId viaja en details: un bot multi-conversación recibe el
+          // warning del envelope y necesita saber a qué chat afecta sin
+          // mantener mapas paralelos (informe del bot ollama-bot, punto 2).
           addWarning(envelope, "STATE_CONFLICT",
-            "another writer saved this scope while the turn was running: this turn's state was NOT persisted");
+            "another writer saved this scope while the turn was running: this turn's state was NOT persisted",
+            { scopeId });
         }
         emit("warning", { code: "STATE_CONFLICT", scopeId, message: error.message });
         entry.updatedAt = Date.now();

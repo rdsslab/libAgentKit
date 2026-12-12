@@ -78,3 +78,21 @@ test("batteries: createBatteriesRuntime crea un runtime listo (multi-scope) con 
   assert.equal(out.scopeId, "chat-1");
   await runtime.close();
 });
+
+test("batteries: compose/ re-exporta todo el dominio (entry point único tras el movimiento 1.3.0)", async () => {
+  // En 1.2.x→1.3.0 createBatteriesRuntime se mudó de tools/ a compose/ y un
+  // import estático del host rompió el módulo entero. El alias vive aquí
+  // (compose → tools; la arquitectura prohíbe el inverso) y debe permanecer.
+  const compose = await import("../compose/batteries-runtime.js");
+  assert.equal(typeof compose.createBatteriesRuntime, "function");
+  assert.equal(typeof compose.createBatteriesRuntimeAsync, "function");
+  assert.equal(typeof compose.createBatteriesTools, "function");
+  assert.equal(typeof compose.createBatteriesAgent, "function");
+  assert.equal(typeof compose.autoLimitsFromProvider, "function");
+
+  // Mismo comportamiento que las originales de tools/.
+  const names = compose.createBatteriesTools().map((t) => t.name);
+  assert.deepEqual(names, ["calculator", "web_search", "fetch_page", "create_file"]);
+  const runtime = compose.createBatteriesRuntime({ provider: mockProvider() });
+  assert.equal(typeof runtime.send, "function");
+});

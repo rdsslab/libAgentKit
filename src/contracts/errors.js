@@ -27,6 +27,12 @@ export const ERROR_CODES = Object.freeze({
   PROVIDER_TIMEOUT: { recoverable: true, source: "provider" },
   PROVIDER_PROTOCOL: { recoverable: true, source: "provider" },
   PROVIDER_CANCELLED: { recoverable: true, source: "provider" },
+  // El provider rechazó la petición porque no cabe en el contexto REALMENTE
+  // servido (Ollama reutiliza la instancia cargada aunque el request pida más
+  // num_ctx: "request (N tokens) exceeds the available context size (M)").
+  // Es un fallo del entorno, no del protocolo: con descargar y recargar el
+  // modelo suele curarse (details lleva httpStatus y los tokens de cada lado).
+  PROVIDER_CONTEXT_OVERFLOW: { recoverable: true, source: "provider" },
   // tools
   TOOL_UNKNOWN: { recoverable: false, source: "tool" },
   TOOL_NOT_AUTHORIZED: { recoverable: false, source: "tool" },

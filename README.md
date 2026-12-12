@@ -17,7 +17,7 @@ proyecto previo: <https://github.com/rdsslab/libAgentKit>.
 ```bash
 git clone https://github.com/rdsslab/libAgentKit.git
 cd libAgentKit && npm install        # 1 dependencia directa: ajv
-npm test                             # 210 pruebas offline (~13 s)
+npm test                             # 363 pruebas offline (~14 s)
 ```
 
 Requiere Node.js ≥ 20.11 (el runtime no usa nada de Node 22; `import.meta.dirname`, que
@@ -217,12 +217,47 @@ con prefijo del servidor — un servidor MCP nunca puede ensombrecer una tool
 nativa ni a `ask_user`. Con `maxTools` (32 por defecto) se acota el menú que
 llega a la ventana de contexto. Demo: `node demo/demo-11-mcp.mjs`.
 
+### El contexto que Ollama sirve DE VERDAD (instancia cargada)
+
+Ollama reutiliza el modelo ya cargado aunque el request pida más `num_ctx`: si
+otra herramienta (o un arranque anterior) lo cargó a 4096, todo prompt de 5000
+tokens recibe `HTTP 400 "request (N tokens) exceeds the available context size
+(4096 tokens)"` hasta que alguien descargue el modelo. El kit no puede evitarlo
+(es el servidor), pero ya no lo disfraza:
+
+- **Código estable**: ese 400 llega al envelope como
+  `PROVIDER_CONTEXT_OVERFLOW` (recoverable) con
+  `details: { httpStatus, requestedTokens, servedTokens }` — el host decide
+  compactar/reintentar sin parsear prosa. Cualquier otro fallo HTTP del
+  provider lleva también `details.httpStatus`.
+- **`provider.loadedContext()`**: el contexto de la instancia REALMENTE
+  cargada (`GET /api/ps`), no el máximo del modelo (`/api/show`). Devuelve
+  `{ loaded, contextLength, model }`; nunca lanza.
+- **`provider.ensureContext(numCtx)`**: si lo servido es menor que lo pedido,
+  descarga el modelo (`POST /api/generate` con `keep_alive: 0`, el equivalente
+  HTTP documentado de `ollama stop`); la siguiente llamada lo recarga ya con el
+  `num_ctx` pedido. Devuelve `{ reloaded, servedContext }`.
+- **Autocura opcional**: `createOllamaProvider({ contextMismatch: "reload" })`
+  detecta el 400 de contexto, descarga el modelo y reintenta UNA vez sola.
+  Default `"error"`: mapea y no toca nada (comportamiento predecible; la cura
+  agresiva es decisión del host).
+
+```js
+const provider = createOllamaProvider({ model: "lfm3-omni:2b", options: { num_ctx: 32768 } });
+const served = await provider.loadedContext();      // { loaded: true, contextLength: 4096, ... }
+if (served.loaded && served.contextLength < 32768) await provider.ensureContext(32768);
+```
+
 ### Fábrica con baterías incluidas (`tools/batteries.js`)
 
 Para no cablear cada tool a mano, `createBatteriesTools` / `createBatteriesAgent` / `createBatteriesRuntime` (este último en `compose/batteries-runtime.js`)
 registran las tools estándar según configuración. Las que requieren
 parametrización/infra externa quedan **desactivadas** si no se configuran: no se
-registran (el modelo no las ve).
+registran (el modelo no las ve). Tras el incidente 1.2.x→1.3.0 (el movimiento de
+`createBatteriesRuntime` rompió los imports estáticos de los hosts),
+`compose/batteries-runtime.js` es el **entry point único del dominio**: también
+re-exporta `createBatteriesTools` y `createBatteriesAgent`, así un import desde
+ese módulo sobrevive a futuras reubicaciones.
 
 ```js
 import { createOllamaProvider } from "@rdsslab/agentkit";

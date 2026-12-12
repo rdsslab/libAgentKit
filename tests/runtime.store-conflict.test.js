@@ -89,6 +89,10 @@ test("runtime: un escritor concurrente no silencia el turno, lo marca", async ()
     codes(third.envelope).includes("STATE_CONFLICT"),
     `warnings: ${JSON.stringify(third.envelope.warnings)}`,
   );
+  // El warning del ENVELOPE lleva el scopeId en details: el host multi-chat
+  // necesita saber a qué conversación afecta sin mapas paralelos.
+  const conflict = third.envelope.warnings.find((warning) => warning.code === "STATE_CONFLICT");
+  assert.equal(conflict?.details?.scopeId, "S");
   const files = (await fs.readdir(dir)).filter((name) => name !== "_index.json" && name.endsWith(".json"));
   const onDisk = JSON.parse(await fs.readFile(path.join(dir, files[0]), "utf8"));
   assert.match(JSON.stringify(onDisk), /hola desde B/, "no se pisó el estado del otro escritor");
