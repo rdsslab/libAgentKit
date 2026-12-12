@@ -16,6 +16,9 @@ tools/                    OPCIONALES DE PRODUCCIÓN — una carpeta por tool
   calculator/  run-command/  web-search/  create-file/
   speech/whisper-local/   speech/supertonic-tts/
   media/frames/           video → fotogramas + audio → transcripción (STT inyectado)
+  mcp/                    puente MCP (SDK oficial): servidores MCP remotos
+                          (Streamable HTTP) o locales (stdio) → tools nativas;
+                          única tool con dependencia npm (allowlist en el test)
 
 eval/ + scripts/          corpus versionado, evaluadores, runner, comparador
 tests/                    123 pruebas offline (node:test, ~2 s)

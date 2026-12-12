@@ -11,10 +11,13 @@ node demo/demo-07-eventos-chat.mjs   # eventos con identidad (bot multi-chat)
 node demo/demo-08-ask-user.mjs       # preguntar al usuario a mitad de turno
 node demo/demo-09-compaction.mjs     # aviso de inicio/fin de compactación
 node demo/demo-10-batteries.mjs      # fábrica de tools "baterías incluidas"
+node demo/demo-11-mcp.mjs            # tools MCP remotas (DeepWiki) y locales (OpenFusionAPI)
 ```
 
 `demo-07` y `demo-09` también aceptan `OLLAMA_URL`/`AGENTKIT_MODEL` para correr
 contra un modelo real; sin esas variables usan el guion. `demo-10` no necesita modelo.
+`demo-11` necesita red para DeepWiki (y OpenFusionAPI en `:3000` para el local);
+`MCP_DEMO_WITH_MODEL=1` añade el turno completo del agente (requiere Ollama).
 
 ## Requisitos
 
@@ -48,6 +51,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-08-ask-user.mjs` | **Aclaraciones**: el turno se pausa (`needs_input`), se reanuda con `replyToMessageId`, y una pregunta sin responder caduca con `QUESTION_EXPIRED`. Sin dependencias. |
 | `demo-09-compaction.mjs` | **Compactación avisada**: `compaction.started`/`compaction.finished` llegan al host con `scopeId`+`messageId` y con `before`/`after`/`dropped`/`summaryChars`, para abrir y cerrar el "resumiendo…" en el chat correcto. Incluye la compactación manual (sin `messageId`). Sin dependencias. |
 | `demo-10-batteries.mjs` | **Fábrica de tools/runtime**: `createBatteriesTools`/`createBatteriesAgent`/`createBatteriesRuntime` registran las tools estándar; las que requieren config (run_command, speak, transcribe_audio) quedan desactivadas si no se parametrizan. Sin dependencias. |
+| `demo-11-mcp.mjs` | **Servidores MCP**: descubre y llama tools de un servidor MCP remoto (DeepWiki, Streamable HTTP) y local (gateway MCP de OpenFusionAPI en `:3000`). `MCP_DEMO_WITH_MODEL=1` añade un turno completo del agente; `MCP_DEMO_MAXTOOLS=5` acota el menú del modelo. |
 
 ## Las cuatro ideas que hay que llevarse
 

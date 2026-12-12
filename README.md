@@ -129,9 +129,47 @@ verificación de checksum (`assembleArtifact`).
 | `web_search` | Búsqueda web (Bing por defecto, sin API key) con interfaz inyectable + guard SSRF. SearXNG recomendado para uso real. |
 | `fetch_page` | Lee una URL pública (SSRF guard) y extrae texto/fragmentos relevantes. |
 | `create_file` | Artefactos con el contrato del núcleo (checksum real) |
+| `mcp` | Puente MCP: consume servidores MCP remotos (Streamable HTTP) o locales (stdio) y los expone como tools nativas del núcleo |
 | `speech/whisper-local` | STT (audio→texto) con [rdsslab/whisper-local](https://github.com/rdsslab/whisper-local) (Docker: `edwinspire/whisper-local`) |
 | `speech/supertonic-tts` | TTS (texto→audio) con [rdsslab/supertonic-tts-local](https://github.com/rdsslab/supertonic-tts-local) (Docker: `edwinspire/supertonic-tts`) |
 | `media/frames` | Video → fotogramas acotados + audio → transcripción (STT inyectado), estrategia declarada (`frames`/`frames+stt`) |
+
+### Servidores MCP (`tools/mcp/`)
+
+El puente MCP convierte las tools de **cualquier servidor MCP** — remoto por
+Streamable HTTP o local por stdio — en tools nativas del núcleo: misma
+validación ajv, mismos permisos (`allow/deny/ask` con reglas por recurso
+`mcp:servidor:tool`), mismos límites y auditoría. Depende del SDK oficial
+(`@modelcontextprotocol/sdk`); el núcleo sigue sin tocarlo (regla §11.7,
+allowlist en `tests/architecture.test.js`).
+
+```js
+import { createMcpTools } from "@rdsslab/agentkit/tools/mcp/index.js";
+
+// Remoto (DeepWiki, solo lectura, sin auth):
+const wiki = await createMcpTools({ server: "deepwiki", url: "https://mcp.deepwiki.com/mcp" });
+// Local (OpenFusionAPI en esta máquina, su gateway MCP por app):
+const ofapi = await createMcpTools({ server: "ofapi", url: "http://127.0.0.1:3000/api/demo/mcp/server/dev" });
+// Local por stdio (servidor MCP ejecutable):
+// const fs_ = await createMcpTools({ server: "fs", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] });
+// Con auth: headers: { Authorization: `Bearer ${token}` } — nunca se loguea.
+
+const agent = createAgent({
+  provider: createOllamaProvider({ model: "qwen3.5:4b", options: { num_ctx: 4096 } }),
+  tools: [...wiki.tools],   // cada tool llega como {server}__{nombre}, p. ej. deepwiki__read_wiki_structure
+  limits: { maxToolRounds: 4 },
+});
+// wiki.close() al apagar: el transporte stdio dueña de un proceso hijo lo libera.
+```
+
+Mapeo del contrato: `inputSchema` → `parameters` (validación ajv intacta),
+`annotations` MCP → `readOnly/destructive/openWorld` (hints que gobiernan
+paralelización y reintentos; sin hints el puente es conservador),
+`isError` → payload `{ error }` estructurado (el modelo lee el motivo y puede
+corregir; no quema el turno). Los nombres se sanea a `^[a-z_][a-z0-9_]{0,63}$`
+con prefijo del servidor — un servidor MCP nunca puede ensombrecer una tool
+nativa ni a `ask_user`. Con `maxTools` (32 por defecto) se acota el menú que
+llega a la ventana de contexto. Demo: `node demo/demo-11-mcp.mjs`.
 
 ### Fábrica con baterías incluidas (`tools/batteries.js`)
 

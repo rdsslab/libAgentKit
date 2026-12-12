@@ -63,6 +63,16 @@ test("architecture: src/runtime only imports node builtins and src/core|contract
   assert.deepEqual(violations, []);
 });
 
+/**
+ * Tools stay dependency-free EXCEPT for an explicit per-folder allowlist.
+ * The core keeps its 1-dependency rule (ajv); an optional tool may carry its
+ * own npm dependency only when the architecture test names it here AND the
+ * dependency is declared in package.json (so published installs resolve it).
+ */
+const TOOL_NPM_ALLOWLIST = new Map([
+  ["tools/mcp", ["@modelcontextprotocol/sdk"]], // official MCP client (bridge to remote/local MCP servers)
+]);
+
 test("architecture: tools only import the core (and node builtins), never each other", () => {
   const toolFiles = listFiles(path.join(ROOT, "tools"));
   assert.ok(toolFiles.length > 0, "tools/ must exist");
@@ -70,6 +80,7 @@ test("architecture: tools only import the core (and node builtins), never each o
   for (const file of toolFiles) {
     const relative = path.relative(ROOT, file);
     const ownDir = path.dirname(relative); // e.g. tools/calculator
+    const allowedNpm = TOOL_NPM_ALLOWLIST.get(ownDir) ?? [];
     for (const target of importsOf(file)) {
       if (target.startsWith("node:")) continue;
       const goesToCore = target.includes("src/core/") || target.includes("src/contracts/");
@@ -84,9 +95,29 @@ test("architecture: tools only import the core (and node builtins), never each o
         violations.push(`${relative} → ${target} (cross-tool)`);
         continue;
       }
-      // Non-relative, non-node, non-core import (e.g. an npm pkg) — forbidden in tools.
-      violations.push(`${relative} → ${target}`);
+      // Non-relative, non-node, non-core import: only the folder's allowlisted
+      // npm packages are accepted.
+      if (allowedNpm.some((pkg) => target === pkg || target.startsWith(`${pkg}/`))) continue;
+      const hint = allowedNpm.length > 0 ? "" : " (no npm dependency is allowlisted for this folder)";
+      violations.push(`${relative} → ${target}${hint}`);
     }
   }
   assert.deepEqual(violations, []);
+});
+
+test("architecture: every allowlisted tool dependency is declared in package.json", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const declared = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies };
+  const problems = [];
+  for (const [folder, packages] of TOOL_NPM_ALLOWLIST) {
+    for (const npmPackage of packages) {
+      const inUse = listFiles(path.join(ROOT, folder)).some((file) =>
+        importsOf(file).some((target) => target === npmPackage || target.startsWith(`${npmPackage}/`)),
+      );
+      if (inUse && !(npmPackage in declared)) {
+        problems.push(`${folder} imports "${npmPackage}" but package.json does not declare it`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
 });
