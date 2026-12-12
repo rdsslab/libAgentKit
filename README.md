@@ -133,6 +133,32 @@ verificación de checksum (`assembleArtifact`).
 | `speech/supertonic-tts` | TTS (texto→audio) con [rdsslab/supertonic-tts-local](https://github.com/rdsslab/supertonic-tts-local) (Docker: `edwinspire/supertonic-tts`) |
 | `media/frames` | Video → fotogramas acotados + audio → transcripción (STT inyectado), estrategia declarada (`frames`/`frames+stt`) |
 
+### Fábrica con baterías incluidas (`tools/batteries.js`)
+
+Para no cablear cada tool a mano, `createBatteriesTools` / `createBatteriesAgent`
+registran las tools estándar según configuración. Las que requieren
+parametrización/infra externa quedan **desactivadas** si no se configuran: no se
+registran (el modelo no las ve).
+
+```js
+import { createOllamaProvider } from "@rdsslab/agentkit";
+import { createBatteriesAgent } from "@rdsslab/agentkit/tools/batteries.js";
+
+const agent = createBatteriesAgent({
+  provider: createOllamaProvider({ model: "qwen3.5:4b" }),
+  // activas por defecto: calculator, webSearch, fetchPage, createFile
+  webSearch: { /* opciones de createWebSearchTool */ }, // o false para desactivar
+  runCommand: { allowedBinaries: ["ls", "uname"] },     // opt-in (requiere config)
+  speak: { baseUrl: "http://127.0.0.1:8001", voice: "F1" },      // opt-in
+  transcribeAudio: { baseUrl: "http://127.0.0.1:8080" },         // opt-in
+  // clarification: true (default) => ask_user también queda registrada
+});
+```
+
+- `true` activa con defaults (para tools sin config externa); `false`/`null` desactiva.
+- `runCommand`, `speak` y `transcribeAudio` requieren un objeto de configuración (o un `speaker`/`transcriber` ya construido); si no se pasan, quedan fuera.
+- `createBatteriesTools(config)` devuelve solo el array de tools, útil con `createAgent` o `createRuntime`.
+
 ### `web_search` (Bing por defecto, SearXNG recomendado)
 
 Por defecto usa scraping público (Bing, con fallback). Es conveniente pero puede bloquearse por anti-bot. Para uso confiable, se recomienda **SearXNG** local (self-hosted, sin API key, JSON):

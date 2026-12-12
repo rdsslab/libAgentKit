@@ -2,6 +2,14 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.2.0] — 2026-12-12
+
+### Added — tools
+- **Fábrica "baterías incluidas"** (`tools/batteries.js`, fuera del núcleo): `createBatteriesTools(config?)` construye la lista de tools estándar y `createBatteriesAgent({ provider, ... })` crea el agent ya configurado.
+- Por defecto registra las tools sin config externa: `calculator`, `web_search`, `fetch_page`, `create_file`. `run_command`, `transcribeAudio` y `speak` quedan desactivadas (no se registran) si no se pasa configuración explícita.
+- `false`/`null` desactiva, `true` activa con defaults (tools sin config externa), y un objeto parametriza la tool. `speak`/`transcribeAudio` aceptan `{ baseUrl, ... }` o un `speaker`/`transcriber` ya construido; `runCommand` exige config explícita. `extraTools` permite agregar tools propias.
+- Demo `demo/demo-10-batteries.mjs` y documentación en README / `demo/README.md`.
+
 ## [1.1.1] — 2026-12-10
 
 Nada de la API cambia; son arreglos de empaquetado y de la línea de comandos

@@ -3,17 +3,18 @@
 Ejemplos de uso, ordenados del más simple al más complejo. Cada script es
 independiente: `node demo/demo-XX-*.mjs`.
 
-Y tres que no necesitan nada instalado (llevan un proveedor de guion propio),
+Y cuatro que no necesitan nada instalado (llevan un proveedor de guion propio / no llaman modelo),
 para ver el flujo completo sin levantar un modelo:
 
 ```bash
 node demo/demo-07-eventos-chat.mjs   # eventos con identidad (bot multi-chat)
 node demo/demo-08-ask-user.mjs       # preguntar al usuario a mitad de turno
 node demo/demo-09-compaction.mjs     # aviso de inicio/fin de compactación
+node demo/demo-10-batteries.mjs      # fábrica de tools "baterías incluidas"
 ```
 
 `demo-07` y `demo-09` también aceptan `OLLAMA_URL`/`AGENTKIT_MODEL` para correr
-contra un modelo real; sin esas variables usan el guion.
+contra un modelo real; sin esas variables usan el guion. `demo-10` no necesita modelo.
 
 ## Requisitos
 
@@ -46,6 +47,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-07-eventos-chat.mjs` | **Eventos con identidad**: `tool.started`/`tool.finished` para abrir y cerrar el "consultando…" en el chat correcto (`scopeId`+`sessionId`+`messageId`). Sin dependencias. |
 | `demo-08-ask-user.mjs` | **Aclaraciones**: el turno se pausa (`needs_input`), se reanuda con `replyToMessageId`, y una pregunta sin responder caduca con `QUESTION_EXPIRED`. Sin dependencias. |
 | `demo-09-compaction.mjs` | **Compactación avisada**: `compaction.started`/`compaction.finished` llegan al host con `scopeId`+`messageId` y con `before`/`after`/`dropped`/`summaryChars`, para abrir y cerrar el "resumiendo…" en el chat correcto. Incluye la compactación manual (sin `messageId`). Sin dependencias. |
+| `demo-10-batteries.mjs` | **Fábrica de tools**: `createBatteriesTools`/`createBatteriesAgent` registran las tools estándar; las que requieren config (run_command, speak, transcribe_audio) quedan desactivadas si no se parametrizan. Sin dependencias. |
 
 ## Las cuatro ideas que hay que llevarse
 
