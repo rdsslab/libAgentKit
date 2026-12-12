@@ -2,6 +2,51 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.4.0] — 2026-12-12
+
+### Added — tools
+- **Puente MCP** (`tools/mcp/`): consume servidores **MCP** (Model Context
+  Protocol) y expone sus tools como tools nativas del núcleo.
+  - Transportes: **Streamable HTTP** (remotos — DeepWiki, Microsoft Learn —
+    y locales — el gateway MCP por app de OpenFusionAPI) y **stdio** (servidores
+    MCP ejecutables). Implementado sobre el SDK oficial
+    `@modelcontextprotocol/sdk` (única dependencia nueva; el núcleo no la toca —
+    allowlist por carpeta en `tests/architecture.test.js`).
+  - `createMcpTools({ server, url | command, headers, timeoutMs, maxTools })`
+    devuelve `{ tools, warnings, serverInfo, close }`; el host hace spread en
+    `createAgent({ tools: [...] })` y llama `close()` al apagar.
+  - Mapeo del contrato: `inputSchema` → `parameters` (ajv intacto), `annotations`
+    MCP → `readOnly/destructive/openWorld` (hints; sin hints, conservador),
+    `idempotentHint` → `idempotent`, `isError` → payload `{ error }` estructurado
+    para el modelo (no quema el turno), `resource` → `mcp:servidor:tool` para
+    reglas de permiso.
+  - Sanidad: nombres MCP saneados a `^[a-z_][a-z0-9_]{0,63}$` con prefijo
+    `{server}__` SIEMPRE aplicado (un servidor MCP no puede ensombrecer tools
+    nativas ni `ask_user`), dedupe de colisiones, descripciones recortadas a
+    2000 chars, `maxTools` (32 por defecto) acota el menú de contexto.
+  - Handshake con techo propio (el SDK usa 60 s por defecto; aquí manda
+    `timeoutMs`), errores acotados que nunca filtran cabeceras/env.
+
+### Changed — arquitectura
+- `tests/architecture.test.js`: las tools siguen sin importarse entre sí, pero
+  ahora existe una allowlist explícita de dependencias npm por carpeta de tool
+  (`tools/mcp` → `@modelcontextprotocol/sdk`), verificada contra
+  `package.json#dependencies`. El núcleo conserva su regla de 1 dependencia.
+
+### Docs + demo
+- README (sección "Servidores MCP"), `docs/ARCHITECTURE.md` (mapa de módulos),
+  `docs/SECURITY.md` (fila de riesgo del puente MCP), `demo/demo-11-mcp.mjs`
+  (remoto DeepWiki + local OpenFusionAPI, con turno completo opcional vía
+  `MCP_DEMO_WITH_MODEL=1`).
+
+### Pruebas
+- `tests/tools.mcp.test.js` (8 pruebas offline): validación de opciones,
+  techo de handshake, fixture stdio (mapeo/saneado/`isError`/annotations),
+  fixture Streamable HTTP (nombres hostiles, auth por cabecera), techo
+  `maxTools`, timeout por tool, integración con permisos del registro y
+  **loop completo de sesión** contra un servidor MCP local. Fixtures:
+  `tests/fixtures/mcp-stdio-server.mjs`, `tests/fixtures/mcp-http-server.mjs`.
+
 ## [1.3.0] — 2026-12-12
 
 ### Changed — tools
