@@ -25,6 +25,17 @@ const CONTEXT_OVERFLOW_RE =
   /request \((\d+) tokens?\) exceeds the available context size \((\d+) tokens?\)/i;
 const CONTEXT_OVERFLOW_LOOSE_RE = /exceeds the (?:available )?context (?:size|length)/i;
 
+/**
+ * Contrato de /api/chat: los campos de PETICIÓN van al raíz del body
+ * (`keep_alive`, `format`, `think`) y los parámetros de modelo/runtime VAN
+ * ANIDADOS en `options` (`num_ctx`, `num_predict`, `repeat_penalty`, …).
+ * Aplanar todo al raíz (bug hasta 1.6.0) hacía que Ollama ignorara los
+ * parámetros en silencio: el modelo se servía con su contexto por defecto y
+ * truncaba (17.012 tokens → ~2.050 observados en producción), y hasta la
+ * autocura de 1.6.0 recargaba con el contexto equivocado.
+ */
+const ROOT_FIELDS = new Set(["keep_alive", "format", "think"]);
+
 function parseContextOverflow(message) {
   const text = typeof message === "string" ? message : "";
   const strict = CONTEXT_OVERFLOW_RE.exec(text);
@@ -169,12 +180,30 @@ export function createOllamaProvider({
       for (const [key, value] of Object.entries(options ?? {})) {
         if (value !== undefined && value !== null) cleanOptions[key] = value;
       }
+      // Separar campos de petición (raíz) de parámetros de modelo (anidados).
+      // Un host que ya pasaba `options` anidado (el parche del bot contra el
+      // aplanado) sigue valiendo: se fusiona; las claves planas documentadas
+      // ganan la colisión.
+      const rootFields = {};
+      const flatParams = {};
+      let nestedParams = null;
+      for (const [key, value] of Object.entries(cleanOptions)) {
+        if (key === "options" && value && typeof value === "object" && !Array.isArray(value)) {
+          nestedParams = { ...(nestedParams ?? {}), ...value };
+        } else if (ROOT_FIELDS.has(key)) {
+          rootFields[key] = value;
+        } else {
+          flatParams[key] = value;
+        }
+      }
+      const modelOptions = { ...(nestedParams ?? {}), ...flatParams };
       const body = {
         model,
         messages: messages.map(toWireMessage),
         stream: false,
-        ...cleanOptions,
+        ...rootFields,
       };
+      if (Object.keys(modelOptions).length > 0) body.options = modelOptions;
       if (tools && tools.length > 0) body.tools = tools.map(toWireTool);
       let attemptedReload = false;
       for (;;) {

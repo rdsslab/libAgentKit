@@ -430,3 +430,29 @@ test("session: sin ventana conocida no se recortan imágenes (no hay con qué ca
   const userMessage = provider.calls.at(-1).messages.filter((m) => m.role === "user").at(-1);
   assert.equal(userMessage.images.length, 8);
 });
+
+test("session: retainAttachmentBytes honra el flag en exportState (base64); por defecto los bytes se eliminan", async () => {
+  const png = tinyPng();
+  const base = { provider: { capabilities: { vision: true, toolCalling: true } } };
+
+  // Default (false): solo metadatos — los bytes jamás salen del proceso.
+  const plain = buildAgent([{ text: "ok", toolCalls: [] }], base).agent.createSession({ id: "s" });
+  await plain.send({ messageId: "u-1", text: "mira", attachments: [{ data: png, mimeType: "image/png", name: "x.png" }] });
+  const plainState = plain.exportState();
+  const plainAtt = plainState.session.history.flatMap((e) => e.attachments ?? []);
+  assert.equal(plainAtt.length, 1);
+  assert.equal("bytesBase64" in plainAtt[0], false);
+  assert.equal("bytes" in plainAtt[0], false);
+
+  // Opt-in (true): el host invitó los bytes — viajan como bytesBase64.
+  const keeping = buildAgent([{ text: "ok", toolCalls: [] }], {
+    ...base,
+    agent: { limits: { retainAttachmentBytes: true } },
+  }).agent.createSession({ id: "s2" });
+  await keeping.send({ messageId: "u-1", text: "mira", attachments: [{ data: png, mimeType: "image/png", name: "x.png" }] });
+  const keptState = keeping.exportState();
+  const keptAtt = keptState.session.history.flatMap((e) => e.attachments ?? []);
+  assert.equal(keptAtt.length, 1);
+  assert.equal(keptAtt[0].bytesBase64, png.toString("base64"));
+  assert.equal(keptAtt[0].sha256.length, 64);
+});

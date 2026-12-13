@@ -330,3 +330,45 @@ test("ollama: ensureContext descarga solo si el contexto servido es menor", asyn
     await assert.rejects(() => provider.ensureContext(0), TypeError);
   });
 });
+
+// ---- Contrato de wire format: parámetros de modelo ANIDADOS en options ----
+
+test("ollama: los parámetros de modelo viajan anidados en body.options; keep_alive/format/think al raíz", async () => {
+  await withServer({}, async ({ requests, baseUrl }) => {
+    const provider = createOllamaProvider({
+      baseUrl,
+      model: "fake",
+      options: { num_ctx: 32768, num_predict: 256, repeat_penalty: 1.1, keep_alive: "5m", format: "json" },
+    });
+    await provider.chat({ messages: [{ role: "user", text: "hola" }], tools: [] });
+    const sent = requests.find((r) => r.url === "/api/chat");
+    // Parámetros de modelo: ANIDADOS (en el raíz Ollama los ignoraba en silencio).
+    assert.deepEqual(sent.body.options, { num_ctx: 32768, num_predict: 256, repeat_penalty: 1.1 });
+    assert.equal(sent.body.num_ctx, undefined, "num_ctx NO va al raíz");
+    // Campos de petición: RAÍZ (dentro de options Ollama no los leería).
+    assert.equal(sent.body.keep_alive, "5m");
+    assert.equal(sent.body.format, "json");
+  });
+});
+
+test("ollama: un host que ya pasaba options anidado sigue funcionando; las claves planas ganan", async () => {
+  await withServer({}, async ({ requests, baseUrl }) => {
+    const provider = createOllamaProvider({
+      baseUrl,
+      model: "fake",
+      options: { num_ctx: 32768, options: { num_ctx: 8192, temperature: 0.5 } }, // doble paso del bot
+    });
+    await provider.chat({ messages: [{ role: "user", text: "hola" }], tools: [] });
+    const sent = requests.find((r) => r.url === "/api/chat");
+    assert.deepEqual(sent.body.options, { num_ctx: 32768, temperature: 0.5 });
+  });
+});
+
+test("ollama: sin opciones no hay clave options en el body", async () => {
+  await withServer({}, async ({ requests, baseUrl }) => {
+    const provider = createOllamaProvider({ baseUrl, model: "fake" });
+    await provider.chat({ messages: [{ role: "user", text: "hola" }], tools: [] });
+    const sent = requests.find((r) => r.url === "/api/chat");
+    assert.equal("options" in sent.body, false);
+  });
+});

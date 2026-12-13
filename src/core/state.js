@@ -23,7 +23,9 @@ export function buildSessionState({ id, system, history, summary, pendingQuestio
       id,
       ...(typeof scopeId === "string" && scopeId ? { scopeId } : {}),
       ...(system != null ? { system } : {}),
-      history: history.map(serializeHistoryEntry),
+      history: history.map((entry) => serializeHistoryEntry(entry, {
+        retainBytes: limits?.retainAttachmentBytes === true,
+      })),
       ...(summary ? { summary } : {}),
       ...(pendingQuestion ? { pendingQuestion } : {}),
       toolNames: [...toolNames],
@@ -36,14 +38,22 @@ export function buildSessionState({ id, system, history, summary, pendingQuestio
   };
 }
 
-function serializeHistoryEntry(entry) {
-  // Attachment bytes never leave the process uninvited. Only metadata persists.
+function serializeHistoryEntry(entry, { retainBytes = false } = {}) {
+  // Attachment bytes never leave the process uninvited: solo metadatos, SALVO
+  // que el host los invite explícitamente con limits.retainAttachmentBytes.
+  // Antes el flag era un knob muerto: llenaba la memoria del proceso con los
+  // bytes (session.#userEntry) y serializeHistoryEntry los eliminaba SIEMPRE,
+  // así que ni el estado persistido ni el modelo los veían jamás. Viajan como
+  // base64 (`bytesBase64`) para no hinchar el JSON con el formato de Buffer.
   const attachments = (entry.attachments ?? []).map((a) => ({
     name: a.name,
     mimeType: a.mimeType,
     sizeBytes: a.sizeBytes,
     ...(typeof a.sha256 === "string" && a.sha256 ? { sha256: a.sha256 } : {}),
     ...(typeof a.ref === "string" && a.ref ? { ref: a.ref } : {}),
+    ...(retainBytes && Buffer.isBuffer(a.bytes) && a.bytes.length > 0
+      ? { bytesBase64: a.bytes.toString("base64") }
+      : {}),
   }));
   const q = Number.isInteger(entry.q) && entry.q >= 0 ? entry.q : 0;
   return {

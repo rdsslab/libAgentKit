@@ -2,6 +2,41 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.6.1] — 2026-12-12
+
+Dos defectos encontrados revisando el bot contra 1.6.0. Ninguno cambia la API
+declarada; uno de ellos anula en la práctica buena parte de la configuración
+del provider Ollama desde siempre.
+
+### Fixed — crítico: los parámetros de modelo nunca llegaban a Ollama
+- **`createOllamaProvider` aplanaba `options` al raíz del body**, pero el
+  contrato de `/api/chat` lee los parámetros de modelo/runtime ANIDADOS en
+  `options` (`num_ctx`, `num_predict`, `repeat_penalty`, …): Ollama los
+  ignoraba en silencio y el modelo se servía con su contexto por defecto
+  (17.012 tokens → ~2.050 observados en producción). También anulaba la
+  autocura de 1.6.0: la recarga cargaba con el contexto equivocado.
+  Ahora: los parámetros van anidados en `body.options`; `keep_alive`,
+  `format` y `think` se mantienen al raíz (campos de petición, ahí sí los
+  lee). Un host que ya pasaba `options` anidado (el parche del bot contra el
+  bug) sigue funcionando: se fusiona y las claves planas documentadas ganan
+  la colisión. La propiedad `provider.options` (que el núcleo lee para el
+  presupuesto de contexto) no cambia.
+
+### Fixed — `retainAttachmentBytes: true` era un knob muerto
+- El flag llenaba la memoria del proceso con los bytes
+  (`session.#userEntry`) pero `serializeHistoryEntry` los eliminaba SIEMPRE
+  del estado: ni `exportState()` ni el modelo los veían jamás. Ahora el
+  opt-in es real: con `retainAttachmentBytes: true` el estado persiste los
+  bytes como `bytesBase64` (junto a `mimeType`/`sha256`); por defecto
+  (false) siguen sin salir del proceso. La retención con TTL por scope
+  (punto 5 del informe del bot) sigue pendiente como feature.
+
+### Pruebas
+- `tests/providers.ollama.test.js`: +3 (anidado correcto, doble-paso del bot
+  compatible, sin `options` cuando no hay parámetros). +
+  `tests/core.session.test.js`: +1 (flag honrado con base64, default
+  elimina). Total 367 offline.
+
 ## [1.6.0] — 2026-12-12
 
 Del informe del bot `ollama-bot` (OpenFusionAPI sobre agentkit 1.3.0, ~10 h de
