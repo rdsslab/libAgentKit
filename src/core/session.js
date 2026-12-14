@@ -466,8 +466,12 @@ export class AgentSession {
       this.#pendingQuestion = { questionId, messageId: envelope.messageId, resumeState: { questionId } };
       this.#emit(EVENT_TYPES.QUESTION_ASKED, { questionId });
     } else {
-      addTextBlock(envelope, turn.text);
-      if (turn.text.length === 0) addWarning(envelope, "EMPTY_RESPONSE", "the model returned no text for the final response");
+      // Un texto de solo espacios se ve en blanco igual que "" y antes se
+      // colaba sin EMPTY_RESPONSE: el host que miraba ese código se quedaba a
+      // ciegas (y content llevaba un bloque " " inútil). Se trata como vacío.
+      const hasVisibleText = turn.text.trim().length > 0;
+      if (hasVisibleText) addTextBlock(envelope, turn.text);
+      if (!hasVisibleText) addWarning(envelope, "EMPTY_RESPONSE", "the model returned no text for the final response");
     }
     for (const block of jsonBlocks) addJsonBlock(envelope, block.value, block.tool);
     for (const { descriptor, bytes } of artifacts) this.#attachArtifact(envelope, descriptor, bytes);

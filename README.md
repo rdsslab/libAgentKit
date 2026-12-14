@@ -212,7 +212,9 @@ createRuntime({
 
 Regla práctica para modelos ≤4B: 2–4 tools en total (incluida `ask_user`) y
 `requireTool` para la tool que no debe faltar. Por encima de 6–8 tools la tasa
-de llamada cae mucho.
+de llamada cae mucho. Con ≤2B, baja también `limits.maxToolRounds` a 2: cada
+ronda re-procesa el prompt y un modelo que no encuentra lo que busca tiende a
+repetir la misma búsqueda hasta agotar el presupuesto.
 
 ## Tools opcionales (`tools/`, código de producción fuera del núcleo)
 
@@ -348,7 +350,7 @@ await runtime.send({ scopeId: String(chatId), messageId: String(msgId), text });
 
 ### `web_search` (Bing por defecto, SearXNG recomendado)
 
-Por defecto usa scraping público (Bing, con fallback). Es conveniente pero puede bloquearse por anti-bot. Para uso confiable, se recomienda **SearXNG** local (self-hosted, sin API key, JSON):
+Por defecto usa scraping público (Bing, con fallback a DuckDuckGo). Es conveniente pero puede bloquearse por anti-bot. Para uso confiable —y sobre todo **para citar**— se recomienda **SearXNG** local (self-hosted, sin API key, JSON):
 
 ```js
 import { createWebSearchTool, searxngSearch, bingSearch, autoWebSearch } from "@rdsslab/agentkit/tools/web-search/index.js";
@@ -356,8 +358,8 @@ import { createWebSearchTool, searxngSearch, bingSearch, autoWebSearch } from "@
 // Recomendado (SearXNG local)
 const web = createWebSearchTool({ search: (q) => searxngSearch({ baseUrl: "http://127.0.0.1:8888", ...q }) });
 
-// Por defecto (sin config): Bing/auto scraping
-const webDefault = createWebSearchTool(); // usa bingSearch por defecto
+// Por defecto (sin config): auto scraping (Bing → DuckDuckGo)
+const webDefault = createWebSearchTool(); // usa autoWebSearch por defecto
 
 // La interfaz inyectable recibe el contexto de tool como 2º argumento
 // (scopeId/sessionId/messageId/callId/signal): útil para cachear por scope o
@@ -373,6 +375,8 @@ const webConCaptura = createWebSearchTool({
 ```
 
 Nota: además del provider, los resultados estructurados de `web_search` (`output: "json"`) llegan al consumidor como bloque `json` del envelope (`block.tool === "web_search"`), así que la captura post-turno por mensaje también es posible sin envolver nada.
+
+**Citas y wrappers de Bing (1.7.0).** Bing devuelve los resultados orgánicos envueltos en `https://www.bing.com/ck/a?...&u=a1<base64url>`; ese wrapper responde **200 con una página de redirección JavaScript sin contenido**, así que citarlo no sirve y `fetch_page` no obtiene nada (el modelo acaba repitiendo la búsqueda y agotando rondas). El extractor los desenvuelve al destino real y descarta los wrappers sin destino válido; si Bing se queda sin resultados utilizables, `autoWebSearch` cae a DuckDuckGo. Aun así, para producción y citas fiables: SearXNG o `httpJsonSearch`.
 
 SearXNG: habilitar `format: json` en `settings.yml` y exponerlo solo en localhost.
 

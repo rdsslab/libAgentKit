@@ -585,3 +585,16 @@ test("session: si la ronda final sin tools falla, se aplica D-08 (el texto previ
   assert.equal(result.content[0]?.text ?? "", "", "sin texto inventado");
   assert.ok(result.warnings.some((w) => w.code === "TOOL_LIMIT_ROUNDS"));
 });
+
+test("session: texto de solo espacios cuenta como vacío (EMPTY_RESPONSE y sin bloque inútil)", async () => {
+  for (const blank of ["\n", " ", "\n\n\t "]) {
+    const { agent } = buildAgent([
+      { text: blank, toolCalls: [{ name: "echo", arguments: { value: "x" } }] },
+      { text: blank, toolCalls: [] },
+    ], { agent: { limits: { maxToolRounds: 2 } } });
+    const result = await agent.createSession({ id: "s" }).send({ messageId: "u-1", text: "hola" });
+    assert.equal(result.status, "completed");
+    assert.equal(result.content.some((b) => b.type === "text"), false, `sin bloque de texto para ${JSON.stringify(blank)}`);
+    assert.ok(result.warnings.some((w) => w.code === "EMPTY_RESPONSE"), `EMPTY_RESPONSE para ${JSON.stringify(blank)}`);
+  }
+});

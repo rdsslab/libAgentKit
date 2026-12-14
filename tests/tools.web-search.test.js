@@ -272,3 +272,49 @@ test("web_search tool: el provider inyectable recibe el contexto de tool (scopeI
   assert.equal(captured.length, 2);
   assert.equal(captured[1].scopeId, undefined);
 });
+
+test("bing extractor: desenvuelve redirects ck/a (u=a1<base64url>) y descarta wrappers rotos", () => {
+  const target = "a1" + Buffer.from("https://www.iana.org/help/example-domains").toString("base64url");
+  const html = `<ol id="b_results">
+    <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=${target}&amp;ntb=1">IANA</a></h2><p>uno</p></li>
+    <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=xyz&amp;u=no-es-base64-valido">Roto</a></h2><p>dos</p></li>
+    <li class="b_algo"><h2><a href="https://example.com/directo">Directo</a></h2><p>tres</p></li>
+  </ol>`;
+  const results = extractBingResults(html, 5);
+  // El wrapper sin destino útil se descarta: no es citable ni fetchable.
+  assert.deepEqual(results.map((r) => r.url), ["https://www.iana.org/help/example-domains", "https://example.com/directo"]);
+  assert.deepEqual(results.map((r) => r.title), ["IANA", "Directo"]);
+});
+
+test("bing extractor: acepta la variante u=<url percent-encoded>", () => {
+  const html = `<li class="b_algo"><h2>
+    <a href="https://www.bing.com/ck/a?u=https%3A%2F%2Fexample.org%2Fpage">Ejemplo</a></h2><p>s</p></li>`;
+  const results = extractBingResults(html, 5);
+  assert.equal(results[0].url, "https://example.org/page");
+});
+
+test("autoWebSearch: si Bing solo devuelve wrappers rotos, cae a DuckDuckGo", async () => {
+  const bingHtml = `<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=@@@">Roto</a></h2><p>s</p></li>`;
+  const ddgHtml = `<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fok">Bueno</a>`;
+  const out = await autoWebSearch({
+    query: "test",
+    maxResults: 3,
+    fetchImpl: async (url) => {
+      const u = String(url);
+      const html = u.includes("bing.com") ? bingHtml : ddgHtml;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "text/html" }),
+        body: {
+          getReader: () => {
+            let sent = false;
+            return { read: async () => (sent ? { done: true } : ((sent = true), { done: false, value: Buffer.from(html) })) };
+          },
+        },
+      };
+    },
+  });
+  assert.equal(out.engine, "duckduckgo");
+  assert.equal(out.results[0].url, "https://example.org/ok");
+});

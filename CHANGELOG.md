@@ -39,6 +39,29 @@ existente cambia por defecto.
   `droppedNames` (hasta 10). El host puede recortar y reintentar en vez de
   adivinar cuántos y cuáles cayeron.
 
+### Fixed — `web_search` por defecto: URLs de redirección de Bing
+- Bing envuelve los resultados orgánicos en
+  `https://www.bing.com/ck/a?...&u=a1<base64url>` (o `u=<url percent-encoded>`).
+  Ese wrapper responde **200 con una página de redirección JavaScript de ~1,8 KB
+  y sin contenido**, no un 3xx: citar esa URL no sirve y `fetch_page` no obtiene
+  nada, así que el modelo repetía la búsqueda hasta agotar rondas (reproducido:
+  4 llamadas y respuesta vacía con Bing, 1 y correcta con SearXNG). Como
+  `autoWebSearch` solo caía a DDG con `results.length === 0`, con wrappers
+  «había resultados» y **nunca** probaba DuckDuckGo. Nuevo `unwrapBingRedirect`
+  (exportado) aplicado en `extractBingResults`: desenvuelve `u` al destino real,
+  deja intactas las URLs directas y **descarta** (`null`) los wrappers sin
+  destino válido. Si Bing se queda sin filas útiles, `autoWebSearch` cae a
+  DuckDuckGo. Afecta también a la variante `u=https%3A%2F%2F…`.
+
+### Fixed — `EMPTY_RESPONSE` no cubría el texto de solo espacios
+- El warning se emitía solo con `text === ""`. Un turno que agotaba rondas y
+  volvía `"\n"` o `" "` dejaba `content` con un bloque de texto invisible y
+  **sin** `EMPTY_RESPONSE`, así que un host que decidía por ese código se
+  quedaba en blanco (y no disparaba tampoco `RESPONSE_TOO_SHORT`, cuyo umbral
+  por defecto es 1 carácter). Ahora el texto se evalúa con `trim()`: si no queda
+  nada visible no se añade bloque de texto y se emite `EMPTY_RESPONSE`. Cambio
+  aditivo en warnings; `RESPONSE_TOO_SHORT` no cambia.
+
 ### Fixed — gate de evaluación: el p95 ya no «falla» por ruido de scheduling
 - El gate de `compare.mjs --fail-on-regression` comparaba el `p95` aunque la
   corrida no fuera comparable (conjunto ejecutado, entorno o `repeat`
@@ -58,7 +81,18 @@ existente cambia por defecto.
   (`includeTools: false` sin reset y con default intacto; `requireTool`
   atraviesa el runtime). `tests/eval.harness.test.js`: +3 deterministas del
   gate (`p95` bajo el suelo, `p95` comparable que sí falla, `repeat` distinto
-  que no gatea el `p95`). Total 379 offline.
+  que no gatea el `p95`). `tests/core.session.test.js`: +1 (texto de solo
+  espacios → sin bloque de texto y `EMPTY_RESPONSE`).
+  `tests/tools.web-search.test.js`: +3 (wrapper `u=a1<base64url>` y descarte de
+  wrappers rotos, variante percent-encoded, fallback Bing→DDG cuando Bing no
+  deja filas útiles). Total 383 offline.
+
+### Documentación
+- `README.md`: `web_search` documenta el default `autoWebSearch` (Bing →
+  DuckDuckGo), los wrappers de Bing, y la regla práctica de
+  `maxToolRounds: 2` para modelos ≤2B.
+- `tools/web-search/README.md`: fallback Bing → DuckDuckGo y desenvolvimiento
+  de wrappers; para citas fiables, SearXNG o `httpJsonSearch`.
 
 ## [1.6.1] — 2026-12-12
 

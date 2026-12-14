@@ -59,12 +59,25 @@ const webSearch = createWebSearchTool({
 Para APIs con shape anidado (Brave: `{web:{results:[…]}}`) inyecta tu propia
 función `search` que devuelva `{ engine, results: [{title, url, snippet, date?}] }`.
 
-## Fallback incluido: scraping de DuckDuckGo
+## Fallback incluido: scraping de Bing → DuckDuckGo
 
-`duckduckgoSearch` va como default de conveniencia y **suele estar bloqueado**
-(HTTP 202 + página anti-bot, verificado en producción). La tool distingue el
-bloqueo de «0 resultados»: el modelo recibe un error accionable en vez de una
-respuesta engañosa.
+`createWebSearchTool()` sin configurar usa `autoWebSearch`: intenta **Bing** y,
+si no devuelve resultados utilizables, **DuckDuckGo**. Ambos son scraping de
+conveniencia y suelen estar bloqueados (HTTP 202 + página anti-bot, verificado
+en producción). La tool distingue el bloqueo de «0 resultados»: el modelo recibe
+un error accionable en vez de una respuesta engañosa.
+
+**Wrappers de Bing (1.7.0).** Bing envuelve los resultados orgánicos en
+`https://www.bing.com/ck/a?...&u=a1<base64url>`. Ese wrapper responde **200 con
+una redirección JavaScript sin contenido**: citarlo no sirve y `fetch_page`
+recibe una página vacía (el modelo repite la búsqueda hasta agotar rondas).
+`extractBingResults` desenvuelve `u` (base64url o URL percent-encoded) al
+destino real y **descarta** los wrappers sin destino válido; si Bing se queda
+sin ninguna fila útil, `autoWebSearch` cae a DuckDuckGo. Para citas fiables
+sigue siendo mejor SearXNG o `httpJsonSearch`.
+
+Para usar Bing solo (sin fallback), pásalo explícito:
+`createWebSearchTool({ search: (input) => bingSearch(input) })`.
 
 ## Seguridad
 

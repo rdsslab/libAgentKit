@@ -160,6 +160,42 @@ export async function duckDuckGoSearch({ query, maxResults = 5, region = "es-es"
   return { engine: "duckduckgo", results };
 }
 
+/**
+ * Bing wraps organic results in `https://www.bing.com/ck/a?...&u=a1<base64url>`
+ * (with `u=https%3A%2F%2F...` in some variants). That wrapper answers 200 with
+ * a JavaScript redirect page and no content: citing it is useless and fetching
+ * it yields nothing (the model retries the search until rounds run out).
+ * Returns the real destination, the URL unchanged when it is not a Bing
+ * wrapper, and null when it is a wrapper with no usable target (drop the row).
+ */
+export function unwrapBingRedirect(url) {
+  let parsed;
+  try {
+    parsed = new URL(String(url));
+  } catch {
+    return url;
+  }
+  if (!/(^|\.)bing\.com$/i.test(parsed.hostname)) return url;
+  if (!/^\/ck\/a\/?$/i.test(parsed.pathname)) return url;
+  const raw = parsed.searchParams.get("u");
+  if (!raw) return null;
+  let decoded = raw;
+  if (/^a1[A-Za-z0-9_-]+$/.test(raw)) {
+    try {
+      decoded = Buffer.from(raw.slice(2), "base64url").toString("utf8");
+    } catch {
+      return null;
+    }
+  } else {
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      return null;
+    }
+  }
+  return /^https?:\/\//i.test(decoded) ? decoded : null;
+}
+
 /** Parse Bing HTML results (exported for tests; layouts change). */
 export function extractBingResults(html, maxResults = 5) {
   const results = [];
@@ -170,8 +206,8 @@ export function extractBingResults(html, maxResults = 5) {
     const chunk = block[1];
     const linkMatch = chunk.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i) || chunk.match(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
     if (!linkMatch) continue;
-    const url = decodeEntities(linkMatch[1]);
-    if (!/^https?:\/\//i.test(url)) continue;
+    const url = unwrapBingRedirect(decodeEntities(linkMatch[1]));
+    if (!url || !/^https?:\/\//i.test(url)) continue;
     const title = stripTags(linkMatch[2]);
     if (!title) continue;
     const snippetMatch = chunk.match(/<p[^>]*>([\s\S]*?)<\/p>/i) || chunk.match(/<div[^>]+class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
