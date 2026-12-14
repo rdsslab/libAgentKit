@@ -64,6 +64,14 @@ detrás de un número que solo medía nuestro propio límite.
 se cuentan en `totals.timeouts` / `timedOutCases` y se publican aparte
 (`p95WithTimeoutsMs`). El gate informa ambos.
 
+**Refinado en 1.7.0**: el gate comparaba el `p95` aunque el mensaje dijera que
+no lo hacía cuando la configuración no era comparable (conjunto ejecutado,
+entorno o `repeat` distintos). Ahora el `p95` —y el `passRate`— solo se gatean
+si los agregados son comparables, y además exige una base medible:
+`--p95-min-ms` (50 ms por defecto). Por debajo de ese suelo el `p95` es ruido
+de scheduling (corridas `scripted` de 2–5 ms) y el gate lo informa sin fallar.
+Con latencias reales (Ollama en CPU) el gate funciona igual que antes.
+
 ### 2.3 Las 7 conclusiones no son reproducibles desde el repo
 
 Los siete hallazgos citan `results/ollama/<modelo>/<run-id>/`, y `results/` está

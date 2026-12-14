@@ -25,6 +25,10 @@ const { values, positionals } = parseArgs({
     // baseline y sale con código 1 si algo empeoró.
     "fail-on-regression": { type: "string" },
     "p95-tolerance": { type: "string", default: "25" },
+    // Latencia de partida por debajo de este umbral: el p95 es ruido de
+    // scheduling (corridas scripted de pocos ms), no una regresión del arnés.
+    // No se gatea por debajo; se informa y se sigue.
+    "p95-min-ms": { type: "string", default: "50" },
     "rate-drop-tolerance": { type: "string", default: "0" },
     // `--strict`: que una configuración distinta (conjunto ejecutado, entorno o
     // repeat) cuente como fallo en vez de "no concluyente".
@@ -207,10 +211,23 @@ if (values["fail-on-regression"]) {
     ? null
     : Object.values(current.cases).filter((c) => c.ok).length / Object.values(current.cases).length;
   const basePassRate = baseline.totals?.passRate ?? null;
-  const rateDrop = Number.isFinite(basePassRate) && Number.isFinite(currentPassRate) && sameExecutedSet && envDiffs.length === 0
+  // Agregados (passRate y p95) solo son comparables con el mismo conjunto
+  // ejecutado, el mismo entorno y el mismo `repeat`: con repeat distinto el
+  // delta por caso (y el p95) es ruido del modelo, no del harness.
+  const aggregatesComparable = sameExecutedSet && envDiffs.length === 0 && !repeatDiff;
+  const rateDrop = Number.isFinite(basePassRate) && Number.isFinite(currentPassRate) && aggregatesComparable
     ? (basePassRate - currentPassRate) * 100
     : 0;
-  const p95Growth = Number.isFinite(baseP95) && Number.isFinite(currentP95) && baseP95 > 0
+  // El p95 además necesita una base MEDIBLE: en una corrida scripted de 2–5 ms,
+  // un +30 % es el planificador, no el harness. El suelo (`--p95-min-ms`) es
+  // configurable; con latencias reales (Ollama en CPU, cientos de ms) el gate
+  // funciona exactamente igual que antes.
+  const p95FloorMs = Number(values["p95-min-ms"]);
+  const p95Floor = Number.isFinite(p95FloorMs) && p95FloorMs >= 0 ? p95FloorMs : 50;
+  const p95Comparable = aggregatesComparable
+    && Number.isFinite(baseP95) && Number.isFinite(currentP95)
+    && baseP95 >= p95Floor;
+  const p95Growth = p95Comparable && baseP95 > 0
     ? ((currentP95 - baseP95) / baseP95) * 100
     : 0;
 
@@ -226,7 +243,16 @@ if (values["fail-on-regression"]) {
   gateLines.push(`- Regresiones: ${regressions.length === 0 ? "ninguna" : `**${regressions.length}** — ${regressions.join(", ")}`}`);
   if (recoveries.length > 0) gateLines.push(`- Recuperados: ${recoveries.join(", ")}`);
   gateLines.push(`- passRate: ${Number.isFinite(basePassRate) ? (basePassRate * 100).toFixed(1) + "%" : "-"} → ${Number.isFinite(currentPassRate) ? (currentPassRate * 100).toFixed(1) + "%" : "-"} (caída máxima tolerada ${rateTolerance} pp)`);
-  gateLines.push(`- p95 (sin timeouts): ${baseP95 ?? "-"} ms → ${currentP95 ?? "-"} ms (crecimiento tolerado ${p95Tolerance}%)`);
+  if (p95Comparable) {
+    gateLines.push(`- p95 (sin timeouts): ${baseP95} ms → ${currentP95} ms (crecimiento tolerado ${p95Tolerance}%)`);
+  } else {
+    const why = !aggregatesComparable
+      ? "agregados no comparables"
+      : !Number.isFinite(baseP95) || !Number.isFinite(currentP95)
+        ? "p95 desconocido en alguna corrida"
+        : `base ${baseP95} ms < mínimo medible ${p95Floor} ms`;
+    gateLines.push(`- p95 (sin timeouts): ${baseP95 ?? "-"} ms → ${currentP95 ?? "-"} ms — **no se gatea** (${why}; ruido de scheduling, no regresión)`);
+  }
   if (baseTimeouts !== null || currentTimeouts !== null) {
     gateLines.push(`- timeouts: ${baseTimeouts ?? "-"} → ${currentTimeouts ?? "-"} (cuentan aparte: miden nuestro límite, no la latencia del modelo)`);
   }

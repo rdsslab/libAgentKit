@@ -202,3 +202,98 @@ test("evaluadores: contentOrJsonMatches distingue «no citó» de «citó en el 
   assert.equal(evaluateExpectations(envelope, { maxWords: 3 }).length, 1);
   assert.deepEqual(evaluateExpectations(envelope, { noToolCalls: true }).length, 1, "sí hubo tool call");
 });
+
+// --- Gate del p95: comparabilidad y suelo de ruido ---------------------------
+// Corridas falsas con duraciones fijas: deterministas, sin depender del reloj ni
+// de la carga del runner (el test real con scripted es el que destapó el bug:
+// el gate comparaba p95 aunque el propio mensaje dijera que no lo hacía).
+
+function writeFakeRun(dir, { repeat = 1, durationMs = 10, executed = ["fake.case"] } = {}) {
+  fs.mkdirSync(path.join(dir, "cases"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({
+    kind: "agentkit.eval-run",
+    version: 1,
+    runId: path.basename(dir),
+    startedAt: "2026-12-13T00:00:00.000Z",
+    harness: { name: "@rdsslab/agentkit", version: "test", repeat },
+    runner: { suite: "fake", corpusVersion: 1 },
+    provider: { id: "scripted", model: "scripted-v1" },
+  }, null, 2));
+  for (const id of executed) {
+    fs.writeFileSync(path.join(dir, "cases", `${id}.json`), JSON.stringify({
+      id, family: "fake", ok: true, failures: [], durationMs, repeat,
+    }, null, 2));
+  }
+  fs.writeFileSync(path.join(dir, "metrics.json"), JSON.stringify({
+    kind: "agentkit.eval-metrics",
+    version: 1,
+    executed,
+    harness: { repeat },
+    runner: { suite: "fake", corpusVersion: 1 },
+    provider: { id: "scripted", model: "scripted-v1" },
+    environment: { ffmpeg: true },
+    skippedReasons: [],
+    totals: { cases: executed.length, pass: executed.length, fail: 0, passRate: 1, timeouts: 0, p50Ms: durationMs, p95Ms: durationMs },
+    cases: executed.map((id) => ({ id, ok: true, failures: [], repeat })),
+    skipped: [],
+  }, null, 2));
+  return dir;
+}
+
+function writeFakeBaseline(file, { repeat = 1, p95Ms = 100, executed = ["fake.case"] } = {}) {
+  fs.writeFileSync(file, JSON.stringify({
+    kind: "agentkit.eval-baseline",
+    version: 1,
+    harness: { name: "@rdsslab/agentkit", version: "test", repeat },
+    runner: { suite: "fake", corpusVersion: 1 },
+    provider: { id: "scripted", model: "scripted-v1" },
+    environment: { ffmpeg: true },
+    executed,
+    skipped: [],
+    totals: { passRate: 1, p95Ms, timeouts: 0 },
+    signals: { warnings: [], toolErrors: [] },
+    cases: executed.map((id) => ({ id, ok: true })),
+  }, null, 2));
+  return file;
+}
+
+test("gate: el p95 no se gatea por debajo del mínimo medible (ruido de scheduling)", async () => {
+  const dir = tempDir();
+  // 80 ms contra una base de 5 ms: +1500 % que en scripted es ruido, no regresión.
+  const runDir = writeFakeRun(path.join(dir, "run"), { durationMs: 80 });
+  const baseline = writeFakeBaseline(path.join(dir, "baseline.json"), { p95Ms: 5 });
+
+  const result = await node([COMPARE, runDir, "--fail-on-regression", baseline, "--stdout"], { timeout: 60_000 });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /no se gatea/);
+  assert.match(result.stdout, /mínimo medible 50 ms/);
+  assert.doesNotMatch(result.stdout, /p95 crece/);
+});
+
+test("gate: el p95 sí falla cuando la base es comparable y medible", async () => {
+  const dir = tempDir();
+  // 300 ms contra 100 ms de base: +200 % > 25 % de tolerancia, con el mismo
+  // conjunto ejecutado, entorno y repeat.
+  const runDir = writeFakeRun(path.join(dir, "run"), { durationMs: 300 });
+  const baseline = writeFakeBaseline(path.join(dir, "baseline.json"), { p95Ms: 100 });
+
+  const result = await node([COMPARE, runDir, "--fail-on-regression", baseline, "--stdout"], { timeout: 60_000 });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /Gate: FALLA/);
+  assert.match(result.stdout, /p95 crece/);
+});
+
+test("gate: con repeat distinto tampoco se gatea el p95 (agregados no comparables)", async () => {
+  const dir = tempDir();
+  const runDir = writeFakeRun(path.join(dir, "run"), { durationMs: 300, repeat: 2 });
+  const baseline = writeFakeBaseline(path.join(dir, "baseline.json"), { p95Ms: 100, repeat: 1 });
+
+  const result = await node([COMPARE, runDir, "--fail-on-regression", baseline, "--stdout"], { timeout: 60_000 });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /repeat distinto/);
+  assert.match(result.stdout, /no se gatea\*\* \(agregados no comparables/);
+  // Y el aviso opcional sigue convirtiéndolo en fallo cuando el host lo pide.
+  const strict = await node([COMPARE, runDir, "--fail-on-regression", baseline, "--require-same-repeat", "--stdout"], { timeout: 60_000 });
+  assert.equal(strict.status, 1);
+  assert.match(strict.stdout, /--require-same-repeat/);
+});

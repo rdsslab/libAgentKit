@@ -39,13 +39,26 @@ existente cambia por defecto.
   `droppedNames` (hasta 10). El host puede recortar y reintentar en vez de
   adivinar cuántos y cuáles cayeron.
 
+### Fixed — gate de evaluación: el p95 ya no «falla» por ruido de scheduling
+- El gate de `compare.mjs --fail-on-regression` comparaba el `p95` aunque la
+  corrida no fuera comparable (conjunto ejecutado, entorno o `repeat`
+  distintos), contradiciendo su propio mensaje. Ahora `passRate` y `p95` solo
+  se gatean con agregados comparables, y el `p95` exige además una base
+  medible: nuevo `--p95-min-ms` (default 50 ms). En corridas `scripted` de
+  pocos ms el `p95` es el planificador, no el harness: se informa y no se
+  falla. Con latencias reales el comportamiento no cambia. Esto elimina el
+  fallo intermitente de `tests/eval.harness.test.js` bajo `node --test`
+  (ya ocurría en 1.6.1).
+
 ### Pruebas
 - `tests/core.session.test.js`: +6 (menú filtrado y cumplimiento, ventana de
   rondas con cumplimiento tardío, incumplido con un único aviso/reintento,
   nombre inválido, ronda final sin tools vs. D-08 + fallback si falla,
   detalle de adjuntos). `tests/runtime.phase2.test.js`: +2
   (`includeTools: false` sin reset y con default intacto; `requireTool`
-  atraviesa el runtime). Total 376 offline.
+  atraviesa el runtime). `tests/eval.harness.test.js`: +3 deterministas del
+  gate (`p95` bajo el suelo, `p95` comparable que sí falla, `repeat` distinto
+  que no gatea el `p95`). Total 379 offline.
 
 ## [1.6.1] — 2026-12-12
 
