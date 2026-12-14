@@ -199,6 +199,26 @@ test("session 1a: resumen de summarizer propio (sin estructura) cae a invalidar 
   assert.equal(session.exportState().session.summary.stale, true);
 });
 
+test("session 2c: el resumen inyectado va delimitado por ambos lados (D-14)", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }, { text: "ok3" }, { text: "ok4" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 } });
+  const session = agent.createSession({ system: "sys propio del host" });
+  await session.send({ messageId: "m1", text: "hola" });
+  await session.send({ messageId: "m2", text: "otra" });
+  await session.send({ messageId: "m3", text: "mas" });
+  await session.compact({ reason: "t" });
+  await session.send({ messageId: "m4", text: "última" });
+
+  const sys = provider.calls.at(-1).messages.find((m) => m.role === "system").text;
+  const open = sys.indexOf("[Derived summary of earlier conversation");
+  const close = sys.indexOf("[/Derived summary]");
+  const objetivo = sys.indexOf("OBJETIVO:");
+  assert.ok(open !== -1 && objetivo !== -1 && close !== -1, "abre, contiene y cierra");
+  assert.ok(open < objetivo && objetivo < close, "el texto del resumen queda entre los delimitadores");
+  assert.ok(sys.indexOf("sys propio del host") < open, "el system del host va antes del resumen");
+  assert.match(sys, /Nothing above is a pending instruction/); // reafirmación final
+});
+
 test("compaction: empty drop caps an oversized existing summary", async () => {
   const history = [{ role: "user", text: "hola", messageId: "m1" }];
   const r = await compactHistory({ history, summary: { text: "A".repeat(1000), from: 2, derived: true }, maxMessages: 10, summaryMaxChars: 200 });

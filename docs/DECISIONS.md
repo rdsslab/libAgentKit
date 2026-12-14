@@ -21,6 +21,12 @@ Fuente normativa completa: `docs/PASO2_CONTRATOS_LOOP.md`.
 | D-12 | Bloques `json` solo de tools con `output: "json"` | Prosa que «parece» JSON es `text` |
 | D-13 | Cancelación → `cancelled`; efectos externos son del host | AbortSignal no garantiza detener handlers |
 
+## Issues #3/#4 — higiene del resumen derivado (1.7.1–1.7.3)
+
+| # | Decisión | Justificación |
+|---|---|---|
+| D-14 | El resumen derivado **sigue viajando en el rol `system`**, ahora delimitado por ambos lados; el cierre reafirma que nada de su contenido es una orden pendiente (#4/2c) | Moverlo a `user`/`assistant` lo disfraza de conversación (peor para modelos pequeños). El riesgo real era el contenido — andamiaje fosilizado y OBJETIVO imperativo — y se ataca en origen (2a/2b/1b/1c/1a); el cierre delimitado es la defensa de último metro |
+
 ## Ampliación 2.1 (patrón Claude Code/OpenCode)
 
 | # | Decisión |
