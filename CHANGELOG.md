@@ -46,6 +46,11 @@ de `compaction.js`; ningún contrato de `send()`/estado cambia.
 
 ### Documentación
 - `docs/CAMPOS_SESION.md`: campos del resumen (`carried`, TTL, marcas).
+- `markMessage` documentado por primera vez fuera de `CAMPOS_SESION.md`
+  (#3/1d): subsección «Rechazar una respuesta del modelo» en el README y
+  sección con el flujo recomendado del host (fallo de grounding → `mark(q)` →
+  reintento) en `docs/ADAPTADORES.md`, incluida la limitación actual de que
+  el runtime no envuelve la API.
 
 ## [1.7.0] — 2026-12-13
 

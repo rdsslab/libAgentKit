@@ -91,6 +91,27 @@ y el máximo del modelo suele ser mucho mayor: **configura `num_ctx` o `context.
    - `DUPLICATE_SUPPRESSED`: el mensaje fue un reintento duplicado sin nuevo trabajo.
 8. `runtime.send()` devuelve `{ envelope, deduped, replayable }`: `replayable=true` significa que el turno se ejecutó
    entero y puede repetirse sin duplicar efectos; `replayable=false` (dupeo) no tiene nada nuevo que entregar.
+9. Si el host valida las respuestas y rechaza una, márcala **antes de reintentar** (ver
+   «Rechazar una respuesta» más abajo): sin marca, la compactación la resumirá como un hecho más.
+
+## Rechazar una respuesta (`markMessage`)
+
+El kit commitea cada turno al historial (D-02) salvo `CANCELLED`/`FAILED`: si el adaptador valida la
+respuesta (p. ej. *grounding*: cada dato factual debe estar respaldado por las fuentes recuperadas en
+el turno) y la rechaza, el rechazo **no** llega solo al kit. Márcalo tú:
+
+```js
+session.markMessage(envelope.messageId, { q: 1 });   // 0 normal; >0 malo/ignorado
+// …y repite el turno con el mensaje correctivo (id derivado único, p. ej. `<id>-r1`).
+```
+
+- Un mensaje `q>0` queda para auditoría/export pero **sale del contexto del modelo y de los resúmenes**
+  de compactación: nunca se resume, nunca se inyecta.
+- Marca en cuanto detectas el problema. Si el mensaje ya fue compactado al resumen, marcarlo invalida
+  el resumen **entero** (`stale`): el turno siguiente avisa `SUMMARY_REDACTED` y el contexto previo se
+  pierde. Es el precio de impedir que una alucinación sobreviva a su turno (#3).
+- `markMessage` es API de `AgentSession`; el runtime no la envuelve todavía (los adaptadores que solo
+  usan `runtime.send()` no tienen acceso hoy — limitación conocida, #3/1e propone el gancho de commit).
 
 ## Ejemplo mínimo
 

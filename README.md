@@ -17,7 +17,7 @@ proyecto previo: <https://github.com/rdsslab/libAgentKit>.
 ```bash
 git clone https://github.com/rdsslab/libAgentKit.git
 cd libAgentKit && npm install        # 1 dependencia directa: ajv
-npm test                             # 363 pruebas offline (~14 s)
+npm test                             # 390 pruebas offline (~15 s)
 ```
 
 Requiere Node.js ≥ 20.11 (el runtime no usa nada de Node 22; `import.meta.dirname`, que
@@ -119,6 +119,29 @@ verificación de checksum (`assembleArtifact`).
 - **Capacidades reales**: `supported/unsupported/unknown` con fuente
   (`host-override > detected > declared`); Ollama se detecta vía `/api/tags`
   con caché TTL.
+
+### Rechazar una respuesta del modelo (`markMessage`)
+
+El kit commitea cada turno al historial (D-02): si el host valida la respuesta
+(p. ej. *grounding* contra las fuentes recuperadas del turno) y la rechaza, el
+rechazo **no** es automático: hay que marcar el mensaje.
+
+```js
+// Tras decidir que el envelope no se entrega tal cual (respuesta sin respaldo,
+// URL inventada, eco de instrucciones internas):
+session.markMessage(envelope.messageId, { q: 1 });   // 0 normal; >0 malo/ignorado
+// …y repetir el turno con el mensaje correctivo.
+```
+
+Un mensaje `q>0` queda para auditoría/export pero **sale del contexto del
+modelo y de los resúmenes** de compactación (nunca se resume). Es la única vía
+para que un rechazo del host no entre al resumen como si fuera un hecho: sin
+marcar, una URL inventada puede sobrevivir al turno que la generó (ver
+issues #3/#4). Si el mensaje ya fue compactado, marcarlo invalida el resumen
+entero (`stale`: el turno siguiente avisa `SUMMARY_REDACTED` y el contexto
+previo se pierde) — por eso conviene marcar en cuanto se detecta el problema,
+antes de la siguiente compactación. `markMessage` es API de `AgentSession`
+(flujo completo en `docs/ADAPTADORES.md` §«Rechazar una respuesta»).
 
 ### Timeouts: un deadline que manda, alineado y auto-ajustable
 
