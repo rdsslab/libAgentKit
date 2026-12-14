@@ -24,7 +24,7 @@ import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
-import { compactHistory, estimateMessagesTokens, estimateTokens } from "./compaction.js";
+import { compactHistory, estimateMessagesTokens, estimateTokens, redactSummaryMessage } from "./compaction.js";
 import { resolveInputBudget, resolveEffectiveContext } from "./budget.js";
 import { buildSessionState, parseSessionState, validateHistoryEntries } from "./state.js";
 import { validateEnvelope } from "../contracts/envelope.js";
@@ -158,7 +158,9 @@ export class AgentSession {
   #toolCallsThisSession = { value: 0 };
   #wallClockStartedAt = Date.now();
   #summaryTruncated = false;
-  #summaryRedacted = false;
+  // Redacción pendiente de avisar en el próximo turno (1a):
+  // { mode: "surgical", cronologia, claves } | { mode: "stale" } | null.
+  #summaryRedaction = null;
   #auditDroppedCount = 0;
   #contextUnknownWarned = false;
   #auditTruncatedThisTurn = 0;
@@ -234,11 +236,22 @@ export class AgentSession {
     if (input.quoted && !quoted) {
       earlyWarnings.push({ code: "QUOTED_UNRESOLVED", message: "quoted context was provided but could not be used" });
     }
-    // Redacción: el resumen derivado se descartó (stale) y el contexto previo
-    // ya no está disponible. Se avisa una vez en el siguiente turno.
-    if (this.#summary?.stale || this.#summaryRedacted) {
-      earlyWarnings.push({ code: "SUMMARY_REDACTED", message: "the derived summary was dropped because a message was redacted; earlier context is lost" });
-      this.#summaryRedacted = false;
+    // Redacción (1a): quirúrgica (se quitó la traza del mensaje marcado y el
+    // resto del resumen queda intacto) o stale (resumen entero descartado y
+    // contexto previo perdido). Se avisa una vez en el siguiente turno.
+    if (this.#summary?.stale || this.#summaryRedaction) {
+      const mode = this.#summaryRedaction?.mode ?? "stale";
+      earlyWarnings.push({
+        code: "SUMMARY_REDACTED",
+        message: mode === "surgical"
+          ? "a redacted message was removed from the derived summary; the rest of the context is intact"
+          : "the derived summary was dropped because a message was redacted; earlier context is lost",
+        details: {
+          mode,
+          ...(this.#summaryRedaction?.removed ? { removed: this.#summaryRedaction.removed } : {}),
+        },
+      });
+      this.#summaryRedaction = null;
     }
 
     // --- Session-level operational quotas (Paso 3) ---
@@ -581,19 +594,40 @@ export class AgentSession {
    * Mark a message quality (host-controlled). q=0 normal, q>0 bad/ignored.
    * Bad messages are kept for audit/export but excluded from prompt context
    * and from compaction summaries.
+   *
+   * Redaction (1a): if the message was already compacted into a structured
+   * summary, the default is SURGICAL — its CRONOLOGÍA line and its CLAVES are
+   * removed from the summary and the rest of the context stays intact. The
+   * next turn warns SUMMARY_REDACTED { mode: "surgical" }. Legacy/custom
+   * summarizer summaries have no per-message trace, so the only safe option
+   * is invalidating the whole summary (`stale`, R-16); pass
+   * `{ staleSummary: true }` to force that path explicitly.
    */
-  markMessage(messageId, { q = 1 } = {}) {
+  markMessage(messageId, { q = 1, staleSummary = false } = {}) {
     const id = assertValidId(messageId, "messageId");
     const quality = Number.isInteger(q) && q >= 0 && q <= 255 ? q : null;
     if (quality === null) throw new AgentKitError("INPUT_INVALID", "q must be an integer in 0..255");
     const entry = this.#history.find((e) => e.messageId === id);
     if (!entry) {
-      // R-16: if the message was already compacted into a summary, mark summary
-      // as stale so it is not injected (safe redaction, context loss accepted).
-      if (this.#summary && quality > 0) {
+      if (this.#summary && quality > 0 && !this.#summary.stale) {
+        if (!staleSummary) {
+          const result = redactSummaryMessage(this.#summary, id);
+          if (result.redacted) {
+            // Si la redacción disolvió todo el contenido (era el único mensaje
+            // resumido), el resumen simplemente deja de existir.
+            this.#summary = result.summary.text?.trim() ? result.summary : null;
+            this.#summaryTruncated = this.#summary ? Boolean(this.#summary.truncated) : false;
+            this.#summaryRedaction = { mode: "surgical", removed: result.removed };
+            this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "surgical", removed: result.removed });
+            return true;
+          }
+          // Resumen estructurado pero sin traza del id: no estaba en él.
+          if (Array.isArray(this.#summary.refs)) return false;
+        }
         this.#summary = { ...this.#summary, stale: true, redactionRequestedAt: new Date().toISOString() };
         this.#summaryTruncated = false;
-        this.#summaryRedacted = true;
+        this.#summaryRedaction = { mode: "stale" };
+        this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "stale" });
         return true;
       }
       return false;

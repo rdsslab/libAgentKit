@@ -23,7 +23,7 @@ El harness no sabe de chats, grupos, hilos o botones. Solo conoce:
 | `policyFingerprint` | string | harness | Detecta config incompatible | Si cambia: estado descartado (`SESSION_RESET`) |
 | `system` | string\|null | host | Instrucciones del agente | Se reinyecta cada turno |
 | `history` | Entry[] | harness | Turnos efectivos | Sin adjuntos bytes ni tool results |
-| `summary` | objeto | harness | Contexto derivado compactado | `derived:true`; no es verdad garantizada. Campos: `text`, `from`, `createdAt`, `truncated`, `carried` (compactaciones sobrevividas; las CLAVES arrastradas expiran tras `CLAVES_CARRY_TTL=2`, el OBJETIVO no expira). URLs de CLAVES citadas solo por el asistente van marcadas `(no verificada)`; el OBJETIVO no conserva frases imperativas dirigidas al modelo |
+| `summary` | objeto | harness | Contexto derivado compactado | `derived:true`; no es verdad garantizada. Campos: `text`, `from`, `createdAt`, `truncated`, `carried` (compactaciones sobrevividas; las CLAVES arrastradas expiran tras `CLAVES_CARRY_TTL=2`, el OBJETIVO no expira), `sections` (OBJETIVO/CLAVES/CRONOLOGÍA estructuradas con procedencia por mensaje), `refs` (token↔messageId, la base de la redacción quirúrgica) y `maxChars`. URLs de CLAVES citadas solo por el asistente van marcadas `(no verificada)`; el OBJETIVO no conserva frases imperativas dirigidas al modelo |
 | `pendingQuestion` | objeto | harness | Pregunta `ask_user` pendiente | Caduca por TTL/ciclo de vida |
 | `toolNames` | string[] | harness | Tools registradas (auditoría/fingerprint) | No autoriza ejecución |
 | `limits` | objeto | host | Límites efectivos | Se reevalúan con config actual |
@@ -41,7 +41,7 @@ Campos del runtime dentro de `state.session` (los escribe el runtime al persisti
 | `role` | `user` \| `assistant` | harness | Autoría | No hay `system` en historial |
 | `text` | string | host/modelo | Único contenido reenviado al modelo | Citas van en `quoted` del turno, no en historial |
 | `status` | status | harness | Resultado/auditoría | No decide contexto |
-| `q` | 0..255 | host (`markMessage`) | Calidad: `q>0` malo/ignorado | No borra contenido ya resumido salvo stale-summary |
+| `q` | 0..255 | host (`markMessage`) | Calidad: `q>0` malo/ignorado | Si el mensaje ya fue compactado, `markMessage` redacta **quirúrgicamente** su traza del resumen (línea de CRONOLOGÍA, CLAVES cuyos orígenes quedan todos marcados y OBJETIVO si lo originó); `{staleSummary: true}` invalida el resumen entero (`stale`) |
 | `attachments` | metadata[] | harness | Auditoría de adjuntos | **Nunca** bytes; solo metadata (`name,mimeType,sizeBytes,sha256,ref?`) |
 | `at` | ISO-8601 | harness | Tiempo | — |
 

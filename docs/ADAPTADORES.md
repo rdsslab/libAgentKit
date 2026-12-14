@@ -107,9 +107,13 @@ session.markMessage(envelope.messageId, { q: 1 });   // 0 normal; >0 malo/ignora
 
 - Un mensaje `q>0` queda para auditoría/export pero **sale del contexto del modelo y de los resúmenes**
   de compactación: nunca se resume, nunca se inyecta.
-- Marca en cuanto detectas el problema. Si el mensaje ya fue compactado al resumen, marcarlo invalida
-  el resumen **entero** (`stale`): el turno siguiente avisa `SUMMARY_REDACTED` y el contexto previo se
-  pierde. Es el precio de impedir que una alucinación sobreviva a su turno (#3).
+- Marca en cuanto detectas el problema. Si el mensaje ya fue compactado al resumen, `markMessage` redacta
+  **quirúrgicamente**: quita del resumen su línea de CRONOLOGÍA, sus CLAVES (solo si todos sus orígenes
+  están marcados) y el OBJETIVO si ese mensaje lo originó; el resto del contexto queda intacto y el turno
+  siguiente avisa `SUMMARY_REDACTED { mode: "surgical", removed }`. Resúmenes sin estructura (legacy o de
+  un `summarizer` propio del host) no tienen traza por mensaje: ahí la única vía segura sigue siendo
+  invalidar el resumen entero (`stale`: el turno siguiente avisa `SUMMARY_REDACTED { mode: "stale" }` y el
+  contexto previo se pierde); puedes forzarla con `markMessage(id, { q: 1, staleSummary: true })`.
 - `markMessage` es API de `AgentSession`; el runtime no la envuelve todavía (los adaptadores que solo
   usan `runtime.send()` no tienen acceso hoy — limitación conocida, #3/1e propone el gancho de commit).
 

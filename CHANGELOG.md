@@ -2,6 +2,37 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.7.2] — 2026-12-14
+
+Issue #3/1a: la redacción de un mensaje ya compactado deja de ser un botón de
+pánico. `markMessage` redacta **quirúrgicamente** su traza del resumen y el
+resto del contexto sobrevive.
+
+### Changed — redacción quirúrgica del resumen (`markMessage`)
+- El resumen determinista lleva ahora secciones estructuradas
+  (`summary.sections`: OBJETIVO/CLAVES/CRONOLOGÍA con procedencia) y un mapa
+  `summary.refs` (token↔messageId que nunca viaja en el texto del modelo).
+  Sobreviven al export/import.
+- `markMessage(id, { q: 1 })` sobre un mensaje ya compactado quita del resumen
+  su línea de CRONOLOGÍA, sus CLAVES (solo si **todos** sus orígenes quedan
+  marcados) y el OBJETIVO si ese mensaje lo originó; re-renderiza con el mismo
+  tope (`summary.maxChars`). El turno siguiente avisa
+  **`SUMMARY_REDACTED { mode: "surgical", removed }`** (mismo código, detalle
+  nuevo). Si la redacción disuelve todo el contenido, el resumen deja de
+  existir.
+- La vía `stale` (resumen entero invalidado, contexto perdido, R-16) queda
+  como opción explícita `markMessage(id, { q: 1, staleSummary: true })` y como
+  fallback para resúmenes sin estructura (legacy o de un `summarizer` propio
+  del host). Marcar un id sin traza devuelve `false` y no toca el resumen
+  (antes invalidaba el resumen aunque el id no estuviera en él).
+- Los detalles completos del flujo están en `docs/ADAPTADORES.md`
+  §«Rechazar una respuesta» y `docs/CAMPOS_SESION.md`.
+
+### Pruebas
+- 9 nuevas en `tests/core.compaction.test.js` (quirúrgica a nivel compaction y
+  sesión, claves compartidas, traza arrastrada, fallbacks). Suite en verde
+  (398).
+
 ## [1.7.1] — 2026-12-14
 
 Del incidente de producción (#3/#4): un resumen derivado envenenado con una

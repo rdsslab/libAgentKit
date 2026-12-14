@@ -137,11 +137,14 @@ Un mensaje `q>0` queda para auditoría/export pero **sale del contexto del
 modelo y de los resúmenes** de compactación (nunca se resume). Es la única vía
 para que un rechazo del host no entre al resumen como si fuera un hecho: sin
 marcar, una URL inventada puede sobrevivir al turno que la generó (ver
-issues #3/#4). Si el mensaje ya fue compactado, marcarlo invalida el resumen
-entero (`stale`: el turno siguiente avisa `SUMMARY_REDACTED` y el contexto
-previo se pierde) — por eso conviene marcar en cuanto se detecta el problema,
-antes de la siguiente compactación. `markMessage` es API de `AgentSession`
-(flujo completo en `docs/ADAPTADORES.md` §«Rechazar una respuesta»).
+issues #3/#4). Si el mensaje ya fue compactado, `markMessage` redacta
+**quirúrgicamente** su traza del resumen (cronología, claves y objetivo si
+procede) y el resto del contexto queda intacto; el turno siguiente avisa
+`SUMMARY_REDACTED { mode: "surgical" }`. Con resúmenes sin estructura (legacy
+o de un `summarizer` propio) o con `{ staleSummary: true }`, se invalida el
+resumen entero (`stale`: avisa `SUMMARY_REDACTED { mode: "stale" }` y el
+contexto previo se pierde). `markMessage` es API de `AgentSession` (flujo
+completo en `docs/ADAPTADORES.md` §«Rechazar una respuesta»).
 
 ### Timeouts: un deadline que manda, alineado y auto-ajustable
 

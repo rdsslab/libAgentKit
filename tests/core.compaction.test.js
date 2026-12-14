@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { compactHistory, deterministicSummary, carryForward, estimateMessagesTokens, CLAVES_CARRY_TTL } from "../src/core/compaction.js";
+import { compactHistory, deterministicSummary, carryForward, estimateMessagesTokens, CLAVES_CARRY_TTL, redactSummaryMessage } from "../src/core/compaction.js";
 import { createAgent } from "../src/core/session.js";
 import { createFakeProvider } from "./helpers.js";
 
@@ -122,6 +122,81 @@ test("session: markMessage on an unknown id without a summary returns false (B5)
   const agent = createAgent({ provider });
   const session = agent.createSession();
   assert.equal(session.markMessage("ghost", { q: 1 }), false);
+});
+
+test("session 1a: markMessage redacta quirúrgicamente el resumen compactado", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }, { text: "ok3" }, { text: "ok4" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 } });
+  const session = agent.createSession({ system: "sys" });
+  await session.send({ messageId: "m1", text: "mira https://inventada.example/falso" });
+  await session.send({ messageId: "m2", text: "otro: https://buena.example/real" });
+  await session.send({ messageId: "m3", text: "mas" });
+  await session.compact({ reason: "t" });
+
+  const before = session.exportState().session.summary;
+  assert.match(before.text, /inventada\.example\/falso/);
+  assert.match(before.text, /buena\.example\/real/);
+
+  assert.equal(session.markMessage("m1", { q: 1 }), true);
+  const after = session.exportState().session.summary;
+  assert.doesNotMatch(after.text, /inventada\.example\/falso/); // traza del marcado: fuera
+  assert.match(after.text, /buena\.example\/real/);             // el resto: intacto
+  assert.equal(after.stale, undefined);                         // no se invalidó el resumen
+
+  const result = await session.send({ messageId: "m4", text: "sigue" });
+  const warning = result.warnings.find((w) => w.code === "SUMMARY_REDACTED");
+  assert.ok(warning, "avisa una vez en el turno siguiente");
+  assert.equal(warning.details.mode, "surgical");
+  const sys = provider.calls.at(-1).messages.filter((m) => m.role === "system").map((m) => m.text).join("\n");
+  assert.ok(sys.includes("buena.example/real"), "el contexto superviviente sigue inyectado");
+  assert.ok(!sys.includes("inventada.example/falso"), "la traza redactada no vuelve");
+});
+
+test("session 1a: staleSummary: true invalida el resumen entero (vía R-16 explícita)", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }, { text: "ok3" }, { text: "ok4" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 } });
+  const session = agent.createSession({ system: "sys" });
+  await session.send({ messageId: "m1", text: "dato clave abc123" });
+  await session.send({ messageId: "m2", text: "otra" });
+  await session.send({ messageId: "m3", text: "mas" });
+  await session.compact({ reason: "t" });
+
+  assert.equal(session.markMessage("m1", { q: 1, staleSummary: true }), true);
+  assert.equal(session.exportState().session.summary.stale, true);
+  const result = await session.send({ messageId: "m4", text: "sigue" });
+  const warning = result.warnings.find((w) => w.code === "SUMMARY_REDACTED");
+  assert.equal(warning.details.mode, "stale");
+  const sys = provider.calls.at(-1).messages.filter((m) => m.role === "system").map((m) => m.text).join("\n");
+  assert.ok(!sys.includes("abc123"), "el resumen stale no se inyecta");
+});
+
+test("session 1a: marcar un id sin traza devuelve false y no toca el resumen", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }, { text: "ok3" }, { text: "ok4" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 } });
+  const session = agent.createSession({ system: "sys" });
+  await session.send({ messageId: "m1", text: "hola" });
+  await session.send({ messageId: "m2", text: "otra" });
+  await session.send({ messageId: "m3", text: "mas" });
+  await session.compact({ reason: "t" });
+  const before = session.exportState().session.summary;
+  assert.equal(session.markMessage("fantasma", { q: 1 }), false);
+  assert.equal(session.exportState().session.summary.text, before.text);
+  assert.equal(session.exportState().session.summary.stale, undefined);
+});
+
+test("session 1a: resumen de summarizer propio (sin estructura) cae a invalidar entero", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }, { text: "ok3" }, { text: "ok4" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 }, summarizer: async () => "resumen plano del host" });
+  const session = agent.createSession({ system: "sys" });
+  await session.send({ messageId: "m1", text: "hola" });
+  await session.send({ messageId: "m2", text: "otra" });
+  await session.send({ messageId: "m3", text: "mas" });
+  await session.compact({ reason: "t" });
+  const summary = session.exportState().session.summary;
+  assert.match(summary.text, /resumen plano del host/);
+  assert.equal(summary.sections, undefined); // sin estructura: no redactable
+  assert.equal(session.markMessage("m1", { q: 1 }), true);
+  assert.equal(session.exportState().session.summary.stale, true);
 });
 
 test("compaction: empty drop caps an oversized existing summary", async () => {
@@ -290,4 +365,76 @@ test("compaction 1b: la variante www. de una URL ya citada no duplica la clave",
   ]);
   const clavesBlock = summary.match(/^CLAVES:\n((?:- .*\n?)*)/m)[1];
   assert.equal((clavesBlock.match(/eltiempo\.es\/guayaquil\.html/g) ?? []).length, 1);
+});
+
+// ---- issue #3/1a: redacción quirúrgica del resumen ----
+
+test("compaction 1a: redactSummaryMessage quita cronología y claves solo del mensaje marcado", async () => {
+  const history = [
+    { role: "user", text: "mira https://inventada.example/falso", messageId: "u-0" },
+    { role: "assistant", text: "respondido", messageId: "a-0" },
+    { role: "user", text: "y https://buena.example/real", messageId: "u-1" },
+    { role: "assistant", text: "listo", messageId: "a-1" },
+  ];
+  const result = await compactHistory({ history, maxMessages: 1 });
+  assert.match(result.summary.text, /inventada\.example\/falso/);
+
+  const red = redactSummaryMessage(result.summary, "u-0");
+  assert.equal(red.redacted, true);
+  assert.equal(red.removed.cronologia, 1);
+  assert.equal(red.removed.claves, 1);
+  assert.doesNotMatch(red.summary.text, /inventada\.example\/falso/);
+  assert.match(red.summary.text, /buena\.example\/real/);          // el resto intacto
+  assert.match(red.summary.text, /\[assistant\] respondido/);      // cronología ajena intacta
+  assert.equal(red.summary.refs.some((r) => r.id === "u-0"), false); // traza purgada
+  assert.equal(red.summary.text.length <= red.summary.maxChars, true);
+});
+
+test("compaction 1a: una clave citada por varios mensajes sobrevive si solo se marca uno", async () => {
+  const history = [
+    { role: "user", text: "referencia https://compartida.example/x", messageId: "u-0" },
+    { role: "user", text: "otra vez https://compartida.example/x", messageId: "u-1" },
+    { role: "assistant", text: "ok", messageId: "a-0" },
+  ];
+  const result = await compactHistory({ history, maxMessages: 1 });
+  const red = redactSummaryMessage(result.summary, "u-0");
+  assert.equal(red.redacted, true);
+  assert.match(red.summary.text, /compartida\.example\/x/); // u-1 aún la cita
+  const red2 = redactSummaryMessage(red.summary, "u-1");
+  assert.doesNotMatch(red2.summary.text, /compartida\.example\/x/); // ya sin orígenes
+});
+
+test("compaction 1a: las CLAVES arrastradas conservan su traza y son redactables", async () => {
+  const r1 = await compactHistory({
+    history: [
+      { role: "user", text: "fuente https://ejemplo.com/origen", messageId: "u-0" },
+      { role: "assistant", text: "ok", messageId: "a-0" },
+    ],
+    maxMessages: 1,
+  });
+  const r2 = await compactHistory({
+    history: [
+      { role: "user", text: "sin claves aqui", messageId: "u-1" },
+      { role: "assistant", text: "va", messageId: "a-1" },
+    ],
+    summary: r1.summary,
+    maxMessages: 1,
+  });
+  assert.match(r2.summary.text, /ejemplo\.com\/origen/); // clave arrastrada
+
+  const red = redactSummaryMessage(r2.summary, "u-0");
+  assert.equal(red.redacted, true);
+  assert.doesNotMatch(red.summary.text, /ejemplo\.com\/origen/); // traza arrastrada: redactada
+});
+
+test("compaction 1a: id sin traza o resumen sin estructura no se tocan", async () => {
+  const history = [
+    { role: "user", text: "hola", messageId: "u-0" },
+    { role: "assistant", text: "va", messageId: "a-0" },
+  ];
+  const result = await compactHistory({ history, maxMessages: 1 });
+  assert.equal(redactSummaryMessage(result.summary, "fantasma").redacted, false);
+  // resumen legacy (solo texto, sin sections/refs): no redactable quirúrgicamente
+  const legacy = { text: result.summary.text, derived: true, from: 1 };
+  assert.equal(redactSummaryMessage(legacy, "u-0").redacted, false);
 });
