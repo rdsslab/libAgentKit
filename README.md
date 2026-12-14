@@ -166,6 +166,54 @@ explícito. En `createBatteriesRuntime`, `limits: "auto"` deriva de lo que el
 provider ya conoce, y `createBatteriesRuntimeAsync` refresca la detección
 Ollama antes de resolver.
 
+## Modelos pequeños: obligar una tool y recortar el menú
+
+Los modelos de 2–4B aciertan mucho más cuando el menú de tools tiene **una o
+dos** entradas, y a veces evaden la tool que el host necesita (búsqueda web,
+lectura de un archivo) y responden de memoria. El kit expone dos palancas sin
+depender de `tool_choice` (Ollama no lo soporta):
+
+```js
+// H1: exigir una tool en las primeras rondas del turno.
+const result = await session.send({
+  messageId: "m-2",
+  text: "busca el precio del dólar hoy",
+  requireTool: "web_search",   // nombre registrado; si no existe → INPUT_INVALID
+  requireToolRounds: 1,        // default 1: solo la primera ronda va filtrada
+});
+
+// H5: al agotar maxToolRounds, una llamada final SIN tools para redactar.
+const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } });
+```
+
+- `requireTool` filtra el menú a esa tool durante `requireToolRounds` rondas.
+  Si aun así el modelo no la llama, se inyecta **un** aviso de sistema y se
+  reintenta una vez; si sigue sin llamarla, el turno termina con el texto del
+  modelo y el warning `REQUIRE_TOOL_UNMET` (el host decide si reintentar).
+  Cuando la exigencia se cumple, el menú vuelve a ser completo.
+- `limits.finalAnswerWithoutTools` (default `false`, conserva D-08) hace una
+  única llamada con `tools: []` tras alcanzar `maxToolRounds`, pidiendo la
+  respuesta con lo ya obtenido. Ataca el `text: ""` típico de un modelo que
+  gastó todas las rondas en tools. El turno sigue marcado `TOOL_LIMIT_ROUNDS`.
+  Si la llamada falla o vuelve vacía, se aplica el comportamiento previo.
+- `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los
+  nombres de tools del `policyFingerprint`: recortar o ampliar el juego ya no
+  provoca `SESSION_RESET`. Sigue contando el proveedor/modelo y
+  `promptVersion`. Es opt-in porque cambia el contrato de reset (el modo del
+  fingerprint es parte del estado persistido: activarlo a mitad de un scope
+  resetea una vez).
+
+```js
+createRuntime({
+  provider, store, tools,
+  fingerprint: { includeSystem: false, includeLimits: false, includeTools: false },
+});
+```
+
+Regla práctica para modelos ≤4B: 2–4 tools en total (incluida `ask_user`) y
+`requireTool` para la tool que no debe faltar. Por encima de 6–8 tools la tasa
+de llamada cae mucho.
+
 ## Tools opcionales (`tools/`, código de producción fuera del núcleo)
 
 | Tool | Descripción |

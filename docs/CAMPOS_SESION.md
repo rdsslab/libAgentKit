@@ -135,9 +135,11 @@ opcionales. Tres topes, en este orden:
 | `maxAttachmentBytesPerMessage` | 40 MiB | Suma de bytes por mensaje; también corta antes de decodificar el siguiente. |
 | `visionTokensPerImage` | 576 | Tokens que se descuentan del presupuesto de contexto por imagen aceptada. Depende del modelo y del proyector: es una estimación conservadora y el host puede ajustarla. |
 
-Si se recorta algo, el envelope trae **`ATTACHMENTS_TRUNCATED`** una sola vez con `details.kept`, `details.dropped` y
-los dos topes aplicados. El adaptador debería decirle al usuario cuántos adjuntos se ignoraron («máximo 8 imágenes por
-mensaje»), no fingir que se procesaron todos.
+Si se recorta algo, el envelope trae **`ATTACHMENTS_TRUNCATED`** una sola vez con `details.kept`, `details.dropped`,
+`details.reason` (`maxAttachmentsPerMessage` o `maxAttachmentBytesPerMessage`: el tope que disparó el corte),
+`details.droppedNames` (hasta 10 nombres de los adjuntos descartados, si los traían) y los dos topes aplicados. El
+adaptador debería decirle al usuario cuántos adjuntos se ignoraron («máximo 8 imágenes por mensaje»), no fingir que se
+procesaron todos; con `reason` y `droppedNames` puede recortar y reintentar en vez de adivinar.
 
 **Presupuesto de visión.** Una imagen ocupa ventana aunque no sea texto, y el estimador de contexto solo cuenta
 caracteres. Antes de enviar, la sesión descuenta `imágenes aceptadas × visionTokensPerImage` del espacio que queda tras

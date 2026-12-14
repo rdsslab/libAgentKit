@@ -456,3 +456,132 @@ test("session: retainAttachmentBytes honra el flag en exportState (base64); por 
   assert.equal(keptAtt[0].bytesBase64, png.toString("base64"));
   assert.equal(keptAtt[0].sha256.length, 64);
 });
+
+// ---- H1/H4/H5 del informe de calidad del bot (2026-12-13) ----
+
+test("session: requireTool filtra el menú a la tool exigida y el modelo la llama", async () => {
+  const { agent, provider } = buildAgent([
+    { text: "", toolCalls: [{ name: "echo", arguments: { value: "x" } }] },
+    { text: "echo:x listo", toolCalls: [] },
+  ], { provider: { capabilities: { vision: true, toolCalling: true } } });
+  const session = agent.createSession({ id: "s" });
+  const result = await session.send({ messageId: "u-1", text: "usa echo", requireTool: "echo" });
+  assert.equal(result.status, "completed");
+  assert.equal(result.content[0].text, "echo:x listo");
+  // Primera ronda: SOLO la tool exigida (ni ask_user) — un menú de uno es lo
+  // que hace llamar a los modelos pequeños.
+  assert.deepEqual(provider.calls[0].tools, ["echo"]);
+  // Tras cumplir la exigencia, el menú vuelve a ser completo.
+  assert.ok(provider.calls[1].tools.length > 1);
+  assert.equal(result.warnings.some((w) => w.code === "REQUIRE_TOOL_UNMET"), false);
+});
+
+test("session: requireTool incumplida → un aviso inyectado, un reintento y REQUIRE_TOOL_UNMET", async () => {
+  const { agent, provider } = buildAgent([
+    { text: "prefiero no usar herramientas", toolCalls: [] },
+    { text: "sigo prefiriendo no usarlas", toolCalls: [] },
+  ], { provider: { capabilities: { vision: true, toolCalling: true } } });
+  const session = agent.createSession({ id: "s" });
+  const result = await session.send({ messageId: "u-1", text: "usa echo", requireTool: "echo" });
+  assert.equal(result.status, "completed");
+  assert.ok(result.warnings.some((w) => w.code === "REQUIRE_TOOL_UNMET"));
+  assert.equal(provider.calls.length, 2, "llamada original + UN reintento con aviso");
+  assert.equal(provider.calls[1].messages.at(-1).role, "system");
+  assert.match(provider.calls[1].messages.at(-1).text, /echo/);
+  assert.match(result.content[0].text, /sigo prefiriendo/, "vale el texto del modelo");
+});
+
+test("session: requireTool con nombre no registrado falla temprano con INPUT_INVALID", async () => {
+  const { agent } = buildAgent([{ text: "ok", toolCalls: [] }]);
+  const session = agent.createSession({ id: "s" });
+  await assert.rejects(
+    () => session.send({ messageId: "u-1", text: "hola", requireTool: "no_existe" }),
+    (error) => error.code === "INPUT_INVALID",
+  );
+});
+
+test("session: finalAnswerWithoutTools redacta la respuesta final SIN menú de tools (H5)", async () => {
+  const script = [
+    { text: "", toolCalls: [{ name: "echo", arguments: { value: "dato" } }] },
+    { text: "El resultado es dato", toolCalls: [] },
+  ];
+  const caps = { vision: true, toolCalling: true };
+
+  // Default (D-08): el turno termina con el texto de la llamada que pidió la tool ("").
+  const plainRun = buildAgent(script, { provider: { capabilities: caps }, agent: { limits: { maxToolRounds: 1 } } });
+  const plainResult = await plainRun.agent.createSession({ id: "s1" }).send({ messageId: "u-1", text: "ejecuta" });
+  assert.equal(plainRun.provider.calls.length, 1);
+  assert.equal(plainResult.content[0]?.text ?? "", "");
+  assert.ok(plainResult.warnings.some((w) => w.code === "EMPTY_RESPONSE"));
+
+  // Con el flag: una llamada final SIN tools redacta con lo obtenido.
+  const finalRun = buildAgent(script, { provider: { capabilities: caps }, agent: { limits: { maxToolRounds: 1, finalAnswerWithoutTools: true } } });
+  const finalResult = await finalRun.agent.createSession({ id: "s2" }).send({ messageId: "u-1", text: "ejecuta" });
+  assert.equal(finalRun.provider.calls.length, 2);
+  assert.deepEqual(finalRun.provider.calls[1].tools, [], "la llamada final no ofrece tools");
+  assert.equal(finalResult.content[0].text, "El resultado es dato");
+  assert.ok(finalResult.warnings.some((w) => w.code === "TOOL_LIMIT_ROUNDS"), "sigue marcado como parcial");
+});
+
+test("session: ATTACHMENTS_TRUNCATED identifica qué cayó y contra qué límite (H4)", async () => {
+  const { agent } = buildAgent([{ text: "ok", toolCalls: [] }], {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+    agent: { limits: { maxAttachmentsPerMessage: 1 } },
+  });
+  const session = agent.createSession({ id: "s" });
+  const result = await session.send({
+    messageId: "u-1",
+    text: "dos imágenes",
+    attachments: [
+      { data: tinyPng(), mimeType: "image/png", name: "frame-1.png" },
+      { data: tinyPng(), mimeType: "image/png", name: "frame-2.png" },
+    ],
+  });
+  const warning = result.warnings.find((w) => w.code === "ATTACHMENTS_TRUNCATED");
+  assert.ok(warning);
+  assert.equal(warning.details.dropped, 1);
+  assert.equal(warning.details.reason, "maxAttachmentsPerMessage");
+  assert.deepEqual(warning.details.droppedNames, ["frame-2.png"]);
+});
+
+test("session: requireToolRounds:2 mantiene el menú filtrado hasta cumplir; cumplir tarde no deja aviso", async () => {
+  const probe = defineTool({
+    name: "probe",
+    description: "probe",
+    parameters: { type: "object", properties: {} },
+    handler: async () => "probe-ok",
+  });
+  const provider = createFakeProvider({
+    script: [
+      // Ronda 0 (menú filtrado a probe): el modelo usa echo igualmente.
+      { text: "", toolCalls: [{ name: "echo", arguments: { value: "x" } }] },
+      // Ronda 1: aún no cumplió y la ventana sigue abierta → menú filtrado.
+      { text: "", toolCalls: [{ name: "probe", arguments: {} }] },
+      { text: "listo", toolCalls: [] },
+    ],
+  });
+  const agent = createAgent({ provider, tools: [echo, probe] });
+  const session = agent.createSession({ id: "s" });
+  const result = await session.send({ messageId: "u-1", text: "usa probe", requireTool: "probe", requireToolRounds: 2 });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(provider.calls[0].tools, ["probe"]);
+  assert.deepEqual(provider.calls[1].tools, ["probe"], "sin cumplir, sigue filtrado");
+  assert.ok(provider.calls[2].tools.includes("echo"), "tras cumplir, menú completo");
+  assert.deepEqual(result.toolExecutions.map((t) => t.tool), ["echo", "probe"]);
+  assert.equal(result.warnings.some((w) => w.code === "REQUIRE_TOOL_UNMET"), false);
+});
+
+test("session: si la ronda final sin tools falla, se aplica D-08 (el texto previo manda)", async () => {
+  const script = [
+    { text: "", toolCalls: [{ name: "echo", arguments: { value: "dato" } }] },
+    new Error("provider boom"),
+  ];
+  const { agent } = buildAgent(script, {
+    provider: { capabilities: { vision: true, toolCalling: true } },
+    agent: { limits: { maxToolRounds: 1, finalAnswerWithoutTools: true, providerRetries: 0 } },
+  });
+  const result = await agent.createSession({ id: "s" }).send({ messageId: "u-1", text: "ejecuta" });
+  assert.equal(result.status, "completed");
+  assert.equal(result.content[0]?.text ?? "", "", "sin texto inventado");
+  assert.ok(result.warnings.some((w) => w.code === "TOOL_LIMIT_ROUNDS"));
+});

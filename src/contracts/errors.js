@@ -74,6 +74,10 @@ export const WARNING_CODES = Object.freeze([
   "ATTACHMENTS_TRUNCATED",
   "CONTEXT_IMAGES_OVER_BUDGET",
   "STATE_CONFLICT",
+  // send({ requireTool }): tras el aviso inyectado, el modelo siguió sin
+  // llamar la tool requerida. El turno es válido (texto del modelo), pero el
+  // host debe saber que la obligación no se cumplió.
+  "REQUIRE_TOOL_UNMET",
 ]);
 
 export class AgentKitError extends Error {

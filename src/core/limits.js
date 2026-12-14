@@ -48,6 +48,11 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxAuditMessages: 50,
   recentMessageIdsMax: 256,
   retainAttachmentBytes: false,
+  // Al agotar maxToolRounds, el modelo pequeño suele devolver text:"" porque
+  // la última llamada aún ofrecía el menú de tools. Con true, el kit hace UNA
+  // llamada final SIN tools (no puede recursar) pidiendo redactar la respuesta
+  // con lo ya obtenido; si falla, vale el comportamiento previo (D-08).
+  finalAnswerWithoutTools: false,
 });
 
 const POSITIVE_INT_KEYS = [
@@ -122,6 +127,12 @@ export function resolveLimits(overrides = {}) {
       throw new TypeError("limits.retainAttachmentBytes must be a boolean");
     }
     resolved.retainAttachmentBytes = overrides.retainAttachmentBytes;
+  }
+  if ("finalAnswerWithoutTools" in overrides) {
+    if (typeof overrides.finalAnswerWithoutTools !== "boolean") {
+      throw new TypeError("limits.finalAnswerWithoutTools must be a boolean");
+    }
+    resolved.finalAnswerWithoutTools = overrides.finalAnswerWithoutTools;
   }
   const artifactOverrides = overrides.artifacts ?? {};
   // `artifacts: 5` reventaba con «Cannot use 'in' operator» desde dentro del

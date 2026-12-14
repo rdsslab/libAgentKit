@@ -262,3 +262,67 @@ test("session: attachments are stored as metadata only (no bytes in history)", a
   assert.equal(att.bytes, undefined);
   assert.equal(att.omitted, undefined);
 });
+
+test("runtime: fingerprint.includeTools:false permite cambiar las tools sin SESSION_RESET (H8)", async () => {
+  const mkTool = (name) => defineTool({
+    name,
+    description: `tool ${name}`,
+    parameters: { type: "object", properties: {} },
+    handler: async () => "ok",
+  });
+
+  // includeTools:false desde el primer turno (el modo del fingerprint es parte
+  // del contrato persistido: cambiarlo a mitad de scope SÍ resetea).
+  const store = createMemoryStore();
+  const events = [];
+  const mk = (tools) => createRuntime({
+    provider: createFakeProvider({ script: [{ text: "ok" }] }),
+    store,
+    tools,
+    fingerprint: { includeTools: false },
+    hooks: { onEvent: (e) => events.push(e) },
+  });
+  await mk([mkTool("uno")]).send({ scopeId: "A", messageId: "a1", text: "hola" });
+  // Con includeTools:false, recortar/ampliar el juego NO resetea el historial.
+  await mk([mkTool("uno"), mkTool("dos")]).send({ scopeId: "A", messageId: "a2", text: "otra" });
+  assert.ok(!events.some((e) => e.type === "session.reset" && e.reason === "policyFingerprint"),
+    "cambiar tools con includeTools:false no debe resetear");
+  const state = await store.load("A");
+  assert.equal(state.session.history.length, 4);
+
+  // Default intacto (D-02): sin el flag, cambiar tools SÍ resetea.
+  const store2 = createMemoryStore();
+  const events2 = [];
+  const mk2 = (tools) => createRuntime({
+    provider: createFakeProvider({ script: [{ text: "ok" }] }),
+    store: store2,
+    tools,
+    hooks: { onEvent: (e) => events2.push(e) },
+  });
+  await mk2([mkTool("uno")]).send({ scopeId: "B", messageId: "b1", text: "hola" });
+  await mk2([mkTool("uno"), mkTool("dos")]).send({ scopeId: "B", messageId: "b2", text: "otra" });
+  assert.ok(events2.some((e) => e.type === "session.reset" && e.reason === "policyFingerprint"),
+    "sin includeTools:false, cambiar tools debe seguir reseteando");
+});
+
+test("runtime: requireTool atraviesa el runtime hasta la sesión (H1)", async () => {
+  const tool = defineTool({
+    name: "probe",
+    description: "probe",
+    parameters: { type: "object", properties: {} },
+    handler: async () => "ok",
+  });
+  const provider = createFakeProvider({ script: [
+    { text: "", toolCalls: [{ name: "probe", arguments: {} }] },
+    { text: "hecho con probe", toolCalls: [] },
+  ] });
+  const runtime = createRuntime({ provider, tools: [tool], store: createMemoryStore() });
+  const result = await runtime.send({ scopeId: "R", messageId: "m1", text: "usa probe", requireTool: "probe" });
+  assert.equal(result.envelope.status, "completed");
+  assert.equal(result.envelope.toolExecutions[0].tool, "probe");
+  assert.equal(result.envelope.content[0].text, "hecho con probe");
+  await assert.rejects(
+    () => runtime.send({ scopeId: "R", messageId: "m2", text: "otra", requireTool: "fantasma" }),
+    (error) => error.code === "INPUT_INVALID",
+  );
+});

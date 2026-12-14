@@ -14,7 +14,7 @@ Fuente normativa completa: `docs/PASO2_CONTRATOS_LOOP.md`.
 | D-05 | Contexto más pequeño → compactar; si no cabe → `CONTEXT_OVERFLOW` | Nunca truncado silencioso |
 | D-06 | Historial importado validado; `role: "tool"` rechazado | Las rondas de tool son internas al turno; lección H16 |
 | D-07 | Capacidad ausente/unknown ≠ error: adjunto omitido con warning | Comportamiento explícito y verificable |
-| D-08 | Rondas agotadas → `completed` + warning (respuesta parcial válida) | La v2 exige declarar la parcialidad |
+| D-08 | Rondas agotadas → `completed` + warning (respuesta parcial válida) | La v2 exige declarar la parcialidad. 1.7: `limits.finalAnswerWithoutTools` (opt-in) añade UNA llamada final con `tools: []` antes de rendir el texto; el default conserva esta decisión |
 | D-09 | Sin reintentos de tools salvo `idempotent` (refinado 2.1: además `readOnly`); red del proveedor sí (≤2) | Efectos secundarios del host |
 | D-10 | `state` y `history` mutuamente excluyentes | Sin precedencia silenciosa |
 | D-11 | `usage` solo lo reportado por el proveedor | No inventar métricas |

@@ -2,6 +2,51 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.7.0] — 2026-12-13
+
+Del informe de calidad del bot (`ollama-bot` con `lfm3-omni:2b`, modelos
+pequeños en CPU): H1, H4, H5 y H8. Todo aditivo u opt-in; ningún contrato
+existente cambia por defecto.
+
+### Added — obligar una tool (`send({ requireTool })`, H1)
+- `session.send({ requireTool, requireToolRounds })` y el mismo par en
+  `runtime.send`. Durante `requireToolRounds` rondas (default 1) el menú de
+  tools se **filtra a esa única tool**; si el modelo no la llama, se inyecta
+  un aviso de sistema y se reintenta una vez. Si sigue sin llamarla, el turno
+  termina con el texto del modelo y el warning **`REQUIRE_TOOL_UNMET`**.
+  Nombre no registrado o `requireToolRounds` inválido → `INPUT_INVALID`
+  antes de gastar un turno. Ollama no soporta `tool_choice`: la fuerza es
+  kit-level y no toca al provider.
+
+### Added — respuesta final sin tools (`limits.finalAnswerWithoutTools`, H5)
+- Opt-in (default `false`, conserva D-08). Al agotar `maxToolRounds`, una
+  única llamada con `tools: []` pide redactar con lo ya obtenido. Evita el
+  `text: ""` de un modelo que gastó las rondas en tools. El turno sigue
+  marcado `TOOL_LIMIT_ROUNDS`; si la llamada falla o vuelve vacía, se aplica
+  el comportamiento previo.
+
+### Added — `fingerprint.includeTools` (H8)
+- `createRuntime({ fingerprint: { includeTools: false } })` deja los nombres
+  de tools fuera del `policyFingerprint`: recortar/ampliar el juego ya no
+  dispara `SESSION_RESET`, que es lo que necesita un modelo de 2B cuando el
+  número de tools decide si las llama. Default `true` (contrato previo). El
+  modo del fingerprint forma parte del estado persistido: activarlo a mitad
+  de un scope resetea una vez.
+
+### Improved — identidad de adjuntos descartados (H4)
+- `ATTACHMENTS_TRUNCATED.details` añade `reason`
+  (`maxAttachmentsPerMessage` | `maxAttachmentBytesPerMessage`) y
+  `droppedNames` (hasta 10). El host puede recortar y reintentar en vez de
+  adivinar cuántos y cuáles cayeron.
+
+### Pruebas
+- `tests/core.session.test.js`: +6 (menú filtrado y cumplimiento, ventana de
+  rondas con cumplimiento tardío, incumplido con un único aviso/reintento,
+  nombre inválido, ronda final sin tools vs. D-08 + fallback si falla,
+  detalle de adjuntos). `tests/runtime.phase2.test.js`: +2
+  (`includeTools: false` sin reset y con default intacto; `requireTool`
+  atraviesa el runtime). Total 376 offline.
+
 ## [1.6.1] — 2026-12-12
 
 Dos defectos encontrados revisando el bot contra 1.6.0. Ninguno cambia la API

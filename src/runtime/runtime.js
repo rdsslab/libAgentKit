@@ -27,7 +27,7 @@ const PROMPT_VERSION = "v1";
 // Por defecto solo entra lo ESTRUCTURAL (prompt version, provider, modelo y
 // nombres de tools). El `system` y los `limits` son política del host y no
 // deben resetear conversaciones al cambiar la fecha o un umbral.
-const DEFAULT_FINGERPRINT = Object.freeze({ includeSystem: false, includeLimits: false });
+const DEFAULT_FINGERPRINT = Object.freeze({ includeSystem: false, includeLimits: false, includeTools: true });
 
 function assertScopeId(scopeId) {
   if (typeof scopeId !== "string" || scopeId.length === 0 || scopeId.length > 256 || /[\x00-\x1f\x7f]/.test(scopeId)) {
@@ -60,7 +60,11 @@ function computePolicyFingerprint({ provider, tools, limits, system }, fp = DEFA
     promptVersion: PROMPT_VERSION,
     providerId: provider?.id ?? null,
     model: provider?.model ?? null,
-    toolNames,
+    // includeTools: false (opt-in del host) permite RECORTAR el juego de tools
+    // sin SESSION_RESET — con modelos pequeños el número de tools decide si
+    // llaman o evaden (H8 del bot: 6 tools + ask_user rompía a lfm3-omni:2b).
+    // El modelo y el promptVersion siguen contando: eso sí es otro contrato.
+    ...(fp.includeTools !== false ? { toolNames } : {}),
     ...(fp.includeLimits ? { limits: limits ?? null } : {}),
     ...(fp.includeSystem ? { system: typeof system === "string" ? system : null } : {}),
   });
@@ -383,6 +387,10 @@ export function createRuntime({
         // campo se quedaba en el camino y toda respuesta acababa en
         // QUESTION_EXPIRED, con el clarificador inutilizable desde el runtime.
         replyToMessageId: input.replyToMessageId ?? undefined,
+        // H1 del bot: obligar una tool (p. ej. web_search) en las primeras
+        // rondas del turno; la sesión valida el nombre contra el registro.
+        requireTool: input.requireTool ?? undefined,
+        requireToolRounds: input.requireToolRounds ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {

@@ -368,6 +368,7 @@ session.send(input, signal)
 | `maxAttachmentBytes` | 20 MiB | por adjunto; tipos validados, sin bombas de descompresión |
 | `artifacts.inlineMaxBytes` | 256 KiB | mayor → protocolo de partes |
 | `artifacts.maxBytes` | 512 MiB | rechazo con `ARTIFACT_TOO_LARGE` |
+| `finalAnswerWithoutTools` | `false` | desde 1.7: al agotar rounds, una llamada final con `tools: []` para redactar (H5); conserva D-08 si el host no lo activa |
 
 Supuestos de seguridad (§4, §8, §9):
 

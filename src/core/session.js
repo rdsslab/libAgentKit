@@ -182,6 +182,11 @@ export class AgentSession {
   /**
    * One turn. Returns the envelope; the same object is committed to history
    * (D-02). Concurrent sends are rejected (D-01).
+   *
+   * Per-turn tool forcing (1.7): `requireTool` (registered tool name) filters
+   * the tool menu to that single tool during `requireToolRounds` rounds
+   * (default 1), injects one system nudge if the model still skips it, and
+   * ends the turn with warning REQUIRE_TOOL_UNMET if it never complies.
    */
   async send(input = {}) {
     if (this.#inFlight) throw new AgentKitError("SESSION_CONCURRENT", "a turn is already in flight for this session");
@@ -211,6 +216,21 @@ export class AgentSession {
     }
     const earlyWarnings = [];
     const quoted = normalizeQuoted(input.quoted);
+    // send({ requireTool }): el nombre se valida AQUÍ (fallo temprano y claro,
+    // no un turno que termina en REQUIRE_TOOL_UNMET por una errata del host).
+    let requireTool = null;
+    if (input.requireTool != null) {
+      if (typeof input.requireTool !== "string" || input.requireTool.length === 0) {
+        throw new AgentKitError("INPUT_INVALID", "requireTool must be a non-empty tool name");
+      }
+      if (!this.#registry.names().includes(input.requireTool)) {
+        throw new AgentKitError("INPUT_INVALID", `requireTool "${input.requireTool}" is not a registered tool`);
+      }
+      requireTool = input.requireTool;
+    }
+    if (input.requireToolRounds != null && (!Number.isInteger(input.requireToolRounds) || input.requireToolRounds < 1)) {
+      throw new AgentKitError("INPUT_INVALID", "requireToolRounds must be an integer >= 1");
+    }
     if (input.quoted && !quoted) {
       earlyWarnings.push({ code: "QUOTED_UNRESOLVED", message: "quoted context was provided but could not be used" });
     }
@@ -268,14 +288,17 @@ export class AgentSession {
     const normalized = [];
     let attachmentsBytes = 0;
     let droppedAttachments = 0;
+    let dropReason = null;
     for (const raw of rawAttachments) {
       if (normalized.length >= this.#limits.maxAttachmentsPerMessage) {
         droppedAttachments = rawAttachments.length - normalized.length;
+        dropReason = "maxAttachmentsPerMessage";
         break;
       }
       const attachment = normalizeAttachment(raw, this.#limits);
       if (attachmentsBytes + attachment.sizeBytes > this.#limits.maxAttachmentBytesPerMessage) {
         droppedAttachments = rawAttachments.length - normalized.length;
+        dropReason = "maxAttachmentBytesPerMessage";
         break;
       }
       attachmentsBytes += attachment.sizeBytes;
@@ -284,14 +307,23 @@ export class AgentSession {
     let { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
     earlyWarnings.push(...gateWarnings);
     if (droppedAttachments > 0) {
+      // H4 del bot: el host necesita saber QUÉ cayó y contra qué límite para
+      // recortar y reintentar sin disparar a ciegas (p. ej. fotogramas de
+      // vídeo). Los nombres viajan acotados; `reason` dice qué límite mandó.
+      const droppedNames = rawAttachments.slice(normalized.length)
+        .map((raw) => (raw && typeof raw.name === "string" ? raw.name : null))
+        .filter(Boolean)
+        .slice(0, 10);
       earlyWarnings.push({
         code: "ATTACHMENTS_TRUNCATED",
         message: `${droppedAttachments} attachment(s) were dropped: the message exceeds the per-message attachment limits`,
         details: {
           dropped: droppedAttachments,
           kept: normalized.length,
+          reason: dropReason,
           maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage,
           maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage,
+          ...(droppedNames.length > 0 ? { droppedNames } : {}),
         },
       });
     }
@@ -380,6 +412,7 @@ export class AgentSession {
       // key a per-scope cache when tool instances are shared across scopes).
       toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
       numCtx: this.#effectiveBudget()?.numCtx ?? null,
+      ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? 1 } : {}),
     });
 
     // Assemble the envelope — built once, returned and committed (D-02).
