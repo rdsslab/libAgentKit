@@ -2,6 +2,51 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.7.1] — 2026-12-14
+
+Del incidente de producción (#3/#4): un resumen derivado envenenado con una
+URL inventada y con el andamiaje del host sobrevivió a sus propios mensajes y
+se reinyectó como orden permanente. Todo el cambio es del camino determinista
+de `compaction.js`; ningún contrato de `send()`/estado cambia.
+
+### Fixed — un solo bloque OBJETIVO y CLAVES (#4/2a)
+- `compactHistory` ya no apila un OBJETIVO/CLAVES arrastrado encima del nuevo
+  en cada compactación (el resumen real llegó a llevar dos de cada). El
+  OBJETIVO arrastrado gana (B19 intacto: el original no se pierde); en CLAVES
+  van primero las del lote recién dropeado (sesgo a recencia, la misma
+  filosofía de `capTail`) y las arrastradas rellenan los huecos libres, con
+  dedupe normalizado (`https://www.x` y `www.x` colapsan en una clave).
+
+### Fixed — el OBJETIVO no conserva órdenes al modelo (#4/2b)
+- `sanitizeObjetivo` (nueva): las frases que empiezan con un imperativo
+  dirigido al modelo («Llama AHORA a web_search…», «Responde PRIMERO…»,
+  «No devuelvas…») no sobreviven al OBJETIVO del resumen; las peticiones del
+  usuario («Busca en internet la versión…») sí. Se aplica al generar y también
+  al arrastrar: un resumen viejo envenenado se cura en la compactación
+  siguiente. Lista ES/EN acotada y auditable; la CRONOLOGÍA sigue siendo un
+  log verbatim con prefijo `[rol]`.
+
+### Fixed — las CLAVES arrastradas expiran (#3/1c)
+- Nuevo campo `summary.carried` (compactaciones sobrevividas; sobrevive al
+  export/import). Las CLAVES arrastradas viven como mucho `CLAVES_CARRY_TTL`
+  (=2, exportado) arrastres; el OBJETIVO no expira. Una URL inventada ya no es
+  inmortal: nace, se marca y muere en ≤3 resúmenes.
+
+### Fixed — procedencia de URLs en CLAVES (#3/1b)
+- `extractClaves` recibe mensajes con rol: una URL citada solo por texto de
+  asistente se marca `(no verificada)` — el historial no retiene tool results,
+  así que el kit no puede distinguir una URL real de una inventada y ya no
+  presenta ambas como hechos verificados. Si algún mensaje de usuario también
+  la cita, queda sin marca.
+
+### Pruebas
+- 7 nuevas en `tests/core.compaction.test.js`: dedup/acreción (2a), saneo en
+  generación y arrastre (2b), TTL de CLAVES con OBJETIVO persistente (1c) y
+  marcas de procedencia (1b). Suite completa en verde (390).
+
+### Documentación
+- `docs/CAMPOS_SESION.md`: campos del resumen (`carried`, TTL, marcas).
+
 ## [1.7.0] — 2026-12-13
 
 Del informe de calidad del bot (`ollama-bot` con `lfm3-omni:2b`, modelos

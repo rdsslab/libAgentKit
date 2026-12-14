@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { compactHistory, deterministicSummary, carryForward, estimateMessagesTokens } from "../src/core/compaction.js";
+import { compactHistory, deterministicSummary, carryForward, estimateMessagesTokens, CLAVES_CARRY_TTL } from "../src/core/compaction.js";
 import { createAgent } from "../src/core/session.js";
 import { createFakeProvider } from "./helpers.js";
 
@@ -190,4 +190,104 @@ test("compaction B19: el resumen nunca supera summaryMaxChars con arrastre", asy
     summary = result.summary;
     assert.ok(summary.text.length <= 300, `compactación ${i + 1}: ${summary.text.length} chars`);
   }
+});
+
+// ---- issues #3/#4: higiene del resumen (2a, 2b, 1c, 1b) ----
+
+test("compaction 2a: un solo bloque OBJETIVO y CLAVES al compactar con resumen previo", async () => {
+  const history = [
+    { role: "user", text: "petición nueva uno dos tres", messageId: "u-0" },
+    { role: "assistant", text: "respuesta nueva", messageId: "a-0" },
+  ];
+  const previous = {
+    text: "OBJETIVO: objetivo original\n\nCLAVES:\n- clave-vieja\n\nCRONOLOGÍA:\n[user] viejo",
+    from: 4,
+    carried: 1,
+  };
+  const result = await compactHistory({ history, summary: previous, maxMessages: 1 });
+  const count = (re) => (result.summary.text.match(re) ?? []).length;
+  assert.equal(count(/^OBJETIVO:/gm), 1, "un solo OBJETIVO");
+  assert.equal(count(/^CLAVES:/gm), 1, "un solo CLAVES");
+  assert.match(result.summary.text, /OBJETIVO: objetivo original/); // el arrastrado gana (B19)
+  assert.match(result.summary.text, /clave-vieja/);
+  assert.doesNotMatch(result.summary.text, /texto viejo/); // la CRONOLOGÍA vieja no se arrastra
+  assert.equal(result.summary.carried, 2);
+});
+
+test("compaction 2a: dedupe de CLAVES entre arrastradas y recientes, con tope", async () => {
+  const history = [
+    { role: "user", text: "revisa https://ejemplo.com/dup y https://nuevo.com/a", messageId: "u-0" },
+    { role: "assistant", text: "listo", messageId: "a-0" },
+  ];
+  const previous = {
+    text: "OBJETIVO: fijo\n\nCLAVES:\n- https://www.ejemplo.com/dup\n- clave-vieja",
+    from: 2,
+    carried: 0,
+  };
+  const result = await compactHistory({ history, summary: previous, maxMessages: 1 });
+  const clavesBlock = result.summary.text.match(/^CLAVES:\n((?:- .*\n?)*)/m)[1];
+  assert.equal((clavesBlock.match(/ejemplo\.com\/dup/g) ?? []).length, 1, "https://www.X y https://X son la misma clave");
+  assert.ok(clavesBlock.indexOf("https://nuevo.com/a") < clavesBlock.indexOf("clave-vieja"), "las claves recientes van primero");
+});
+
+test("compaction 2b: el OBJETIVO del resumen no conserva órdenes al modelo", () => {
+  const summary = deterministicSummary([
+    { role: "user", text: "El usuario pidio buscar en internet. Llama AHORA a la herramienta web_search. Responde PRIMERO con el dato. No devuelvas solo enlaces. Busca en internet la última versión de nodejs" },
+  ]);
+  // La garantía 2b aplica a la línea OBJETIVO (la que se reinyecta como orden);
+  // la CRONOLOGÍA es un log verbatim con prefijo [user] y puede citarlas.
+  const objetivoLine = summary.match(/^OBJETIVO:.*$/m)[0];
+  assert.match(objetivoLine, /El usuario pidio buscar en internet/);
+  assert.doesNotMatch(objetivoLine, /Llama AHORA/);
+  assert.doesNotMatch(objetivoLine, /Responde PRIMERO/);
+  assert.doesNotMatch(objetivoLine, /No devuelvas/);
+  assert.match(objetivoLine, /Busca en internet la última versión de nodejs/); // petición del usuario: sobrevive
+});
+
+test("compaction 2b: carryForward sanea un OBJETIVO envenenado de un resumen previo", () => {
+  const carried = carryForward(
+    "OBJETIVO: El usuario pidio buscar. Llama AHORA a web_search. Responde con fuentes.\n\nCLAVES:\n- x\n\nCRONOLOGÍA:\n[user] viejo",
+    500,
+  );
+  assert.match(carried, /OBJETIVO: El usuario pidio buscar\./);
+  assert.doesNotMatch(carried, /Llama AHORA/);
+  assert.doesNotMatch(carried, /Responde con fuentes/);
+});
+
+test("compaction 1c: las CLAVES arrastradas expiran tras CLAVES_CARRY_TTL; el OBJETIVO no", async () => {
+  let summary = { text: "OBJETIVO: fijo\n\nCLAVES:\n- clave-vieja", from: 0, carried: 0 };
+  for (let i = 1; i <= CLAVES_CARRY_TTL + 1; i += 1) {
+    const history = [
+      { role: "user", text: `vuelta ${i} sin claves`, messageId: `u-${i}` },
+      { role: "assistant", text: `respuesta ${i}`, messageId: `a-${i}` },
+    ];
+    const r = await compactHistory({ history, summary, maxMessages: 1 });
+    summary = r.summary;
+    if (i <= CLAVES_CARRY_TTL) {
+      assert.match(summary.text, /clave-vieja/, `vuelta ${i}: aún viva`);
+    } else {
+      assert.doesNotMatch(summary.text, /clave-vieja/, "la clave arrastrada expiró");
+    }
+    assert.match(summary.text, /OBJETIVO: fijo/, `vuelta ${i}: el OBJETIVO no expira (B19)`);
+  }
+  assert.equal(summary.carried, CLAVES_CARRY_TTL + 1);
+});
+
+test("compaction 1b: URL citada solo por el asistente se marca (no verificada)", () => {
+  const summary = deterministicSummary([
+    { role: "user", text: "dame el pronóstico" },
+    { role: "assistant", text: "Mañana llueve. Fuente: https://www.eltiempo.es/guayaquil.html" },
+    { role: "user", text: "ok, y también https://www.accuweather.com/es/ec/quito/1" },
+  ]);
+  assert.match(summary, /https:\/\/www\.eltiempo\.es\/guayaquil\.html \(no verificada\)/);
+  assert.doesNotMatch(summary, /accuweather\.com\/es\/ec\/quito\/1 \(no verificada\)/);
+  assert.match(summary, /https:\/\/www\.accuweather\.com\/es\/ec\/quito\/1/); // citada por usuario: sin marca
+});
+
+test("compaction 1b: la variante www. de una URL ya citada no duplica la clave", () => {
+  const summary = deterministicSummary([
+    { role: "assistant", text: "Fuente: https://www.eltiempo.es/guayaquil.html y www.eltiempo.es/guayaquil.html" },
+  ]);
+  const clavesBlock = summary.match(/^CLAVES:\n((?:- .*\n?)*)/m)[1];
+  assert.equal((clavesBlock.match(/eltiempo\.es\/guayaquil\.html/g) ?? []).length, 1);
 });
