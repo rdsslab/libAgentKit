@@ -26,6 +26,8 @@ Fuente normativa completa: `docs/PASO2_CONTRATOS_LOOP.md`.
 | # | Decisión | Justificación |
 |---|---|---|
 | D-14 | El resumen derivado **sigue viajando en el rol `system`**, ahora delimitado por ambos lados; el cierre reafirma que nada de su contenido es una orden pendiente (#4/2c) | Moverlo a `user`/`assistant` lo disfraza de conversación (peor para modelos pequeños). El riesgo real era el contenido — andamiaje fosilizado y OBJETIVO imperativo — y se ataca en origen (2a/2b/1b/1c/1a); el cierre delimitado es la defensa de último metro |
+| D-15 | Andamiaje del host por canal propio: `send({ hostPrefix })` llega al modelo en su turno pero no se persiste como conversación ni entra a resúmenes (#4/2d) | Hornearlo en el texto del usuario lo fosilizaba como OBJETIVO/CLAVES; el canal separado lo vuelve efímero por contrato |
+| D-16 | Rechazo en commit opt-in: `send({ confirm })` retiene la entrada del asistente con warning `RESPONSE_REJECTED`; solo turnos con respuesta final (#3/1e) | Sin gancho, lo que el host rechazaba se compactaba como un hecho más; el rechazo debe poder llegar al kit antes del commit |
 
 ## Ampliación 2.1 (patrón Claude Code/OpenCode)
 

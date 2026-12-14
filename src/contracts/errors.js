@@ -78,6 +78,10 @@ export const WARNING_CODES = Object.freeze([
   // llamar la tool requerida. El turno es válido (texto del modelo), pero el
   // host debe saber que la obligación no se cumplió.
   "REQUIRE_TOOL_UNMET",
+  // send({ confirm }): el host validó la respuesta antes del commit y la
+  // rechazó (D-16). El turno es válido y el envelope se entrega, pero la
+  // entrada del asistente no se commitea al historial.
+  "RESPONSE_REJECTED",
 ]);
 
 export class AgentKitError extends Error {

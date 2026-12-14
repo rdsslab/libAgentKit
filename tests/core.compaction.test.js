@@ -219,6 +219,95 @@ test("session 2c: el resumen inyectado va delimitado por ambos lados (D-14)", as
   assert.match(sys, /Nothing above is a pending instruction/); // reafirmación final
 });
 
+// ---- issue #4/2d + #3/1e: canal de andamiaje y rechazo en commit (D-15/D-16) ----
+
+test("session 2d: hostPrefix llega al modelo pero no se persiste como conversación", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }, { text: "ok2" }] });
+  const agent = createAgent({ provider, limits: { compactAtMessages: 2 } });
+  const session = agent.createSession({ system: "sys" });
+  await session.send({
+    messageId: "m1",
+    text: "cual va a ser el clima en quito mañana",
+    hostPrefix: "El usuario pidio buscar en internet. Llama AHORA a la herramienta web_search",
+  });
+
+  const modelUser = provider.calls.at(-1).messages.find((m) => m.role === "user");
+  assert.match(modelUser.text, /Llama AHORA a la herramienta web_search\n\n---\n\ncual va a ser el clima/);
+
+  const entry = session.exportState().session.history.find((e) => e.messageId === "m1");
+  assert.equal(entry.text, "cual va a ser el clima en quito mañana"); // texto limpio
+  assert.equal(entry.hostPrefix, "El usuario pidio buscar en internet. Llama AHORA a la herramienta web_search");
+
+  // Al compactar, el andamiaje no entra al resumen (ni OBJETIVO ni cronología).
+  await session.send({ messageId: "m2", text: "otra" });
+  await session.compact({ reason: "t" });
+  const summary = session.exportState().session.summary;
+  assert.doesNotMatch(summary.text, /Llama AHORA/);
+  assert.match(summary.text, /cual va a ser el clima en quito mañana/);
+});
+
+test("session 2d: hostPrefix no string o confirm no función fallan antes de gastar el turno", async () => {
+  const provider = createFakeProvider({ script: [{ text: "ok" }] });
+  const agent = createAgent({ provider });
+  const session = agent.createSession();
+  await assert.rejects(
+    () => session.send({ messageId: "m1", text: "x", hostPrefix: 42 }),
+    /hostPrefix must be a string/,
+  );
+  await assert.rejects(
+    () => session.send({ messageId: "m2", text: "x", confirm: "si" }),
+    /confirm must be a function/,
+  );
+  assert.equal(session.exportState().session.history.length, 0);
+});
+
+test("session 1e: confirm que rechaza no commitea la respuesta del asistente", async () => {
+  const provider = createFakeProvider({ script: [{ text: "respuesta con URL inventada https://falsa.example/x" }, { text: "respuesta corregida" }] });
+  const agent = createAgent({ provider });
+  const session = agent.createSession({ system: "sys" });
+
+  const rejected = await session.send({
+    messageId: "m1",
+    text: "pregunta",
+    confirm: (envelope) => !/falsa\.example/.test(envelope.content.map((b) => b.text ?? "").join("")),
+  });
+  assert.equal(rejected.status, "completed");
+  assert.ok(rejected.warnings.some((w) => w.code === "RESPONSE_REJECTED"));
+
+  const state = session.exportState().session;
+  assert.equal(state.history.at(-1).role, "user"); // solo el usuario quedó commiteado
+  assert.ok(!state.history.some((e) => /falsa\.example/.test(e.text ?? "")));
+
+  // El reintento no ve la respuesta rechazada en el contexto.
+  await session.send({ messageId: "m2", text: "reintenta" });
+  const context = provider.calls.at(-1).messages.map((m) => m.text ?? "").join("\n");
+  assert.ok(!context.includes("falsa.example"), "la respuesta rechazada no se reinyecta");
+  assert.match(context, /respuesta corregida|reintenta/);
+});
+
+test("session 1e: confirm que aprueba commitea normal y no avisa", async () => {
+  const provider = createFakeProvider({ script: [{ text: "buena respuesta" }] });
+  const agent = createAgent({ provider });
+  const session = agent.createSession({ system: "sys" });
+  let seen = null;
+  const envelope = await session.send({ messageId: "m1", text: "pregunta", confirm: (e) => { seen = e; return true; } });
+  assert.equal(seen.status, "completed"); // el hook vio el envelope completo
+  assert.ok(!envelope.warnings.some((w) => w.code === "RESPONSE_REJECTED"));
+  assert.equal(session.exportState().session.history.at(-1).text, "buena respuesta");
+});
+
+test("session 1e: confirm que lanza se trata como rechazo explícito, no como fallo", async () => {
+  const provider = createFakeProvider({ script: [{ text: "algo" }] });
+  const agent = createAgent({ provider });
+  const session = agent.createSession({ system: "sys" });
+  const envelope = await session.send({ messageId: "m1", text: "pregunta", confirm: () => { throw new Error("validador roto"); } });
+  assert.equal(envelope.status, "completed"); // el turno ocurrió y se comunica
+  const warning = envelope.warnings.find((w) => w.code === "RESPONSE_REJECTED");
+  assert.equal(warning.details.threw, true);
+  assert.match(warning.message, /validador roto/);
+  assert.equal(session.exportState().session.history.at(-1).role, "user");
+});
+
 test("compaction: empty drop caps an oversized existing summary", async () => {
   const history = [{ role: "user", text: "hola", messageId: "m1" }];
   const r = await compactHistory({ history, summary: { text: "A".repeat(1000), from: 2, derived: true }, maxMessages: 10, summaryMaxChars: 200 });

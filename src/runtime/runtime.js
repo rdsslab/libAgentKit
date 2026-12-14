@@ -391,6 +391,9 @@ export function createRuntime({
         // rondas del turno; la sesión valida el nombre contra el registro.
         requireTool: input.requireTool ?? undefined,
         requireToolRounds: input.requireToolRounds ?? undefined,
+        // D-15/D-16: andamiaje efímero del host y validación pre-commit.
+        hostPrefix: input.hostPrefix ?? undefined,
+        confirm: input.confirm ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {

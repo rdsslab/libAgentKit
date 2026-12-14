@@ -114,8 +114,10 @@ session.markMessage(envelope.messageId, { q: 1 });   // 0 normal; >0 malo/ignora
   un `summarizer` propio del host) no tienen traza por mensaje: ahí la única vía segura sigue siendo
   invalidar el resumen entero (`stale`: el turno siguiente avisa `SUMMARY_REDACTED { mode: "stale" }` y el
   contexto previo se pierde); puedes forzarla con `markMessage(id, { q: 1, staleSummary: true })`.
-- `markMessage` es API de `AgentSession`; el runtime no la envuelve todavía (los adaptadores que solo
-  usan `runtime.send()` no tienen acceso hoy — limitación conocida, #3/1e propone el gancho de commit).
+- `markMessage` es API de `AgentSession`; desde el runtime se alcanza con
+  `await runtime.getSession(scopeId)`. Para el caso más común (rechazar antes
+  de que la respuesta exista en el historial) el propio `send()` acepta ahora
+  `confirm(envelope)` — ver D-16 en `docs/PASO2_CONTRATOS_LOOP.md`.
 
 ## Ejemplo mínimo
 

@@ -2,6 +2,42 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.7.4] — 2026-12-14
+
+Cierra el plan de #3/#4: canal propio para el andamiaje del host (#4/2d) y
+rechazo en commit (#3/1e). Cambios de contrato: D-15/D-16 en
+`docs/PASO2_CONTRATOS_LOOP.md` y `docs/DECISIONS.md` (actualizados antes del
+código, según CONTRIBUTING).
+
+### Added — `send({ hostPrefix })`: andamiaje efímero (#4/2d, D-15)
+- El prefijo del host («El usuario pidio buscar en internet. Llama AHORA a
+  web_search…») viaja al modelo en SU turno, antepuesto al texto y separado
+  por `---`, pero **no se persiste como conversación**: la entrada del usuario
+  guarda el texto limpio y el prefijo viaja como metadato `hostPrefix`
+  (auditoría/export). Nunca entra en resúmenes ni se reinyecta en turnos
+  futuros: el andamiaje deja de poder fosilizarse como OBJETIVO/CLAVES.
+- Disponible en `session.send` y `runtime.send`.
+
+### Added — `send({ confirm })`: rechazo en commit (#3/1e, D-16)
+- `confirm(envelope)` (sync o async) se evalúa tras armar el envelope y antes
+  del commit. Si devuelve `false`, la entrada del asistente **no** se
+  commitea y el envelope avisa `RESPONSE_REJECTED` (nuevo warning code). El
+  envelope se entrega igual: el turno ocurrió y se comunica tal cual (D-02
+  enmendada: la no-commit es explícita, no un post-proceso silencioso).
+- Solo aplica a turnos con respuesta final; `ask_user`/`cancelled`/`failed`
+  siguen su propio ciclo. Si el hook lanza, se trata como rechazo explícito
+  (`details.threw: true`), nunca como `failed` a posteriori. Sin traza del
+  mensaje en historial ni resumen: la respuesta rechazada no puede volver ni
+  por contexto ni por compactación.
+
+### Fixed — documentación de `markMessage` vía runtime
+- `docs/ADAPTADORES.md` ya no dice que el runtime no expone la API: se alcanza
+  con `await runtime.getSession(scopeId)`.
+
+### Pruebas
+- 6 nuevas (5 de sesión en `tests/core.compaction.test.js`, 1 de passthrough
+  en `tests/runtime.phase2.test.js`). Suite en verde (405).
+
 ## [1.7.3] — 2026-12-14
 
 Issue #4/2c: endurecer cómo llega el resumen al modelo. Decisión registrada

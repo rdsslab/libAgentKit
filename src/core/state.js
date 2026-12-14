@@ -60,6 +60,9 @@ function serializeHistoryEntry(entry, { retainBytes = false } = {}) {
     messageId: entry.messageId,
     role: entry.role,
     text: entry.text ?? "",
+    // 2d (D-15): el andamiaje del host viaja como metadato de auditoría; no
+    // forma parte del texto de conversación ni entra en los resúmenes.
+    ...(typeof entry.hostPrefix === "string" && entry.hostPrefix ? { hostPrefix: entry.hostPrefix } : {}),
     ...(entry.status ? { status: entry.status } : {}),
     ...(q > 0 ? { q } : {}),
     ...(entry.at ? { at: entry.at } : {}),

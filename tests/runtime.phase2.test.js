@@ -326,3 +326,32 @@ test("runtime: requireTool atraviesa el runtime hasta la sesión (H1)", async ()
     (error) => error.code === "INPUT_INVALID",
   );
 });
+
+test("runtime: hostPrefix y confirm atraviesan el runtime (D-15/D-16)", async () => {
+  const provider = createFakeProvider({ script: [{ text: "con prefijo" }, { text: "aprobada" }, { text: "rechazada" }] });
+  const store = createMemoryStore();
+  const runtime = createRuntime({ provider, store });
+
+  await runtime.send({
+    scopeId: "s1",
+    messageId: "m1",
+    text: "pregunta del usuario",
+    hostPrefix: "Andamiaje interno del host",
+  });
+  const state1 = await store.load("s1");
+  const entry1 = state1.session.history.find((e) => e.messageId === "m1");
+  assert.equal(entry1.text, "pregunta del usuario"); // texto limpio persistido
+  assert.equal(entry1.hostPrefix, "Andamiaje interno del host"); // metadato de auditoría
+
+  const approved = await runtime.send({
+    scopeId: "s1", messageId: "m2", text: "p2", confirm: () => true,
+  });
+  assert.ok(!approved.envelope.warnings.some((w) => w.code === "RESPONSE_REJECTED"));
+
+  const rejected = await runtime.send({
+    scopeId: "s1", messageId: "m3", text: "p3", confirm: () => false,
+  });
+  assert.ok(rejected.envelope.warnings.some((w) => w.code === "RESPONSE_REJECTED"));
+  const state2 = await store.load("s1");
+  assert.ok(!state2.session.history.some((e) => e.text === "rechazada")); // no commit
+});

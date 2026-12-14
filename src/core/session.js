@@ -211,6 +211,14 @@ export class AgentSession {
     };
     const userMessageId = input.messageId ? asId(input.messageId, "messageId") : generateId("user");
     const text = typeof input.text === "string" ? input.text : "";
+    // 2d (D-15): andamiaje del host por canal propio. Llega al modelo en ESTE
+    // turno; no se persiste como conversación (el texto limpio es la entrada)
+    // ni entra en resúmenes. 1e (D-16): validación del host antes del commit.
+    const hostPrefix = input.hostPrefix == null ? "" : input.hostPrefix;
+    if (typeof hostPrefix !== "string") throw new AgentKitError("INPUT_INVALID", "hostPrefix must be a string when provided");
+    const confirm = input.confirm == null ? null : input.confirm;
+    if (confirm !== null && typeof confirm !== "function") throw new AgentKitError("INPUT_INVALID", "confirm must be a function when provided");
+    const hostPrefixClean = hostPrefix.trim();
     // Legacy control field: used only to resume a pending ask_user question.
     const replyToMessageId = input.replyToMessageId ? asId(input.replyToMessageId, "replyToMessageId") : null;
     if (text.length === 0 && !(Array.isArray(input.attachments) && input.attachments.length > 0)) {
@@ -258,14 +266,14 @@ export class AgentSession {
     const now = Date.now();
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [] }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
     this.#turnsThisSession += 1;
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [] }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -395,7 +403,7 @@ export class AgentSession {
     this.#emit(EVENT_TYPES.TURN_STARTED, { messageId: userMessageId });
 
     // Build provider messages.
-    const modelText = `${formatQuotedForModel(quoted)}${text || "[attachment without text]"}`;
+    const modelText = `${hostPrefixClean ? `${hostPrefixClean}\n\n---\n\n` : ""}${formatQuotedForModel(quoted)}${text || "[attachment without text]"}`;
     const userTurn = {
       role: "user",
       text: modelText,
@@ -450,14 +458,14 @@ export class AgentSession {
     if (turn.outcome === "provider_error") {
       envelope.status = STATUS.FAILED;
       setError(envelope, turn.error);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
     if (turn.outcome === "cancelled") {
       envelope.status = STATUS.CANCELLED;
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled: Boolean(input.signal?.aborted) });
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted }));
+      this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -508,10 +516,33 @@ export class AgentSession {
       );
     }
 
+    // 1e (D-16): validación del host antes del commit. Solo turnos con
+    // respuesta final; ask_user/cancelled/failed siguen su propio ciclo. Un
+    // hook que lanza se trata como rechazo explícito, nunca como `failed` a
+    // posteriori (el turno ya ocurrió y se comunica tal cual).
+    let rejected = false;
+    if (confirm && envelope.status === STATUS.COMPLETED) {
+      let approved = true;
+      let threw = null;
+      try { approved = (await confirm(envelope)) !== false; }
+      catch (error) { approved = false; threw = error; }
+      if (!approved) {
+        rejected = true;
+        addWarning(
+          envelope,
+          "RESPONSE_REJECTED",
+          threw
+            ? `the confirm hook threw and the response was not committed: ${boundText(threw?.message ?? String(threw), 200)}`
+            : "the host rejected this response; it was not committed to history",
+          { threw: Boolean(threw) },
+        );
+      }
+    }
+
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
-    const userEntry = this.#userEntry({ userMessageId, text, accepted });
+    const userEntry = this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean });
     this.#history.push(userEntry);
-    if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED) {
+    if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED && !rejected) {
       const assistantText = turn.outcome === "ask_user" ? turn.askUser?.text ?? "" : turn.text;
       const assistantEntry = {
         messageId: envelope.messageId,
@@ -736,11 +767,14 @@ export class AgentSession {
 
   // ---- internals ----
 
-  #userEntry({ userMessageId, text, accepted, q = 0 }) {
+  #userEntry({ userMessageId, text, accepted, q = 0, hostPrefix = "" }) {
     return {
       messageId: userMessageId,
       role: "user",
       text,
+      // 2d (D-15): metadato de auditoría — no forma parte del texto de
+      // conversación ni entra en los resúmenes.
+      ...(hostPrefix ? { hostPrefix } : {}),
       attachments: accepted.map((a) => {
         const bytes = a.bytes;
         const sha256 = bytes ? createHash("sha256").update(bytes).digest("hex") : null;
