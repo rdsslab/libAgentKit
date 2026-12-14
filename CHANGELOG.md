@@ -10,9 +10,10 @@ existente cambia por defecto.
 
 ### Added — obligar una tool (`send({ requireTool })`, H1)
 - `session.send({ requireTool, requireToolRounds })` y el mismo par en
-  `runtime.send`. Durante `requireToolRounds` rondas (default 1) el menú de
-  tools se **filtra a esa única tool**; si el modelo no la llama, se inyecta
-  un aviso de sistema y se reintenta una vez. Si sigue sin llamarla, el turno
+  `runtime.send`. El menú publicitado se **filtra a esa única tool hasta que se
+  ejecute con éxito**, con un tope de `requireToolRounds` rondas con tool
+  (default 1); si el modelo no la llama en la ventana, se inyecta un aviso de
+  sistema y se reintenta una vez. Si sigue sin llamarla, el turno
   termina con el texto del modelo y el warning **`REQUIRE_TOOL_UNMET`**.
   Nombre no registrado o `requireToolRounds` inválido → `INPUT_INVALID`
   antes de gastar un turno. Ollama no soporta `tool_choice`: la fuerza es

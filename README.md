@@ -186,11 +186,24 @@ const result = await session.send({
 const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } });
 ```
 
-- `requireTool` filtra el menú a esa tool durante `requireToolRounds` rondas.
+- `requireTool` filtra el **menú publicitado** a esa tool hasta que se ejecute
+  con éxito, con un tope de `requireToolRounds` rondas con tool (default 1).
   Si aun así el modelo no la llama, se inyecta **un** aviso de sistema y se
   reintenta una vez; si sigue sin llamarla, el turno termina con el texto del
   modelo y el warning `REQUIRE_TOOL_UNMET` (el host decide si reintentar).
-  Cuando la exigencia se cumple, el menú vuelve a ser completo.
+  Al cumplirse la exigencia, el menú vuelve a ser completo. Matices:
+  - Es un filtro **publicitario**, no un allowlist: las llamadas se resuelven
+    contra el registro completo, así que un provider que emite otra tool
+    registrada la ejecuta igual. El límite real lo pone el modelo respetando el
+    menú.
+  - Si la tool exigida **falla** (o no se llama), el filtro se mantiene hasta
+    agotar la ventana. Con `requireToolRounds >= maxToolRounds` eso consume todo
+    el presupuesto de tools del turno: ni otra tool ni `ask_user`. Para dejar una
+    salida, usa `requireToolRounds: 1` (default) o `maxToolRounds` por encima de
+    la ventana.
+  - Con `maxToolRounds: 2`, un pipeline de dos tools (`web_search` →
+    `fetch_page`) consume el turno entero: activa `finalAnswerWithoutTools` o
+    sube `maxToolRounds` para que quede una llamada de síntesis.
 - `limits.finalAnswerWithoutTools` (default `false`, conserva D-08) hace una
   única llamada con `tools: []` tras alcanzar `maxToolRounds`, pidiendo la
   respuesta con lo ya obtenido. Ataca el `text: ""` típico de un modelo que
