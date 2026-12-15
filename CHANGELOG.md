@@ -2,6 +2,20 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.2] — 2026-12-15
+
+Issue #7: turno vacío (sin texto) dejaba la pregunta "colgada" en el historial.
+
+### Fixed
+- Si un turno completado no produce texto visible (p. ej. agotó rondas y la
+  redacción final quedó vacía), la entrada del asistente se commitea con el
+  marcador `"[sin respuesta]"` en lugar de `""`. Así el par pregunta/respuesta
+  queda cerrado y el modelo no reintenta contestar la pregunta en turnos
+  posteriores. El envelope sigue exponiendo `EMPTY_RESPONSE`/`statusReason`.
+
+### Pruebas
+- 3 nuevas en `tests/issue7.test.js`; suite en verde (421).
+
 ## [1.8.1] — 2026-12-15
 
 Issue #6: modelos pequeños que "escriben" la tool como texto en vez de llamarla.

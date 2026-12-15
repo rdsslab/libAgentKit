@@ -779,7 +779,13 @@ export class AgentSession {
     const userEntry = this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean });
     this.#history.push(userEntry);
     if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED && !rejected && !simulatedRejected) {
-      const assistantText = turn.outcome === "ask_user" ? turn.askUser?.text ?? "" : turn.text;
+      const rawAssistantText = turn.outcome === "ask_user" ? (turn.askUser?.text ?? "") : turn.text;
+      // Issue #7: un turno sin texto visible deja la pregunta "colgada" en el
+      // contexto (el modelo la ve sin respuesta y la contesta turnos después).
+      // Se commitea un marcador explícito para cerrar el par pregunta/respuesta.
+      const assistantText = (turn.outcome !== "ask_user" && rawAssistantText.trim().length === 0)
+        ? "[sin respuesta]"
+        : rawAssistantText;
       const assistantEntry = {
         messageId: envelope.messageId,
         role: "assistant",
