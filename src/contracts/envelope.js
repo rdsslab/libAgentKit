@@ -31,6 +31,7 @@ export const STATUS_REASON = Object.freeze({
   PROVIDER_ERROR: "provider_error",
   CONTEXT_OVERFLOW: "context_overflow",
   REJECTED: "rejected",
+  TOOL_SIMULATED: "tool_simulated",
 });
 
 /** Fresh envelope skeleton (v2: scopeId + inReplyTo; v1 fields are gone). */

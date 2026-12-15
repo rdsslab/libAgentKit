@@ -2,6 +2,23 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.1] — 2026-12-15
+
+Issue #6: modelos pequeños que "escriben" la tool como texto en vez de llamarla.
+
+### Added
+- Warning `TOOL_SIMULATED_IN_TEXT` (`details.tools/retried/stillSimulated/committed`).
+- `statusReason: "tool_simulated"` cuando la simulación persiste.
+- Detección estructural (nombre de tool registrada + patrón de llamada en código).
+
+### Fixed
+- Si la respuesta final simula una tool no ejecutada, el kit reintenta 1 vez con
+  aviso explícito; la respuesta simulada nunca se commitea al historial/resumen.
+  Si el reintento también simula, se entrega con warning para que el host decida.
+
+### Pruebas
+- 5 nuevas en `tests/issue6.test.js`; suite en verde (418).
+
 ## [1.8.0] — 2026-12-15
 
 Issue #5: estado del turno accionable para un host-puente (no interpreta

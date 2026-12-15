@@ -110,6 +110,34 @@ function buildTurnSources(executions = [], jsonBlocks = []) {
 }
 
 /**
+ * Issue #6: detecta pseudollamadas a tools escritas como texto/código.
+ * Solo dispara cuando el nombre pertenece a una tool registrada y aparece
+ * con forma de llamada + señal de código (await/asignación/bloque ```/backtick).
+ * Conservador: no interpreta dominio, solo estructura.
+ */
+export function detectSimulatedToolCalls(text, toolNames = []) {
+  const source = String(text ?? "");
+  if (!source || !Array.isArray(toolNames) || toolNames.length === 0) return [];
+  const found = [];
+  for (const name of toolNames) {
+    if (typeof name !== "string" || !name) continue;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const callRe = new RegExp(`(?:^|[^\\w.])${escaped}\\s*\\(`, "m");
+    if (!callRe.test(source)) continue;
+    const signalRe = new RegExp(
+      "(?:```[\\s\\S]*?(?:^|[^\\w.])" + escaped + "\\s*\\(|" +
+      "\\bawait\\s+" + escaped + "\\s*\\(|" +
+      "(?:const|let|var)\\s+\\w+\\s*=\\s*(?:await\\s+)?" + escaped + "\\s*\\(|" +
+      "(?:=|:|return)\\s*(?:await\\s+)?" + escaped + "\\s*\\(|" +
+      "`[^`]*" + escaped + "\\s*\\()",
+      "m",
+    );
+    if (signalRe.test(source)) found.push({ tool: name });
+  }
+  return found;
+}
+
+/**
  * K6: detector conservador y opt-in (`limits.garbledText = "warn"`). Solo
  * mira forma, no idioma:字符 de reemplazo/control o mezcla de alfabetos con
  * muy pocos espacios. En duda devuelve false (mejor no avisar que avisar mal).
@@ -525,7 +553,7 @@ export class AgentSession {
     const artifacts = [];
     const jsonBlocks = [];
     const effectiveLimits = this.#effectiveLimitsForTurn();
-    const turn = await runToolLoop({
+    let turn = await runToolLoop({
       provider: this.#providerOrAgent(),
       messages,
       registry: this.#registry,
@@ -542,6 +570,50 @@ export class AgentSession {
       numCtx: this.#effectiveBudget()?.numCtx ?? null,
       ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? 1 } : {}),
     });
+
+    // Issue #6: el modelo escribió la tool como texto en vez de llamarla.
+    // Un solo reintento con aviso explícito; si reincide, se entrega con warning
+    // pero NO se commitea (evita propagación al historial/resumen).
+    let simulatedToolCall = null;
+    const detectSimulation = (t) => {
+      if (!t || (t.outcome !== "response" && t.outcome !== "rounds_exhausted")) return [];
+      const hits = detectSimulatedToolCalls(t.text, this.#registry.names());
+      return hits.filter((h) => !t.toolExecutions.some((e) => e.tool === h.tool && e.ok));
+    };
+    const firstSim = detectSimulation(turn);
+    if (firstSim.length > 0) {
+      const names = [...new Set(firstSim.map((h) => h.tool))];
+      turn.messages.push({
+        role: "system",
+        text: `Do not write tool calls as code or text. Call the tool "${names[0]}" using the tool-calling mechanism now.`,
+      });
+      const retryTurn = await runToolLoop({
+        provider: this.#providerOrAgent(),
+        messages: turn.messages,
+        registry: this.#registry,
+        limits: effectiveLimits,
+        signal,
+        emit: this.#emit,
+        artifactsOut: artifacts,
+        jsonOut: jsonBlocks,
+        session: { toolCalls: this.#toolCallsThisSession },
+        toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
+        numCtx: this.#effectiveBudget()?.numCtx ?? null,
+        ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? 1 } : {}),
+      });
+      // Conserva avisos del primer intento y marca el reintento.
+      retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+      turn = retryTurn;
+      const secondSim = detectSimulation(turn);
+      simulatedToolCall = {
+        tools: names,
+        retried: true,
+        stillSimulated: secondSim.length > 0,
+      };
+      if (secondSim.length > 0) {
+        simulatedToolCall.tools = [...new Set([...names, ...secondSim.map((h) => h.tool)])];
+      }
+    }
 
     // Assemble the envelope — built once, returned and committed (D-02).
     // The assistant message references the user message that triggered it (§11.1).
@@ -656,6 +728,27 @@ export class AgentSession {
       );
     }
 
+    // Issue #6: simulación de tool-call como texto. Se avisa siempre; si la
+    // simulación persiste tras el reintento, NO se commitea (propaga basura).
+    let simulatedRejected = false;
+    if (simulatedToolCall) {
+      const tools = simulatedToolCall.tools;
+      const still = Boolean(simulatedToolCall.stillSimulated);
+      addWarning(
+        envelope,
+        "TOOL_SIMULATED_IN_TEXT",
+        still
+          ? `the model wrote tool call(s) as text instead of calling them (${tools.join(", ")}); response not committed`
+          : `the model wrote tool call(s) as text instead of calling them (${tools.join(", ")}); retried once`,
+        { tools, retried: Boolean(simulatedToolCall.retried), stillSimulated: still, committed: !still },
+      );
+      if (still) {
+        simulatedRejected = true;
+        envelope.statusReason = STATUS_REASON.TOOL_SIMULATED;
+        envelope.statusDetail = { reason: STATUS_REASON.TOOL_SIMULATED, tools, retried: true };
+      }
+    }
+
     // 1e (D-16): validación del host antes del commit. Solo turnos con
     // respuesta final; ask_user/cancelled/failed siguen su propio ciclo. Un
     // hook que lanza se trata como rechazo explícito, nunca como `failed` a
@@ -685,7 +778,7 @@ export class AgentSession {
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
     const userEntry = this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean });
     this.#history.push(userEntry);
-    if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED && !rejected) {
+    if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED && !rejected && !simulatedRejected) {
       const assistantText = turn.outcome === "ask_user" ? turn.askUser?.text ?? "" : turn.text;
       const assistantEntry = {
         messageId: envelope.messageId,

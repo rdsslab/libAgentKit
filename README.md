@@ -250,6 +250,10 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
 - `limits.garbledText: "warn"` (K6, default `"off"`) añade `RESPONSE_GARBLED`
   cuando el texto final es inequívocamente ininteligible (forma, no idioma).
   El host-puente decide si entrega o no ese texto.
+- Si el modelo escribe una tool como código/texto en vez de llamarla (issue #6),
+  el kit emite `TOOL_SIMULATED_IN_TEXT`, reintenta 1 vez y **no commitea** la
+  respuesta simulada (evita contaminar historial/resumen). Si persiste, entrega
+  con warning + `statusReason:"tool_simulated"`.
 - `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los
   nombres de tools del `policyFingerprint`: recortar o ampliar el juego ya no
   provoca `SESSION_RESET`. Sigue contando el proveedor/modelo y

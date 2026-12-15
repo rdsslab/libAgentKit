@@ -88,6 +88,9 @@ export const WARNING_CODES = Object.freeze([
   // Texto final presente pero incoherente/ininteligible (opt-in via
   // limits.garbledText). El host-puente puede decidir no entregarlo.
   "RESPONSE_GARBLED",
+  // El modelo escribió la llamada a una tool como texto/código en vez de
+  // emitir la tool call real (issue #6, modelos pequeños). No se commitea.
+  "TOOL_SIMULATED_IN_TEXT",
 ]);
 
 export class AgentKitError extends Error {
