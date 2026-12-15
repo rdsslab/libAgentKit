@@ -2,6 +2,34 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.0] — 2026-12-15
+
+Issue #5: estado del turno accionable para un host-puente (no interpreta
+contenido). Todos los campos nuevos son aditivos (envelope v2 sin cambios de
+versión); los warnings históricos se mantienen.
+
+### Added
+- `envelope.statusReason` + `statusDetail`: `timeout`, `tool_limit`, `empty`,
+  `cancelled`, `provider_error`, `context_overflow`. Exportado `STATUS_REASON`.
+- `envelope.rejected` / `rejectReason` (`confirm_false`/`confirm_threw`) junto
+  al warning `RESPONSE_REJECTED` (K1).
+- `envelope.sources`: índice estable `{id,tool,callId,round,url?,title?,snippet?}`
+  derivado de ejecuciones y bloques `json`; esos bloques llevan `sourceIds` (K2).
+- `session.limits` y `runtime.limits()` (copia de límites efectivos) y
+  `limits.attachmentOverflow: "reject"` → `ATTACHMENTS_OVERFLOW` antes del
+  provider (K3/K7).
+- Warning opt-in `RESPONSE_GARBLED` vía `limits.garbledText: "warn"` (K6).
+
+### Changed
+- `limits.finalAnswerWithoutTools` pasa a `true` por defecto (K9): al agotar
+  rondas, una llamada final sin tools redacta con lo obtenido; `false` restaura
+  D-08.
+- `EMPTY_RESPONSE` expone `statusReason: "empty"` + `statusDetail` (K8), sin
+  inventar texto ni cambiar `status` a espaldas del host.
+
+### Pruebas
+- 8 nuevas en `tests/issue5.test.js`; suite en verde (413).
+
 ## [1.7.4] — 2026-12-14
 
 Cierra el plan de #3/#4: canal propio para el andamiaje del host (#4/2d) y

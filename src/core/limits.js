@@ -26,6 +26,10 @@ export const DEFAULT_LIMITS = Object.freeze({
   visionTokensPerImage: 576,
   maxAttachmentsPerMessage: 8,
   maxAttachmentBytesPerMessage: 40 * 1024 * 1024,
+  // K3/K7: "truncate" recorta y avisa (comportamiento histórico); "reject"
+  // lanza ATTACHMENTS_OVERFLOW ANTES del turno para que el host decida el
+  // recorte y reintente sin gastar una ronda de modelo.
+  attachmentOverflow: "truncate",
   artifacts: Object.freeze({
     inlineMaxBytes: 256 * 1024,
     chunkBytes: 512 * 1024,
@@ -49,10 +53,15 @@ export const DEFAULT_LIMITS = Object.freeze({
   recentMessageIdsMax: 256,
   retainAttachmentBytes: false,
   // Al agotar maxToolRounds, el modelo pequeño suele devolver text:"" porque
-  // la última llamada aún ofrecía el menú de tools. Con true, el kit hace UNA
-  // llamada final SIN tools (no puede recursar) pidiendo redactar la respuesta
-  // con lo ya obtenido; si falla, vale el comportamiento previo (D-08).
-  finalAnswerWithoutTools: false,
+  // la última llamada aún ofrecía el menú de tools. Por defecto (K9) el kit
+  // hace UNA llamada final SIN tools (no puede recursar) pidiendo redactar la
+  // respuesta con lo ya obtenido; si falla, vale el comportamiento previo
+  // (D-08). Poner false restaura estrictamente el comportamiento legacy.
+  finalAnswerWithoutTools: true,
+  // K6: detección opt-in de texto final incoherente. "off" no añade
+  // heurísticas de contenido (postura por defecto del kit); "warn" añade
+  // RESPONSE_GARBLED cuando la señal es inequívoca.
+  garbledText: "off",
 });
 
 const POSITIVE_INT_KEYS = [
@@ -133,6 +142,18 @@ export function resolveLimits(overrides = {}) {
       throw new TypeError("limits.finalAnswerWithoutTools must be a boolean");
     }
     resolved.finalAnswerWithoutTools = overrides.finalAnswerWithoutTools;
+  }
+  if ("attachmentOverflow" in overrides) {
+    if (!["truncate", "reject"].includes(overrides.attachmentOverflow)) {
+      throw new TypeError('limits.attachmentOverflow must be "truncate" or "reject"');
+    }
+    resolved.attachmentOverflow = overrides.attachmentOverflow;
+  }
+  if ("garbledText" in overrides) {
+    if (!["off", "warn"].includes(overrides.garbledText)) {
+      throw new TypeError('limits.garbledText must be "off" or "warn"');
+    }
+    resolved.garbledText = overrides.garbledText;
   }
   const artifactOverrides = overrides.artifacts ?? {};
   // `artifacts: 5` reventaba con «Cannot use 'in' operator» desde dentro del

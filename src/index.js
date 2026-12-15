@@ -17,7 +17,7 @@ export { defineTool, createToolRegistry, AskUserSignal } from "./core/tools.js";
 export { ASK_USER_TOOL_NAME, createAskUserTool } from "./core/ask-user.js";
 export { createArtifact, assembleArtifact, sanitizeFilename, chunkArtifact } from "./core/artifacts.js";
 export { AgentKitError, ERROR_CODES, WARNING_CODES } from "./contracts/errors.js";
-export { ENVELOPE_VERSION, STATUS, validateEnvelope, artifactBlock } from "./contracts/envelope.js";
+export { ENVELOPE_VERSION, STATUS, STATUS_REASON, validateEnvelope, artifactBlock } from "./contracts/envelope.js";
 export { EVENT_TYPES } from "./contracts/events.js";
 export { DEFAULT_LIMITS, resolveLimits } from "./core/limits.js";
 export { STATE_KIND, STATE_VERSION } from "./core/state.js";

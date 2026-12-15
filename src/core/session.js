@@ -10,6 +10,7 @@ import { AgentKitError, boundText } from "../contracts/errors.js";
 import { EVENT_TYPES, createEmitter } from "../contracts/events.js";
 import {
   STATUS,
+  STATUS_REASON,
   createEnvelope,
   addWarning,
   addTextBlock,
@@ -39,6 +40,97 @@ export function createAgent({ provider, tools = [], limits = {}, clarification =
       return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context }, ...options });
     },
   };
+}
+
+/**
+ * K2: índice estable de fuentes por turno.
+ *
+ * No interpreta contenido: solo extrae campos estructurados `(url,title,snippet)`
+ * de los bloques json declarados por tools (p. ej. web_search) y los asocia a su
+ * ejecución por `tool` + orden. Todo lo demás se registra como fuente mínima
+ * ({ id, tool, callId, round }) para que el host no tenga que re-parsear.
+ */
+function buildTurnSources(executions = [], jsonBlocks = []) {
+  const pending = jsonBlocks.slice();
+  const sources = [];
+  let index = 0;
+  for (const execution of Array.isArray(executions) ? executions : []) {
+    if (!execution || typeof execution.tool !== "string") continue;
+    const base = {
+      id: `s${index + 1}`,
+      tool: execution.tool,
+      callId: execution.callId ?? null,
+      round: execution.round ?? null,
+    };
+    const foundAt = pending.findIndex((block) => block?.tool === execution.tool);
+    const block = foundAt >= 0 ? pending.splice(foundAt, 1)[0] : null;
+    const rawResults = Array.isArray(block?.value?.results)
+      ? block.value.results
+      : (block?.value && typeof block.value === "object" ? [block.value] : []);
+    let emitted = false;
+    for (const raw of rawResults) {
+      if (!raw || typeof raw !== "object") continue;
+      const url = typeof raw.url === "string" ? raw.url : null;
+      const title = typeof raw.title === "string" ? raw.title : null;
+      const snippet = typeof raw.snippet === "string" ? raw.snippet : null;
+      if (!url && !title && !snippet) continue;
+      sources.push({
+        ...base,
+        id: `s${sources.length + 1}`,
+        ...(url ? { url } : {}),
+        ...(title ? { title } : {}),
+        ...(snippet ? { snippet } : {}),
+      });
+      emitted = true;
+    }
+    if (!emitted) sources.push(base);
+    index += 1;
+  }
+  // Bloques json sin ejecución asociada (tools que no registran ejecución).
+  for (const block of pending) {
+    const rawResults = Array.isArray(block?.value?.results) ? block.value.results : [];
+    for (const raw of rawResults) {
+      if (!raw || typeof raw !== "object") continue;
+      const url = typeof raw.url === "string" ? raw.url : null;
+      const title = typeof raw.title === "string" ? raw.title : null;
+      const snippet = typeof raw.snippet === "string" ? raw.snippet : null;
+      if (!url && !title && !snippet) continue;
+      sources.push({
+        id: `s${sources.length + 1}`,
+        tool: block.tool ?? null,
+        callId: null,
+        round: null,
+        ...(url ? { url } : {}),
+        ...(title ? { title } : {}),
+        ...(snippet ? { snippet } : {}),
+      });
+    }
+  }
+  return sources.slice(0, 128);
+}
+
+/**
+ * K6: detector conservador y opt-in (`limits.garbledText = "warn"`). Solo
+ * mira forma, no idioma:字符 de reemplazo/control o mezcla de alfabetos con
+ * muy pocos espacios. En duda devuelve false (mejor no avisar que avisar mal).
+ */
+function looksGarbled(text) {
+  const value = String(text ?? "");
+  if (value.length < 40) return false;
+  if (/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(value)) return true;
+  const letters = value.match(/[\p{L}]/gu) ?? [];
+  if (letters.length < 20) return false;
+  const scripts = new Set();
+  for (const ch of letters) {
+    if (/\p{Script=Latin}/u.test(ch)) scripts.add("latin");
+    else if (/\p{Script=Cyrillic}/u.test(ch)) scripts.add("cyrillic");
+    else if (/\p{Script=Greek}/u.test(ch)) scripts.add("greek");
+    else if (/\p{Script=Han}/u.test(ch)) scripts.add("han");
+    else if (/\p{Script=Arabic}/u.test(ch)) scripts.add("arabic");
+  }
+  const spaceRatio = (value.match(/\s/gu) ?? []).length / value.length;
+  if (scripts.size >= 3 && spaceRatio < 0.2) return true;
+  return false;
 }
 
 function assertProvider(provider) {
@@ -168,6 +260,8 @@ export class AgentSession {
 
   get id() { return this.#id; }
   get scopeId() { return this.#scopeId; }
+  /** K3/K7: límites efectivos (copia congruente) para preflight del host. */
+  get limits() { return { ...this.#limits, artifacts: { ...this.#limits.artifacts } }; }
 
   capabilities() {
     return this.#providerOrAgent().capabilities();
@@ -306,12 +400,20 @@ export class AgentSession {
     // Buffer en memoria, así que sin tope un mensaje con 50 imágenes materializa
     // 50 × bytes antes de que nadie decida nada.
     const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    // K3/K7: modo "reject" — decidir ANTES de normalizar/gastar el turno.
+    if (this.#limits.attachmentOverflow === "reject" &&
+        rawAttachments.length > this.#limits.maxAttachmentsPerMessage) {
+      throw new AgentKitError("ATTACHMENTS_OVERFLOW",
+        `message has ${rawAttachments.length} attachment(s); limit is ${this.#limits.maxAttachmentsPerMessage}`,
+        { details: { dropped: rawAttachments.length - this.#limits.maxAttachmentsPerMessage, reason: "maxAttachmentsPerMessage", maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage } });
+    }
     const normalized = [];
     let attachmentsBytes = 0;
     let droppedAttachments = 0;
     let dropReason = null;
     for (const raw of rawAttachments) {
       if (normalized.length >= this.#limits.maxAttachmentsPerMessage) {
+        // El modo "reject" ya se comprobó antes de normalizar (arriba).
         droppedAttachments = rawAttachments.length - normalized.length;
         dropReason = "maxAttachmentsPerMessage";
         break;
@@ -320,6 +422,11 @@ export class AgentSession {
       if (attachmentsBytes + attachment.sizeBytes > this.#limits.maxAttachmentBytesPerMessage) {
         droppedAttachments = rawAttachments.length - normalized.length;
         dropReason = "maxAttachmentBytesPerMessage";
+        if (this.#limits.attachmentOverflow === "reject") {
+          throw new AgentKitError("ATTACHMENTS_OVERFLOW",
+            `message attachments exceed ${this.#limits.maxAttachmentBytesPerMessage} bytes; limit is per message`,
+            { details: { reason: dropReason, maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage, kept: normalized.length } });
+        }
         break;
       }
       attachmentsBytes += attachment.sizeBytes;
@@ -453,18 +560,27 @@ export class AgentSession {
     }
     (turn.warnings ?? []).forEach((w) => addWarning(envelope, w.code, w.message, w.details));
     envelope.toolExecutions = turn.toolExecutions;
+    envelope.sources = buildTurnSources(turn.toolExecutions, jsonBlocks);
     envelope.usage = turn.usage;
 
     if (turn.outcome === "provider_error") {
       envelope.status = STATUS.FAILED;
       setError(envelope, turn.error);
+      const code = turn.error?.code;
+      envelope.statusReason = (code === "PROVIDER_CONTEXT_OVERFLOW" || code === "CONTEXT_OVERFLOW")
+        ? STATUS_REASON.CONTEXT_OVERFLOW
+        : STATUS_REASON.PROVIDER_ERROR;
+      envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
     if (turn.outcome === "cancelled") {
       envelope.status = STATUS.CANCELLED;
-      addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled: Boolean(input.signal?.aborted) });
+      const userCancelled = Boolean(input.signal?.aborted);
+      envelope.statusReason = userCancelled ? STATUS_REASON.CANCELLED : STATUS_REASON.TIMEOUT;
+      envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
+      addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
@@ -473,6 +589,7 @@ export class AgentSession {
     // Text, JSON and artifact blocks.
     if (turn.outcome === "rounds_exhausted") {
       addWarning(envelope, "TOOL_LIMIT_ROUNDS", `tool round limit (${this.#limits.maxToolRounds}) reached; the result may be partial`);
+      envelope.statusReason = STATUS_REASON.TOOL_LIMIT;
     }
     if (turn.outcome === "ask_user") {
       envelope.status = STATUS.NEEDS_INPUT;
@@ -491,10 +608,33 @@ export class AgentSession {
       // colaba sin EMPTY_RESPONSE: el host que miraba ese código se quedaba a
       // ciegas (y content llevaba un bloque " " inútil). Se trata como vacío.
       const hasVisibleText = turn.text.trim().length > 0;
-      if (hasVisibleText) addTextBlock(envelope, turn.text);
-      if (!hasVisibleText) addWarning(envelope, "EMPTY_RESPONSE", "the model returned no text for the final response");
+      if (hasVisibleText) {
+        addTextBlock(envelope, turn.text);
+        if (this.#limits.garbledText === "warn" && looksGarbled(turn.text)) {
+          addWarning(envelope, "RESPONSE_GARBLED", "the final text looks incoherent or unreadable", { chars: turn.text.length });
+        }
+      }
+      if (!hasVisibleText) {
+        addWarning(envelope, "EMPTY_RESPONSE", "the model returned no text for the final response");
+        // K5/K8: motivo estructurado. Si se agotaron rondas de tools, el motivo
+        // principal sigue siendo tool_limit (explica la causa); empty queda
+        // señalado por warning + statusReasonDetail.
+        envelope.statusReason = envelope.statusReason ?? STATUS_REASON.EMPTY;
+        envelope.statusDetail = {
+          reason: STATUS_REASON.EMPTY,
+          toolExecutions: envelope.toolExecutions?.length ?? 0,
+          outcome: turn.outcome,
+        };
+      }
     }
-    for (const block of jsonBlocks) addJsonBlock(envelope, block.value, block.tool);
+    for (const block of jsonBlocks) {
+      const sourceIds = envelope.sources
+        .filter((s) => s.tool === block.tool)
+        .map((s) => s.id)
+        .slice(0, 32);
+      addJsonBlock(envelope, block.value, block.tool);
+      if (sourceIds.length > 0) envelope.content[envelope.content.length - 1].sourceIds = sourceIds;
+    }
     for (const { descriptor, bytes } of artifacts) this.#attachArtifact(envelope, descriptor, bytes);
 
     // RESPONSE_TOO_SHORT: el modelo devolvió texto pero es tan breve que
@@ -528,13 +668,16 @@ export class AgentSession {
       catch (error) { approved = false; threw = error; }
       if (!approved) {
         rejected = true;
+        // K1: campo estructurado (además del warning por compatibilidad).
+        envelope.rejected = true;
+        envelope.rejectReason = threw ? "confirm_threw" : "confirm_false";
         addWarning(
           envelope,
           "RESPONSE_REJECTED",
           threw
             ? `the confirm hook threw and the response was not committed: ${boundText(threw?.message ?? String(threw), 200)}`
             : "the host rejected this response; it was not committed to history",
-          { threw: Boolean(threw) },
+          { threw: Boolean(threw), reason: envelope.rejectReason },
         );
       }
     }

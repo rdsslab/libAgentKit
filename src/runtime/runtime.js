@@ -405,7 +405,14 @@ export function createRuntime({
     return { envelope, deduped: false, replayable: true, scopeId };
   }
 
+  // K3/K7: límites efectivos del runtime (read-only) para preflight del host.
+  const runtimeLimits = resolveLimits(limits ?? {});
+
   return {
+    limits() {
+      return { ...runtimeLimits, artifacts: { ...runtimeLimits.artifacts } };
+    },
+
     async send(input = {}) {
       const scopeId = assertScopeId(input.scopeId);
       // Fallo rápido: un runtime cerrado no debe encolar nada (antes un send()

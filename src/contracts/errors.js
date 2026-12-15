@@ -10,6 +10,9 @@ export const ERROR_CODES = Object.freeze({
   // input / session
   INPUT_INVALID: { recoverable: false, source: "input" },
   INPUT_TOO_LARGE: { recoverable: false, source: "input" },
+  // K3/K7: el mensaje excede los topes de adjuntos y el host eligió
+  // `attachmentOverflow: "reject"` (en vez de truncar/recortar en silencio).
+  ATTACHMENTS_OVERFLOW: { recoverable: false, source: "input" },
   SESSION_CONCURRENT: { recoverable: true, source: "session" },
   SESSION_BUSY: { recoverable: true, source: "session" },
   RATE_LIMITED: { recoverable: true, source: "session" },
@@ -82,6 +85,9 @@ export const WARNING_CODES = Object.freeze([
   // rechazó (D-16). El turno es válido y el envelope se entrega, pero la
   // entrada del asistente no se commitea al historial.
   "RESPONSE_REJECTED",
+  // Texto final presente pero incoherente/ininteligible (opt-in via
+  // limits.garbledText). El host-puente puede decidir no entregarlo.
+  "RESPONSE_GARBLED",
 ]);
 
 export class AgentKitError extends Error {

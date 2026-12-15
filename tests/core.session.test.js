@@ -507,8 +507,9 @@ test("session: finalAnswerWithoutTools redacta la respuesta final SIN menú de t
   ];
   const caps = { vision: true, toolCalling: true };
 
-  // Default (D-08): el turno termina con el texto de la llamada que pidió la tool ("").
-  const plainRun = buildAgent(script, { provider: { capabilities: caps }, agent: { limits: { maxToolRounds: 1 } } });
+  // Legacy (D-08): al desactivar el final sin tools, el turno termina con el
+  // texto de la llamada que pidió la tool (""). El default es K9 (true).
+  const plainRun = buildAgent(script, { provider: { capabilities: caps }, agent: { limits: { maxToolRounds: 1, finalAnswerWithoutTools: false } } });
   const plainResult = await plainRun.agent.createSession({ id: "s1" }).send({ messageId: "u-1", text: "ejecuta" });
   assert.equal(plainRun.provider.calls.length, 1);
   assert.equal(plainResult.content[0]?.text ?? "", "");

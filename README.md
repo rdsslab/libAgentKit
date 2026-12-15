@@ -89,7 +89,12 @@ const provider = createOpenAICompatibleProvider({ baseUrl: "http://host/v1", mod
   "toolExecutions": [],                // metadatos acotados, sin argumentos por defecto
   "warnings": [],                      // códigos estables con recuperabilidad
   "usage": null,                       // nunca inventado
-  "error": null
+  "error": null,
+  "statusReason": null,                // timeout|tool_limit|empty|cancelled|provider_error|context_overflow|rejected
+  "statusDetail": null,                // detalle del motivo (cuando aplica)
+  "rejected": false,                   // confirm() rechazó la respuesta (K1)
+  "rejectReason": null,                // confirm_false|confirm_threw
+  "sources": []                        // índice estable de fuentes del turno (K2)
 }
 ```
 
@@ -228,13 +233,23 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
     salida, usa `requireToolRounds: 1` (default) o `maxToolRounds` por encima de
     la ventana.
   - Con `maxToolRounds: 2`, un pipeline de dos tools (`web_search` →
-    `fetch_page`) consume el turno entero: activa `finalAnswerWithoutTools` o
-    sube `maxToolRounds` para que quede una llamada de síntesis.
-- `limits.finalAnswerWithoutTools` (default `false`, conserva D-08) hace una
-  única llamada con `tools: []` tras alcanzar `maxToolRounds`, pidiendo la
-  respuesta con lo ya obtenido. Ataca el `text: ""` típico de un modelo que
-  gastó todas las rondas en tools. El turno sigue marcado `TOOL_LIMIT_ROUNDS`.
-  Si la llamada falla o vuelve vacía, se aplica el comportamiento previo.
+    `fetch_page`) consume el turno entero: sube `maxToolRounds` para que quede
+    una llamada de síntesis (la redacción final sin tools ya es el default).
+- `limits.finalAnswerWithoutTools` (default `true`, K9) hace una única llamada
+  con `tools: []` tras alcanzar `maxToolRounds`, pidiendo la respuesta con lo ya
+  obtenido. Ataca el `text: ""` típico de un modelo que gastó todas las rondas
+  en tools. El turno sigue marcado `TOOL_LIMIT_ROUNDS` y
+  `statusReason: "tool_limit"`. Poner `false` restaura D-08 (el texto previo
+  manda, aunque esté vacío). Si la llamada falla o vuelve vacía, se aplica el
+  comportamiento previo.
+- `session.limits` / `runtime.limits()` (K3/K7) devuelven los límites
+  efectivos (copia) para decidir el recorte **antes** de gastar el turno.
+  `limits.attachmentOverflow: "reject"` lanza `ATTACHMENTS_OVERFLOW` antes de
+  llamar al provider; el default `"truncate"` conserva el aviso
+  `ATTACHMENTS_TRUNCATED` con `details`.
+- `limits.garbledText: "warn"` (K6, default `"off"`) añade `RESPONSE_GARBLED`
+  cuando el texto final es inequívocamente ininteligible (forma, no idioma).
+  El host-puente decide si entrega o no ese texto.
 - `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los
   nombres de tools del `policyFingerprint`: recortar o ampliar el juego ya no
   provoca `SESSION_RESET`. Sigue contando el proveedor/modelo y

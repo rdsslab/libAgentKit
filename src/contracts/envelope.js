@@ -19,6 +19,20 @@ export const STATUS = Object.freeze({
 
 const STATUSES = new Set(Object.values(STATUS));
 
+/**
+ * Motivo estructurado del estado del turno (K5). El host-puente puede decidir
+ * qué informar sin parsear warnings de texto.
+ */
+export const STATUS_REASON = Object.freeze({
+  TIMEOUT: "timeout",
+  TOOL_LIMIT: "tool_limit",
+  EMPTY: "empty",
+  CANCELLED: "cancelled",
+  PROVIDER_ERROR: "provider_error",
+  CONTEXT_OVERFLOW: "context_overflow",
+  REJECTED: "rejected",
+});
+
 /** Fresh envelope skeleton (v2: scopeId + inReplyTo; v1 fields are gone). */
 export function createEnvelope({ status, scopeId, messageId, inReplyTo = null }) {
   if (!STATUSES.has(status)) throw new TypeError(`invalid status: ${status}`);
@@ -36,6 +50,15 @@ export function createEnvelope({ status, scopeId, messageId, inReplyTo = null })
     warnings: [],
     usage: null,
     error: null,
+    // K5: motivo estructurado (null cuando no aplica / turno normal).
+    statusReason: null,
+    // Detalle estructurado del motivo (opcional).
+    statusDetail: null,
+    // K1: el host rechazó la respuesta vía confirm(); no se commitea al historial.
+    rejected: false,
+    rejectReason: null,
+    // K2: índice estable de fuentes del turno (derivado de tools/json).
+    sources: [],
   };
 }
 
