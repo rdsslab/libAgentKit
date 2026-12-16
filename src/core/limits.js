@@ -65,6 +65,27 @@ export const DEFAULT_LIMITS = Object.freeze({
   // Issue #14: reintentos cuando el modelo escribe una tool como texto en vez
   // de llamarla (TOOL_SIMULATED_IN_TEXT). 1 = comportamiento histórico.
   toolSimulationRetries: 1,
+  // Issue #15 K-A: si el turno no deja texto entregable (vacío, o incoherente
+  // con garbledText:"warn"), reintenta con una consigna neutra. 0 =
+  // comportamiento actual (se entrega el turno vacío con EMPTY_RESPONSE).
+  emptyRetries: 0,
+  // Issue #15 K-C: código truncado (``` sin cierre o corchetes desequilibrados)
+  // → pedir continuación al modelo hasta cerrar. 0 = comportamiento actual.
+  continuations: 0,
+  // Issue #15 K-B: con adjuntos que superan ATTACHMENT_TIMEOUT.aboveBytes,
+  // recortar el presupuesto del turno a ATTACHMENT_TIMEOUT.timeoutMs (no
+  // gastar minutos en un modelo pequeño que no va a responder). Default off.
+  autoTimeoutByAttachments: false,
+});
+
+/**
+ * Issue #15 K-B: defaults del recorte automático de presupuesto por adjuntos.
+ * Validados en la matriz del integrador: foto de 450 kB + lfm3-omni:2b →
+ * TURN_TIMEOUT a los 240 s sin respuesta; con 150 s el host reacciona antes.
+ */
+export const ATTACHMENT_TIMEOUT = Object.freeze({
+  aboveBytes: 200 * 1024,
+  timeoutMs: 150_000,
 });
 
 const POSITIVE_INT_KEYS = [
@@ -91,6 +112,8 @@ const POSITIVE_INT_KEYS = [
   "maxAuditMessages",
   "recentMessageIdsMax",
   "toolSimulationRetries",
+  "emptyRetries",
+  "continuations",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -98,8 +121,15 @@ function assertPositiveIntOrNull(key, value) {
   // providerRetries legitimately accepts 0 (disable retries, D-09).
   // minResponseTextChars accepts 0 to disable the RESPONSE_TOO_SHORT check.
   // toolSimulationRetries accepts 0 to disable the simulation retry.
-  const minimum =
-    key === "providerRetries" || key === "minResponseTextChars" || key === "toolSimulationRetries" ? 0 : 1;
+  // emptyRetries/continuations accept 0: it is their default (feature off).
+  const zeroAcceptable = new Set([
+    "providerRetries",
+    "minResponseTextChars",
+    "toolSimulationRetries",
+    "emptyRetries",
+    "continuations",
+  ]);
+  const minimum = zeroAcceptable.has(key) ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
     // El mensaje decía «non-negative» para TODAS las claves mientras el mínimo
     // real era 1 en casi todas: a quien pasaba `maxHistoryMessages: 0` se le
@@ -159,6 +189,12 @@ export function resolveLimits(overrides = {}) {
       throw new TypeError('limits.garbledText must be "off" or "warn"');
     }
     resolved.garbledText = overrides.garbledText;
+  }
+  if ("autoTimeoutByAttachments" in overrides) {
+    if (typeof overrides.autoTimeoutByAttachments !== "boolean") {
+      throw new TypeError("limits.autoTimeoutByAttachments must be a boolean");
+    }
+    resolved.autoTimeoutByAttachments = overrides.autoTimeoutByAttachments;
   }
   const artifactOverrides = overrides.artifacts ?? {};
   // `artifacts: 5` reventaba con «Cannot use 'in' operator» desde dentro del

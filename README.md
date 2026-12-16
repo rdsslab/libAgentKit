@@ -274,6 +274,71 @@ de llamada cae mucho. Con ≤2B, baja también `limits.maxToolRounds` a 2: cada
 ronda re-procesa el prompt y un modelo que no encuentra lo que busca tiende a
 repetir la misma búsqueda hasta agotar el presupuesto.
 
+## Transporte del turno: reintentos, continuaciones y cambio de modelo (issue #15)
+
+Cinco mecánicas que todo host con modelos pequeños reimplementaba: reintento
+de turnos sin texto entregable, recorte del presupuesto con adjuntos grandes,
+continuación de código truncado, cambio de modelo por conversación y sondeo de
+capacidades. Las cinco son **opt-in**: con los defaults el comportamiento es
+el histórico.
+
+```js
+import { createAgent, createRuntime, createOllamaProvider, kitCapabilities } from "@rdsslab/agentkit";
+
+const agent = createAgent({
+  provider,
+  limits: {
+    emptyRetries: 1,                // K-A: reintento si el turno no deja texto
+    autoTimeoutByAttachments: true, // K-B: presupuesto 150 s con adjuntos >200 kB
+    continuations: 1,               // K-C: cerrar código truncado con continuación
+  },
+});
+
+const runtime = createRuntime({
+  provider,
+  // K-D: fábrica de providers por modelo para runtime.switchModel
+  createProvider: ({ model }) => createOllamaProvider({ baseUrl, model }),
+});
+await runtime.switchModel(scopeId, { model: "qwen2.5:3b-instruct", keepHistory: true });
+
+kitCapabilities(); // K-E: capacidades declaradas del kit
+```
+
+- **K-A `limits.emptyRetries`** (default `0`): si el turno viene vacío
+  (`EMPTY_RESPONSE` / `statusReason:"empty"`) o, con `garbledText:"warn"`,
+  marcado `RESPONSE_GARBLED`, se reintenta con una consigna neutra y solo se
+  entrega si el segundo intento es legible. El warning `RESPONSE_RETRIED`
+  reporta `{ attempts, trigger, recovered }`. Si el reintento falla (error de
+  provider o timeout), vale el comportamiento previo (D-08); la cancelación
+  del usuario siempre se propaga. Tope: 5.
+- **K-B `limits.autoTimeoutByAttachments`** (default `false`): con adjuntos
+  que superen 200 kB —los que de verdad se envían, tras el gate de visión— el
+  presupuesto del turno se recorta a 150 s. Evidencia del integrador: foto de
+  450 kB + `lfm3-omni:2b` → `TURN_TIMEOUT` a los 240 s y usuario sin
+  respuesta. Solo **baja** el presupuesto (nunca lo sube) y avisa
+  `TIMEOUT_REDUCED` con `{ attachmentBytes, thresholdBytes, requestedMs, timeoutMs }`.
+- **K-C `limits.continuations`** (default `0`): si la respuesta termina en
+  código sin cerrar (valla de código sin cierre o corchetes `(){}[]`
+  desequilibrados dentro de la región de código), se pide continuación hasta
+  cerrar; el texto final es parcial + continuaciones (tope: 5). El warning
+  `RESPONSE_CONTINUED` reporta `{ attempts, resolved, reasons }`. La
+  detección (`detectCodeTruncation`) solo mira forma, no contenido: en duda,
+  no interviene.
+- **K-D `runtime.switchModel(scopeId, { model, keepHistory })`**: el provider
+  lleva el modelo y su capacidad de visión, así que cambiarlo exige una
+  instancia nueva: la fabrica `createProvider({ model })` de `createRuntime`
+  (o se pasa explícita en la opción `provider`). Con `keepHistory: true`
+  (default) la conversación sigue viva — re-fit de contexto D-05, override de
+  provider por scope y fingerprint nuevo persistido, así que el cambio
+  sobrevive a eviction+recarga sin `SESSION_RESET`. Con `keepHistory: false`
+  el scope se borra (memoria + store) y la próxima sesión arranca limpia.
+  Lanza `PROVIDER_BUSY` si hay un turno en vuelo.
+- **K-E `kitCapabilities()`**: capacidades **declaradas** del kit
+  (`statusReason`, `garbledText`, `searchIntent`, `attachmentOverflow`,
+  `sources`, `emptyRetries`, `switchModel`, …) como booleanos estables. Más
+  fiable que sondear `resolveLimits({})` por valor: un default que cambia
+  (como `finalAnswerWithoutTools` en 1.8.0) ya no rompe la sonda.
+
 ## Tools opcionales (`tools/`, código de producción fuera del núcleo)
 
 | Tool | Descripción |

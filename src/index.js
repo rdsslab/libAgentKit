@@ -20,6 +20,7 @@ export { AgentKitError, ERROR_CODES, WARNING_CODES } from "./contracts/errors.js
 export { ENVELOPE_VERSION, STATUS, STATUS_REASON, ENVELOPE_LANGUAGES, validateEnvelope, artifactBlock } from "./contracts/envelope.js";
 export { EVENT_TYPES } from "./contracts/events.js";
 export { DEFAULT_LIMITS, resolveLimits } from "./core/limits.js";
+export { kitCapabilities, KIT_CAPABILITIES } from "./core/capabilities.js";
 export { STATE_KIND, STATE_VERSION } from "./core/state.js";
 export { estimateTokens } from "./core/compaction.js";
 export { resolveInputBudget, capTail, capHeadTail } from "./core/budget.js";

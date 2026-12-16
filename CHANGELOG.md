@@ -2,6 +2,50 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.11.0] — 2026-12-16
+
+Issue #15 (integrador): 5 piezas de transporte del turno que cada host
+reimplementaba. Las cinco son opt-in; con los defaults el comportamiento es
+el histórico.
+
+### Added
+- `limits.emptyRetries` (K-A, default 0): si el turno no deja texto
+  entregable (vacío o `RESPONSE_GARBLED` con `garbledText:"warn"`), reintento
+  con consigna neutra; el warning `RESPONSE_RETRIED` reporta
+  `{ attempts, trigger, recovered }`. Si el reintento falla (provider/timeout)
+  vale el comportamiento previo (D-08); la cancelación del usuario se propaga.
+- `limits.autoTimeoutByAttachments` (K-B, default `false`): con adjuntos
+  enviados por encima de 200 kB, el presupuesto del turno se recorta a 150 s
+  (no perder minutos en un modelo pequeño que no va a responder) y se avisa
+  `TIMEOUT_REDUCED`. Solo baja el presupuesto, nunca lo sube.
+- `limits.continuations` (K-C, default 0): código truncado al final (valla sin
+  cierre o corchetes desequilibrados en la región de código) → continuación
+  hasta cerrar; el texto final es parcial + continuaciones. El warning
+  `RESPONSE_CONTINUED` reporta `{ attempts, resolved, reasons }`. La detección
+  (`detectCodeTruncation`, exportada desde `src/core/session.js`) solo mira
+  forma: vallas, corchetes, literales y comentarios.
+- `runtime.switchModel(scopeId, { model, keepHistory = true, provider })`
+  (K-D): cambio de provider/modelo por scope sin perder la conversación
+  (re-fit de contexto D-05, override de provider por scope que sobrevive a
+  eviction+recarga y fingerprint nuevo persistido). El provider nuevo sale de
+  la opción `createProvider({ model })` de `createRuntime` o de una instancia
+  explícita en `provider`. Con `keepHistory: false` borra el scope y arranca
+  limpio (emite `session.reset` con `reason: "switchModel"`).
+- `kitCapabilities()` / `KIT_CAPABILITIES` (K-E): capacidades declaradas del
+  kit (`statusReason`, `garbledText`, `searchIntent`, `attachmentOverflow`,
+  `sources`, `emptyRetries`, `switchModel`, …) como booleanos estables — más
+  que sondear `resolveLimits({})` por valor (la sonda de 1.8.0 dijo "NO"
+  teniendo la capacidad).
+
+### Notes
+- Ninguna pieza cambia el comportamiento por defecto; los hosts pueden ir
+  retirando su reimplementación de forma incremental.
+- `TIMEOUT_REDUCED` se emite por `earlyWarnings`: aparece también en turnos
+  cancelados/fallidos (cuando el recorte importa más).
+
+### Pruebas
+- 24 nuevas en `tests/issue15.test.js`; suite en verde (460).
+
 ## [1.10.0] — 2026-12-16
 
 Issues #11-#14 (integración): controles por turno y señales de envelope.

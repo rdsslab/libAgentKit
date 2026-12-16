@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { createAgent } from "../core/session.js";
+import { createAgent, resolveProviderInstance } from "../core/session.js";
 import { AgentKitError } from "../contracts/errors.js";
 import { EVENT_TYPES } from "../contracts/events.js";
 import { createEnvelope, addWarning, STATUS } from "../contracts/envelope.js";
@@ -81,6 +81,11 @@ export function createRuntime({
   hooks = {},
   fingerprint = {},
   createAgentFor = null,
+  // Issue #15 K-D: fábrica de providers por modelo para runtime.switchModel.
+  // `createProvider({ model, scopeId })` debe devolver una instancia de
+  // provider (chat + capabilities + model). Sin ella, switchModel exige un
+  // `provider` explícito en sus opciones.
+  createProvider = null,
   ...agentOptions
 } = {}) {
   if (!provider) throw new AgentKitError("INPUT_INVALID", "createRuntime requires a provider");
@@ -131,23 +136,38 @@ export function createRuntime({
     // `createRuntime` no podía mostrar "consultando internet…" porque nunca se
     // enteraba de la tool. Un `onEvent` explícito del host manda sobre el hook.
     const sessionOnEvent = agentOptions.onEvent ?? hooks.onEvent ?? null;
+    // Issue #15 K-D: override de provider por scope (runtime.switchModel). El
+    // orden de prevalencia es: factory por-scope del host > switchModel >
+    // agentOptions > provider base. Así un switch sobrevive a eviction+recarga
+    // (el fingerprint recalculado con el override coincide con el persistido).
+    const scopeProvider = scopeProviders.get(scopeId) ?? null;
     const opts = {
       provider,
       tools,
       limits,
       ...(sessionOnEvent ? { onEvent: sessionOnEvent } : {}),
       ...agentOptions,
+      ...(scopeProvider ? { provider: scopeProvider } : {}),
       ...(custom ?? {}),
     };
     const agent = createAgent(opts);
-    const fingerprint = computePolicyFingerprint({ provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null }, fp);
+    const fingerprintInputs = { provider: opts.provider, tools: opts.tools, limits: opts.limits, system: opts.system ?? null };
+    const fingerprint = computePolicyFingerprint(fingerprintInputs, fp);
+    // K-D: recalcular el fingerprint con un provider distinto sin reconstruir
+    // el agent (la factory `createAgentFor` puede ser stateful: no debe
+    // llamarse dos veces por scope).
+    const refingerprint = (prov) => computePolicyFingerprint({ ...fingerprintInputs, provider: prov }, fp);
     // El tamaño del anillo de dedupe sale de `limits.recentMessageIdsMax`; antes se
     // ignoraba y el runtime usaba una constante, así que subirlo no tenía efecto.
     const recentIdsMax = resolveLimits(opts.limits ?? {}).recentMessageIdsMax;
-    return { agent, fingerprint, recentIdsMax, system: typeof opts.system === "string" ? opts.system : null };
+    return { agent, fingerprint, recentIdsMax, system: typeof opts.system === "string" ? opts.system : null, refingerprint };
   }
 
   const scopes = new Map(); // scopeId -> entry
+  // Issue #15 K-D: provider efectivo por scope tras switchModel(). Sobrevive a
+  // deleteScope (el switch es la intención del host para ESE scope; si el host
+  // quiere volver al default, hace otro switchModel con el provider original).
+  const scopeProviders = new Map(); // scopeId -> provider
   const pendingLoads = new Map();
   let active = 0;
   const waiters = [];
@@ -200,6 +220,9 @@ export function createRuntime({
     }
     return {
       session,
+      // K-D: el spec construido (con `refingerprint`) viaja en la entrada para
+      // que switchModel pueda actualizar el fingerprint sin reconstruir agent.
+      built,
       tail: Promise.resolve(),
       depth: 0,
       recentIds: (!reset && Array.isArray(loaded?.session?.recentMessageIds)) ? loaded.session.recentMessageIds.slice(-recentIdsMax) : [],
@@ -486,6 +509,89 @@ export function createRuntime({
         try { await hooks.onEvict({ scopeId, state, reason: "delete" }); } catch {}
       }
       await store.delete(scopeId);
+    },
+
+    /**
+     * Issue #15 K-D: cambio de modelo por scope. El provider lleva el modelo y
+     * su capacidad de visión, así que cambiarlo exige una instancia nueva: el
+     * host la aporta (`provider` en las opciones, instancia o config) o la
+     * fábrica `createProvider({ model })` de createRuntime se la construye.
+     *
+     * - `keepHistory: true` (default): la conversación sigue viva. El provider
+     *   se intercambia en la sesión (D-05: re-detección de capacidades y
+     *   compactación si el contexto nuevo encoge), el scope queda con override
+     *   de provider —sobrevive a eviction+recarga— y se persiste el fingerprint
+     *   nuevo para que la recarga no dispare SESSION_RESET.
+     * - `keepHistory: false`: el scope se borra (memoria + store) y la próxima
+     *   sesión de ese scope arranca limpia con el provider nuevo.
+     *
+     * Lanza PROVIDER_BUSY si hay un turno en vuelo y CONTEXT_OVERFLOW si el
+     * historial no cabe en la ventana del provider nuevo ni tras compactar.
+     */
+    async switchModel(scopeId, { model = undefined, keepHistory = true, provider = undefined } = {}) {
+      assertScopeId(scopeId);
+      if (closed) throw new AgentKitError("INPUT_INVALID", "runtime is closed");
+      if (typeof keepHistory !== "boolean") {
+        throw new AgentKitError("INPUT_INVALID", "keepHistory must be a boolean");
+      }
+      if (model !== undefined && (typeof model !== "string" || model.length === 0)) {
+        throw new AgentKitError("INPUT_INVALID", "model must be a non-empty string when provided");
+      }
+      // Resolver el provider nuevo: instancia/config explícita > fábrica.
+      let next = null;
+      if (provider !== undefined && provider !== null) {
+        try {
+          next = resolveProviderInstance(provider);
+        } catch (error) {
+          throw new AgentKitError("INPUT_INVALID", `switchModel: ${error.message}`);
+        }
+      } else if (typeof createProvider === "function") {
+        if (model === undefined) {
+          throw new AgentKitError("INPUT_INVALID", "switchModel requires `model` (the createProvider factory builds the provider from it)");
+        }
+        next = await createProvider({ model, scopeId });
+        if (!next || typeof next.chat !== "function" || typeof next.capabilities !== "function") {
+          throw new AgentKitError("INPUT_INVALID", "createProvider must return a provider instance (chat + capabilities)");
+        }
+      } else {
+        throw new AgentKitError("INPUT_INVALID", "switchModel needs a provider: pass { provider } (instance or config) or configure createProvider at createRuntime");
+      }
+      if (typeof next.model !== "string" || next.model.length === 0) {
+        throw new AgentKitError("INPUT_INVALID", "provider must declare a model");
+      }
+      if (model !== undefined && next.model !== model) {
+        throw new AgentKitError("INPUT_INVALID", `provider resolved to model "${next.model}", expected "${model}"`);
+      }
+
+      if (!keepHistory) {
+        // Si hay una carga en curso, esperar a que termine antes de borrar:
+        // si no, su `scopes.set` posterior resucitaría la entrada vieja.
+        const pending = pendingLoads.get(scopeId);
+        if (pending) { try { await pending; } catch { /* el propio flujo la gestiona */ } }
+        const entry = scopes.get(scopeId);
+        if (entry) {
+          entry.deleted = true; // si hay turno en vuelo, su persist() se salta
+          scopes.delete(scopeId);
+          if (typeof hooks.onEvict === "function") {
+            try { await hooks.onEvict({ scopeId, state: null, reason: "switchModel" }); } catch { /* hook errors ignored */ }
+          }
+        }
+        try { await store.delete(scopeId); } catch { /* ignore */ }
+        scopeProviders.set(scopeId, next);
+        emit(EVENT_TYPES.SESSION_RESET, { scopeId, reason: "switchModel" });
+        return { scopeId, model: next.model, keepHistory: false };
+      }
+
+      // keepHistory: cargar con el provider ACTUAL (el fingerprint guardado
+      // debe coincidir para no perder el estado) e intercambiar in situ.
+      const entry = scopes.get(scopeId) ?? await getEntry(scopeId);
+      await entry.session.setProvider(next); // PROVIDER_BUSY / CONTEXT_OVERFLOW se propagan
+      scopeProviders.set(scopeId, next);
+      entry.fingerprint = entry.built.refingerprint(next);
+      await persist(scopeId, entry);
+      let capabilities = null;
+      try { capabilities = next.capabilities(); } catch { /* best effort */ }
+      return { scopeId, model: next.model, keepHistory: true, capabilities };
     },
 
     async sweepNow() {

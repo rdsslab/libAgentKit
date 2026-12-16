@@ -20,7 +20,7 @@ import {
   setError,
 } from "../contracts/envelope.js";
 import { generateId, assertValidId } from "./ids.js";
-import { resolveLimits } from "./limits.js";
+import { resolveLimits, ATTACHMENT_TIMEOUT } from "./limits.js";
 import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
@@ -255,7 +255,112 @@ function assertProvider(provider) {
   }
 }
 
-function resolveProviderInstance(providerOrConfig) {
+// Issue #15 K-A/K-C: consignas neutras para los reintentos de recuperación.
+// Van en inglés como el resto de los nudges al modelo del kit (loop.js):
+// no depende del idioma del usuario ni aporta heurística de contenido.
+const EMPTY_RETRY_INSTRUCTION =
+  "Your previous reply was empty or unreadable. Answer in one or two clear, coherent sentences. If you cannot answer, say so plainly.";
+const CONTINUE_INSTRUCTION =
+  "Your previous reply was cut off in the middle of code. Continue exactly where it stopped: do not repeat what you already wrote, and close every open block and code fence.";
+
+/**
+ * Issue #15 K-C: detección ESTRUCTURAL de código truncado al final del texto
+ * (opt-in via limits.continuations). Solo mira forma, no contenido — misma
+ * postura que looksGarbled:
+ *   1) valla de código sin cierre: número impar de líneas ``` / ~~~;
+ *   2) corchetes (){}[] desequilibrados dentro de regiones de código:
+ *      bloques vallados cerrados (con literales y comentarios descartados) o,
+ *      si no hay vallas, todo el texto exigiendo al menos un `{` o `[` para
+ *      no disparar con paréntesis de prosa ("(una nota…").
+ * Devuelve null si el texto parece completo; si no, { reason, imbalance? }.
+ */
+export function detectCodeTruncation(text) {
+  const value = String(text ?? "");
+  if (!value.trim()) return null;
+  const fenceLines = value.match(/^\s*(?:```|~~~)/gm) ?? [];
+  if (fenceLines.length % 2 === 1) return { reason: "unclosed_fence" };
+  const blocks = fencedBlockContents(value);
+  if (blocks.length > 0) {
+    const imbalance = bracketImbalance(blocks.join("\n"), { stripStrings: true });
+    if (imbalance > 0) return { reason: "unbalanced_code", imbalance };
+    return null;
+  }
+  // Sin vallas: el modelo escribió código "a pelo". Exigimos un delimitador
+  // de bloque ({ o [) — la prosa rara vez los lleva, y si los lleva con saldo
+  // positivo al final, el corte es el mismo caso que un bloque sin cerrar.
+  if (/[{[]/.test(value)) {
+    const imbalance = bracketImbalance(value, { stripStrings: false });
+    if (imbalance > 0) return { reason: "unbalanced_code", imbalance };
+  }
+  return null;
+}
+
+/** Contenido de cada par de vallas completas (``` … ``` / ~~~ … ~~~). */
+function fencedBlockContents(value) {
+  const blocks = [];
+  let current = null;
+  for (const line of value.split("\n")) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      if (current === null) current = [];
+      else { blocks.push(current.join("\n")); current = null; }
+      continue;
+    }
+    if (current !== null) current.push(line);
+  }
+  return blocks; // vallas impares: el llamador ya decidió (unclosed_fence)
+}
+
+/**
+ * Saldo de corchetes del código (aperturas menos cierres) tras descartar
+ * comentarios y — solo en regiones que son código de verdad (vallas) —
+ * literales de cadena, para que un `"}"` dentro de un string no cuente.
+ * Un saldo positivo al final = hay abiertos sin cerrar = probable corte.
+ */
+function bracketImbalance(source, { stripStrings }) {
+  let depth = 0;
+  let state = "code"; // code | single | double | template | lineComment | blockComment
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (state === "code") {
+      if (ch === "/" && next === "/") { state = "lineComment"; i += 1; continue; }
+      if (ch === "/" && next === "*") { state = "blockComment"; i += 1; continue; }
+      if (stripStrings) {
+        if (ch === "'") { state = "single"; continue; }
+        if (ch === '"') { state = "double"; continue; }
+        if (ch === "`") { state = "template"; continue; }
+      }
+      if (ch === "(" || ch === "{" || ch === "[") depth += 1;
+      else if (ch === ")" || ch === "}" || ch === "]") depth -= 1;
+    } else if (state === "single") {
+      if (ch === "\\") i += 1;
+      else if (ch === "'" || ch === "\n") state = "code";
+    } else if (state === "double") {
+      if (ch === "\\") i += 1;
+      else if (ch === '"' || ch === "\n") state = "code";
+    } else if (state === "template") {
+      if (ch === "\\") i += 1;
+      else if (ch === "`") state = "code";
+    } else if (state === "lineComment") {
+      if (ch === "\n") state = "code";
+    } else if (state === "blockComment") {
+      if (ch === "*" && next === "/") { state = "code"; i += 1; }
+    }
+  }
+  return depth;
+}
+
+/**
+ * Une el texto parcial con su continuación. La continuación llega como texto
+ * nuevo del modelo (el parcial ya está en `messages`, así que el modelo la
+ * ve); se concatena directa porque el corte suele ser a media línea.
+ */
+function joinContinuation(partial, continuation) {
+  if (!continuation || !continuation.trim()) return partial;
+  return `${partial}${continuation}`;
+}
+
+export function resolveProviderInstance(providerOrConfig) {
   if (providerOrConfig && typeof providerOrConfig.chat === "function") return providerOrConfig;
   if (!providerOrConfig || typeof providerOrConfig !== "object") {
     throw new AgentKitError("INPUT_INVALID", "setProvider requires a provider instance or configuration object");
@@ -675,13 +780,39 @@ export class AgentSession {
       }
       turnTimeoutMs = input.timeoutMs;
     }
+    // Issue #15 K-B: recorte automático del presupuesto por adjuntos (opt-in).
+    // Evidencia del integrador: foto de 450 kB + lfm3-omni:2b → TURN_TIMEOUT a
+    // los 240 s y usuario sin respuesta; con el presupuesto recortado el host
+    // puede reaccionar (aviso, reintento sin foto) antes. Solo cuenta lo que
+    // REALMENTE se envía (accepted, tras el gate de visión): si el provider no
+    // soporta visión y los adjuntos cayeron, no hay trabajo visual que acotar.
+    let timeoutReduced = null;
+    if (this.#limits.autoTimeoutByAttachments === true) {
+      const sentAttachmentBytes = accepted.reduce((total, a) => total + a.sizeBytes, 0);
+      if (sentAttachmentBytes > ATTACHMENT_TIMEOUT.aboveBytes && turnTimeoutMs > ATTACHMENT_TIMEOUT.timeoutMs) {
+        timeoutReduced = {
+          attachmentBytes: sentAttachmentBytes,
+          thresholdBytes: ATTACHMENT_TIMEOUT.aboveBytes,
+          requestedMs: turnTimeoutMs,
+          timeoutMs: ATTACHMENT_TIMEOUT.timeoutMs,
+        };
+        turnTimeoutMs = ATTACHMENT_TIMEOUT.timeoutMs;
+        earlyWarnings.push({
+          code: "TIMEOUT_REDUCED",
+          message: `turn timeout reduced to ${ATTACHMENT_TIMEOUT.timeoutMs} ms: the message carries ${sentAttachmentBytes} bytes of attachments`,
+          details: timeoutReduced,
+        });
+      }
+    }
     const signals = [input.signal ?? null, AbortSignal.timeout(turnTimeoutMs)].filter(Boolean);
     const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
 
     const artifacts = [];
     const jsonBlocks = [];
     let effectiveLimits = this.#effectiveLimitsForTurn();
-    if (input.timeoutMs != null) {
+    // K-B: el recorte también debe reflejarse en los límites efectivos del
+    // turno (tope interno de tools/llamadas), igual que el override explícito.
+    if (input.timeoutMs != null || timeoutReduced) {
       effectiveLimits = { ...effectiveLimits, artifacts: { ...(effectiveLimits.artifacts ?? {}) } };
       if (turnTimeoutMs < (effectiveLimits.timeoutMs ?? turnTimeoutMs)) {
         effectiveLimits.timeoutMs = turnTimeoutMs;
@@ -690,9 +821,13 @@ export class AgentSession {
         effectiveLimits.providerTimeoutMs = turnTimeoutMs;
       }
     }
-    let turn = await runToolLoop({
+    // Relanzar el loop con más mensajes (reintentos de recuperación: K-A/K-C
+    // y simulación de tool). Mismas garantías: límites, cuota de sesión,
+    // señal de turno y contexto de tool. `messages` es el array MUTABLE del
+    // turno: el loop acumula sobre él y lo devuelve.
+    const rerunLoop = (loopMessages) => runToolLoop({
       provider: this.#providerOrAgent(),
-      messages,
+      messages: loopMessages,
       registry: turnRegistry,
       limits: effectiveLimits,
       signal,
@@ -707,6 +842,7 @@ export class AgentSession {
       numCtx: this.#effectiveBudget()?.numCtx ?? null,
       ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? (searchIntentDetected && searchIntent === "force" ? 2 : 1) } : {}),
     });
+    let turn = await rerunLoop(messages);
 
     // Issue #6/#14: el modelo escribió la tool como texto en vez de llamarla.
     // Reintentos configurables (limits.toolSimulationRetries, default 1); si
@@ -729,20 +865,7 @@ export class AgentSession {
           role: "system",
           text: `Do not write tool calls as code or text. Call the tool "${target}" using the tool-calling mechanism now.`,
         });
-        const retryTurn = await runToolLoop({
-          provider: this.#providerOrAgent(),
-          messages: turn.messages,
-          registry: turnRegistry,
-          limits: effectiveLimits,
-          signal,
-          emit: this.#emit,
-          artifactsOut: artifacts,
-          jsonOut: jsonBlocks,
-          session: { toolCalls: this.#toolCallsThisSession },
-          toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
-          numCtx: this.#effectiveBudget()?.numCtx ?? null,
-          ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? (searchIntentDetected && searchIntent === "force" ? 2 : 1) } : {}),
-        });
+        const retryTurn = await rerunLoop(turn.messages);
         // Conserva avisos del intento previo y marca el reintento.
         retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
         turn = retryTurn;
@@ -757,6 +880,114 @@ export class AgentSession {
       };
     } else if (simHits.length > 0) {
       simulatedToolCall = { tools: [...new Set(simHits.map((h) => h.tool))], retried: false, attempts: 0, stillSimulated: true };
+    }
+
+    // Issue #15 K-A: si el turno no deja texto entregable (vacío o, con
+    // garbledText:"warn", incoherente), reintenta con una consigna neutra
+    // (limits.emptyRetries, default 0 = comportamiento actual). Evidencia del
+    // integrador: "¿Quién eres?" con lfm3-omni:2b → 0 caracteres; con
+    // reintento → respuesta legible. Si el reintento falla (error de provider
+    // o timeout), vale el comportamiento previo (D-08) — salvo cancelación del
+    // usuario, que siempre se propaga. Tope duro: 5.
+    const emptyRetries = Math.max(0, Math.min(5, Number(this.#limits.emptyRetries ?? 0)));
+    let emptyRetry = null;
+    if (emptyRetries > 0 && (turn.outcome === "response" || turn.outcome === "rounds_exhausted") && !simulatedToolCall?.stillSimulated) {
+      const unreadableReason = (t) => {
+        const text = t.text ?? "";
+        if (text.trim().length === 0) return "empty";
+        if (this.#limits.garbledText === "warn" && looksGarbled(text)) return "garbled";
+        return null;
+      };
+      let attempts = 0;
+      let trigger = unreadableReason(turn);
+      const initialTrigger = trigger;
+      let failedWith = null;
+      while (trigger && attempts < emptyRetries) {
+        attempts += 1;
+        // El mensaje assistant vacío es ruido: se quita antes de la consigna.
+        // El incoherente se queda — el modelo necesita ver qué escribió.
+        const last = turn.messages[turn.messages.length - 1];
+        if (trigger === "empty" && last?.role === "assistant" && !(last.text ?? "").trim()) {
+          turn.messages.pop();
+        }
+        turn.messages.push({ role: "system", text: EMPTY_RETRY_INSTRUCTION });
+        const retryTurn = await rerunLoop(turn.messages);
+        if (retryTurn.outcome === "ask_user") {
+          // Desenlace legítimo: el modelo prefirió preguntar a responder.
+          retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+          turn = retryTurn;
+          trigger = null;
+          break;
+        }
+        if (retryTurn.outcome === "cancelled") {
+          if (input.signal?.aborted) turn = retryTurn;
+          failedWith = "cancelled";
+          break;
+        }
+        if (retryTurn.outcome === "provider_error") {
+          failedWith = "provider_error";
+          break;
+        }
+        retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+        turn = retryTurn;
+        trigger = unreadableReason(turn);
+      }
+      if (attempts > 0) {
+        emptyRetry = {
+          attempts,
+          trigger: initialTrigger,
+          recovered: trigger === null,
+          ...(failedWith ? { failedWith } : {}),
+        };
+      }
+    }
+
+    // Issue #15 K-C: código truncado al final de la respuesta (``` sin cierre
+    // o corchetes desequilibrados) → pedir continuación hasta cerrar
+    // (limits.continuations, default 0 = comportamiento actual). El texto
+    // final es la unión del parcial + las continuaciones; el parcial se queda
+    // en `messages` para que el modelo sepa desde dónde continuar. Mismo
+    // criterio de fallo que K-A (D-08) y mismo tope (5).
+    const maxContinuations = Math.max(0, Math.min(5, Number(this.#limits.continuations ?? 0)));
+    let continuation = null;
+    if (maxContinuations > 0 && (turn.outcome === "response" || turn.outcome === "rounds_exhausted") && !simulatedToolCall?.stillSimulated) {
+      let attempts = 0;
+      let truncation = detectCodeTruncation(turn.text);
+      const reasons = truncation ? [truncation.reason] : [];
+      let failedWith = null;
+      while (truncation && attempts < maxContinuations) {
+        attempts += 1;
+        turn.messages.push({ role: "system", text: CONTINUE_INSTRUCTION });
+        const contTurn = await rerunLoop(turn.messages);
+        if (contTurn.outcome === "ask_user") {
+          contTurn.warnings = [...(turn.warnings ?? []), ...(contTurn.warnings ?? [])];
+          turn = contTurn;
+          truncation = null;
+          break;
+        }
+        if (contTurn.outcome === "cancelled") {
+          if (input.signal?.aborted) turn = contTurn;
+          failedWith = "cancelled";
+          break;
+        }
+        if (contTurn.outcome === "provider_error") {
+          failedWith = "provider_error";
+          break;
+        }
+        const partial = turn.text;
+        contTurn.warnings = [...(turn.warnings ?? []), ...(contTurn.warnings ?? [])];
+        turn = { ...contTurn, text: joinContinuation(partial, contTurn.text ?? "") };
+        truncation = detectCodeTruncation(turn.text);
+        if (truncation && !reasons.includes(truncation.reason)) reasons.push(truncation.reason);
+      }
+      if (attempts > 0) {
+        continuation = {
+          attempts,
+          resolved: !truncation,
+          reasons,
+          ...(failedWith ? { failedWith } : {}),
+        };
+      }
     }
 
     // Assemble the envelope — built once, returned and committed (D-02).
@@ -775,6 +1006,28 @@ export class AgentSession {
       this.#auditTruncatedThisTurn = 0;
     }
     (turn.warnings ?? []).forEach((w) => addWarning(envelope, w.code, w.message, w.details));
+    // Issue #15 K-A/K-C: los reintentos de recuperación quedan señalados para
+    // que el host sepa que el kit ya intentó recuperarse solo.
+    if (emptyRetry) {
+      addWarning(
+        envelope,
+        "RESPONSE_RETRIED",
+        emptyRetry.recovered
+          ? `the first attempt left no usable text; a neutral retry recovered it (${emptyRetry.attempts} attempt(s))`
+          : `the first attempt left no usable text and the retry did not recover it (${emptyRetry.attempts} attempt(s))`,
+        { attempts: emptyRetry.attempts, trigger: emptyRetry.trigger, recovered: emptyRetry.recovered, ...(emptyRetry.failedWith ? { failedWith: emptyRetry.failedWith } : {}) },
+      );
+    }
+    if (continuation) {
+      addWarning(
+        envelope,
+        "RESPONSE_CONTINUED",
+        continuation.resolved
+          ? `the reply ended mid-code; ${continuation.attempts} continuation(s) closed it`
+          : `the reply ended mid-code and is still incomplete after ${continuation.attempts} continuation(s)`,
+        { attempts: continuation.attempts, resolved: continuation.resolved, reasons: continuation.reasons, ...(continuation.failedWith ? { failedWith: continuation.failedWith } : {}) },
+      );
+    }
     envelope.toolExecutions = turn.toolExecutions;
     envelope.sources = buildTurnSources(turn.toolExecutions, jsonBlocks);
     envelope.usage = turn.usage;

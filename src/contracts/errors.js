@@ -91,6 +91,17 @@ export const WARNING_CODES = Object.freeze([
   // El modelo escribió la llamada a una tool como texto/código en vez de
   // emitir la tool call real (issue #6, modelos pequeños). No se commitea.
   "TOOL_SIMULATED_IN_TEXT",
+  // Issue #15 K-A: el turno no dejó texto entregable y limits.emptyRetries
+  // pidió un reintento con consigna neutra. `details.recovered` dice si el
+  // segundo intento dejó texto legible.
+  "RESPONSE_RETRIED",
+  // Issue #15 K-B: el presupuesto del turno se recortó a
+  // ATTACHMENT_TIMEOUT.timeoutMs porque el mensaje lleva adjuntos grandes.
+  "TIMEOUT_REDUCED",
+  // Issue #15 K-C: la respuesta terminaba en código truncado (``` sin cierre
+  // o corchetes desequilibrados) y limits.continuations pidió continuación.
+  // `details.resolved` dice si el código quedó cerrado al final.
+  "RESPONSE_CONTINUED",
 ]);
 
 export class AgentKitError extends Error {
