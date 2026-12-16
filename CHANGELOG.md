@@ -2,7 +2,7 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
-## [1.8.6] — 2026-12-15
+## [1.9.0] — 2026-12-15
 
 Issue #10: el marcador `[sin respuesta...]` se commiteaba como texto assistant y modelos pequeños lo reproducían.
 
