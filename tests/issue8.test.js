@@ -21,13 +21,13 @@ test("issue8: provider_error cierra el par con marcador (no cuelga la pregunta)"
 
   const history = session.exportState().session.history;
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant"]);
-  assert.equal(history[1].text, "[sin respuesta]");
+  assert.equal(history[1].text, "[sin respuesta: error]");
 
   const r2 = await session.send({ messageId: "u2", text: "otra cosa" });
   assert.equal(r2.content[0].text, "respuesta siguiente");
   const lastCall = provider.calls.at(-1);
   const assistants = lastCall.messages.filter((m) => m.role === "assistant");
-  assert.ok(assistants.some((m) => m.text === "[sin respuesta]"));
+  assert.ok(assistants.some((m) => m.text === "[sin respuesta: error]"));
   assert.equal(assistants.some((m) => m.text === ""), false);
 });
 
@@ -41,7 +41,7 @@ test("issue8: cancelled cierra el par con marcador", async () => {
 
   const history = session.exportState().session.history;
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant"]);
-  assert.equal(history[1].text, "[sin respuesta]");
+  assert.equal(history[1].text, "[sin respuesta: cancelada]");
   assert.equal(history[1].status, "cancelled");
 });
 
@@ -58,5 +58,5 @@ test("issue8: session limit cierra el par con marcador", async () => {
   const history = session.exportState().session.history;
   // u1 + assistant real + u2 + assistant marcador
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
-  assert.equal(history[3].text, "[sin respuesta]");
+  assert.equal(history[3].text, "[sin respuesta: cuota]");
 });

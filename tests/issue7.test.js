@@ -39,7 +39,7 @@ test("issue7: turno vacío (rounds agotadas, sin texto) no deja la pregunta colg
   assert.equal(historyAfterR1.filter((m) => m.role === "user").length, 1);
   assert.equal(historyAfterR1.filter((m) => m.role === "assistant").length, 1);
   const assistant1 = historyAfterR1.find((m) => m.role === "assistant");
-  assert.equal(assistant1.text, "[sin respuesta]");
+  assert.equal(assistant1.text, "[sin respuesta: vacía]");
   assert.notEqual(assistant1.text, "");
 
   // Turno 2: el modelo debe ver el marcador, no un hueco vacío.
@@ -50,7 +50,7 @@ test("issue7: turno vacío (rounds agotadas, sin texto) no deja la pregunta colg
   // no una respuesta vacía que deje la pregunta colgada.
   const lastCall = provider.calls.at(-1);
   const assistantMsgs = lastCall.messages.filter((m) => m.role === "assistant");
-  assert.ok(assistantMsgs.some((m) => m.text === "[sin respuesta]"), "el turno vacío se ve como respondido (marcador)");
+  assert.ok(assistantMsgs.some((m) => m.text === "[sin respuesta: vacía]"), "el turno vacío se ve como respondido (marcador)");
   assert.equal(assistantMsgs.some((m) => m.text === ""), false, "no debe haber assistant vacío colgado");
 });
 
@@ -70,12 +70,12 @@ test("issue7: respuesta vacía sin tools también cierra el par con marcador", a
 
   const history = session.exportState().session.history;
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant"]);
-  assert.equal(history[1].text, "[sin respuesta]");
+  assert.equal(history[1].text, "[sin respuesta: vacía]");
 
   await session.send({ messageId: "u2", text: "otra cosa" });
   const lastCall = provider.calls.at(-1);
   const assistantMsgs = lastCall.messages.filter((m) => m.role === "assistant");
-  assert.ok(assistantMsgs.some((m) => m.text === "[sin respuesta]"));
+  assert.ok(assistantMsgs.some((m) => m.text === "[sin respuesta: vacía]"));
   assert.equal(assistantMsgs.some((m) => m.text === ""), false);
 });
 
@@ -91,5 +91,5 @@ test("issue7: respuesta de solo espacios también usa marcador (no cuelga)", asy
   const r1 = await session.send({ messageId: "u1", text: "pregunta" });
   assert.ok(r1.warnings.some((w) => w.code === "EMPTY_RESPONSE"));
   const history = session.exportState().session.history;
-  assert.equal(history[1].text, "[sin respuesta]");
+  assert.equal(history[1].text, "[sin respuesta: vacía]");
 });

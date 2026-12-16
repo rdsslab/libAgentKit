@@ -398,7 +398,8 @@ const runtime = createBatteriesRuntime({
   hooks: { onEvent: (e) => console.log(e.type, e.scopeId) },
 });
 
-await runtime.send({ scopeId: String(chatId), messageId: String(msgId), text });
+const { envelope, deduped } = await runtime.send({ scopeId: String(chatId), messageId: String(msgId), text });
+// runtime.send() devuelve { envelope, deduped, replayable, scopeId } (NO el envelope directo).
 ```
 
 - `true` activa con defaults (para tools sin config externa); `false`/`null` desactiva.

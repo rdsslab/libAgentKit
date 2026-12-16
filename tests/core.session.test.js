@@ -485,6 +485,8 @@ test("session: requireTool incumplida → un aviso inyectado, un reintento y REQ
   const result = await session.send({ messageId: "u-1", text: "usa echo", requireTool: "echo" });
   assert.equal(result.status, "completed");
   assert.ok(result.warnings.some((w) => w.code === "REQUIRE_TOOL_UNMET"));
+  assert.equal(result.statusReason, "require_tool_unmet");
+  assert.equal(result.statusDetail?.reason, "require_tool_unmet");
   assert.equal(provider.calls.length, 2, "llamada original + UN reintento con aviso");
   assert.equal(provider.calls[1].messages.at(-1).role, "system");
   assert.match(provider.calls[1].messages.at(-1).text, /echo/);

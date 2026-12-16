@@ -389,7 +389,7 @@ export class AgentSession {
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: cuota]"));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -397,7 +397,7 @@ export class AgentSession {
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: cuota]"));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -646,7 +646,7 @@ export class AgentSession {
         : STATUS_REASON.PROVIDER_ERROR;
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: error]"));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -657,7 +657,7 @@ export class AgentSession {
       envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: cancelada]"));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -702,6 +702,10 @@ export class AgentSession {
           outcome: turn.outcome,
         };
       }
+    }
+    if (!envelope.statusReason && envelope.warnings.some((w) => w.code === "REQUIRE_TOOL_UNMET")) {
+      envelope.statusReason = STATUS_REASON.REQUIRE_TOOL_UNMET;
+      envelope.statusDetail = { reason: STATUS_REASON.REQUIRE_TOOL_UNMET, requireTool: requireTool ?? null };
     }
     for (const block of jsonBlocks) {
       const sourceIds = envelope.sources
@@ -789,7 +793,11 @@ export class AgentSession {
       // simuló o quedó vacía, se commitea un marcador (nunca el texto malo,
       // nunca "") para que el modelo no vea una pregunta "colgada".
       const useMarker = rejected || simulatedRejected || (turn.outcome !== "ask_user" && emptyText);
-      const assistantText = useMarker ? "[sin respuesta]" : rawAssistantText;
+      const assistantText = useMarker
+        ? (rejected ? "[sin respuesta: rechazada]"
+          : simulatedRejected ? "[sin respuesta: simulada]"
+          : "[sin respuesta: vacía]")
+        : rawAssistantText;
       this.#history.push({
         messageId: envelope.messageId,
         role: "assistant",

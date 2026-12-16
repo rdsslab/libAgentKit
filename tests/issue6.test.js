@@ -83,7 +83,7 @@ test("issue6: si el reintento también simula, se entrega con warning y NO se co
   const history = session.exportState().session.history;
   const assistants = history.filter((m) => m.role === "assistant");
   assert.equal(assistants.length, 1, "se cierra el par con marcador, sin contaminar con la simulación (issue #8)");
-  assert.equal(assistants[0].text, "[sin respuesta]");
+  assert.equal(assistants[0].text, "[sin respuesta: simulada]");
   assert.equal(history.some((m) => m.text === simulated), false, "la respuesta simulada no entra al historial");
   assert.equal(history.at(-1).role, "assistant");
 });

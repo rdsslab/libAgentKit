@@ -2,6 +2,27 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.4] — 2026-12-15
+
+Mejoras de robustez tras ronda de pruebas determinísticas + smoke real.
+
+### Changed
+- Marcadores de cierre (#7/#8) ahora incluyen motivo para dar contexto al
+  modelo: `[sin respuesta: vacía]`, `[sin respuesta: cancelada]`,
+  `[sin respuesta: error]`, `[sin respuesta: cuota]`,
+  `[sin respuesta: rechazada]`, `[sin respuesta: simulada]`.
+
+### Added
+- `statusReason: "require_tool_unmet"` (+ `statusDetail`) cuando se exigió
+  `requireTool` y el modelo no la llamó (el warning `REQUIRE_TOOL_UNMET` se
+  mantiene).
+
+### Docs
+- README: aclara que `runtime.send()` devuelve `{ envelope, deduped, replayable, scopeId }`.
+
+### Pruebas
+- Suite en verde (424).
+
 ## [1.8.3] — 2026-12-15
 
 Issue #8: turnos cancelados/fallidos/rechazados dejaban la pregunta colgada.
