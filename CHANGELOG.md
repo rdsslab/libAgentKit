@@ -2,6 +2,22 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.6] — 2026-12-15
+
+Issue #10: el marcador `[sin respuesta...]` se commiteaba como texto assistant y modelos pequeños lo reproducían.
+
+### Fixed
+- El cierre de par (#7/#8) ya no commitea texto imitable: la entrada assistant
+  queda con `text:""` y `noResponse: { reason }`.
+- En el contexto al modelo, el cierre se inyecta como nota `system` (no como
+  respuesta assistant), evitando que el modelo lo copie como salida.
+
+### Changed
+- `noResponse` se preserva en export/import de estado (round-trip).
+
+### Pruebas
+- 2 nuevas en `tests/issue10.test.js`; suite en verde (429).
+
 ## [1.8.5] — 2026-12-15
 
 Issue #9: `garbledText:"warn"` no detectaba galimatías multilingüe.

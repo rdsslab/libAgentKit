@@ -56,6 +56,9 @@ function serializeHistoryEntry(entry, { retainBytes = false } = {}) {
       : {}),
   }));
   const q = Number.isInteger(entry.q) && entry.q >= 0 ? entry.q : 0;
+  const noResponse = entry.noResponse && typeof entry.noResponse === "object" && typeof entry.noResponse.reason === "string"
+    ? { reason: entry.noResponse.reason }
+    : null;
   return {
     messageId: entry.messageId,
     role: entry.role,
@@ -64,6 +67,7 @@ function serializeHistoryEntry(entry, { retainBytes = false } = {}) {
     // forma parte del texto de conversación ni entra en los resúmenes.
     ...(typeof entry.hostPrefix === "string" && entry.hostPrefix ? { hostPrefix: entry.hostPrefix } : {}),
     ...(entry.status ? { status: entry.status } : {}),
+    ...(noResponse ? { noResponse } : {}),
     ...(q > 0 ? { q } : {}),
     ...(entry.at ? { at: entry.at } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -151,11 +155,17 @@ export function validateHistoryEntries(entries) {
     if (!Number.isInteger(q) || q < 0 || q > 255) {
       throw new AgentKitError("HISTORY_INVALID", `history[${position}]: q must be an integer in 0..255`);
     }
+    const noResponse = entry.noResponse && typeof entry.noResponse === "object" && typeof entry.noResponse.reason === "string"
+      ? { reason: entry.noResponse.reason }
+      : null;
     return {
       messageId,
       role: entry.role,
       text: entry.text,
       q,
+      ...(typeof entry.status === "string" && entry.status ? { status: entry.status } : {}),
+      ...(typeof entry.hostPrefix === "string" && entry.hostPrefix ? { hostPrefix: entry.hostPrefix } : {}),
+      ...(noResponse ? { noResponse } : {}),
       at: typeof entry.at === "string" ? entry.at : null,
       attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
     };

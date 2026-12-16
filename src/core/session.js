@@ -449,7 +449,7 @@ export class AgentSession {
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: cuota]"));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "cuota"));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -457,7 +457,7 @@ export class AgentSession {
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: cuota]"));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "cuota"));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -706,7 +706,7 @@ export class AgentSession {
         : STATUS_REASON.PROVIDER_ERROR;
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: error]"));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "error"));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -717,7 +717,7 @@ export class AgentSession {
       envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "[sin respuesta: cancelada]"));
+      this.#history.push(this.#assistantMarkerEntry(envelope, "cancelada"));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -849,22 +849,25 @@ export class AgentSession {
     if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED) {
       const rawAssistantText = turn.outcome === "ask_user" ? (turn.askUser?.text ?? "") : turn.text;
       const emptyText = rawAssistantText.trim().length === 0;
-      // Issue #7/#8: cerrar siempre el par. Si la respuesta se rechazó,
-      // simuló o quedó vacía, se commitea un marcador (nunca el texto malo,
-      // nunca "") para que el modelo no vea una pregunta "colgada".
+      // Issue #7/#8/#10: cerrar siempre el par. Si la respuesta se rechazó,
+      // simuló o quedó vacía, se commitea una entrada con text:"" + noResponse
+      // (nunca el texto malo, nunca un marcador imitable) para que el modelo no
+      // vea una pregunta "colgada" ni copie el marcador como respuesta.
       const useMarker = rejected || simulatedRejected || (turn.outcome !== "ask_user" && emptyText);
-      const assistantText = useMarker
-        ? (rejected ? "[sin respuesta: rechazada]"
-          : simulatedRejected ? "[sin respuesta: simulada]"
-          : "[sin respuesta: vacía]")
-        : rawAssistantText;
-      this.#history.push({
-        messageId: envelope.messageId,
-        role: "assistant",
-        text: assistantText,
-        status: envelope.status, // committed value == returned value (D-02)
-        at: new Date().toISOString(),
-      });
+      if (useMarker) {
+        const reason = rejected ? "rechazada"
+          : simulatedRejected ? "simulada"
+          : "vacía";
+        this.#history.push(this.#assistantMarkerEntry(envelope, reason));
+      } else {
+        this.#history.push({
+          messageId: envelope.messageId,
+          role: "assistant",
+          text: rawAssistantText,
+          status: envelope.status, // committed value == returned value (D-02)
+          at: new Date().toISOString(),
+        });
+      }
     }
     this.#finishTurn({ envelope, startedAt, committed: true });
     return envelope;
@@ -1104,14 +1107,16 @@ export class AgentSession {
     };
   }
 
-  // Issue #7/#8: cierra el par pregunta/respuesta cuando no hay respuesta útil
-  // commiteable, para que el modelo no vea una pregunta "colgada".
-  #assistantMarkerEntry(envelope, text = "[sin respuesta]") {
+  // Issue #7/#8/#10: cierra el par pregunta/respuesta sin commitear texto
+  // imitable. El texto vacío evita que el modelo lo reproduzca como respuesta
+  // (issue #10); `noResponse` permite al builder de contexto cerrar el par.
+  #assistantMarkerEntry(envelope, reason = "desconocida") {
     return {
       messageId: envelope.messageId,
       role: "assistant",
-      text,
+      text: "",
       status: envelope.status,
+      noResponse: { reason },
       at: new Date().toISOString(),
     };
   }
@@ -1138,6 +1143,13 @@ export class AgentSession {
     // context bounded for small models (documented policy, §11.4 review).
     for (const entry of this.#history) {
       if ((entry.q ?? 0) > 0) continue; // bad/ignored: kept for audit only
+      // Issue #10: marcador no imitable. Se inyecta como nota de sistema (no
+      // como respuesta del asistente) para cerrar el par sin que el modelo lo copie.
+      if (entry.role === "assistant" && entry.noResponse) {
+        const reason = entry.noResponse?.reason ?? "desconocida";
+        messages.push({ role: "system", text: `[Sistema: el turno anterior no produjo respuesta (${reason}). No repitas este mensaje.]` });
+        continue;
+      }
       messages.push({ role: entry.role, text: entry.text });
     }
     messages.push(userTurn);
