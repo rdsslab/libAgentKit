@@ -2,6 +2,21 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.5] — 2026-12-15
+
+Issue #9: `garbledText:"warn"` no detectaba galimatías multilingüe.
+
+### Fixed
+- El detector estructural `looksGarbled` (opt-in) ahora cubre además: CJK/
+  cirílico/árabe salpicado en texto mayormente latino (y viceversa), palabras
+  duplicadas adyacentes (`the the`, `one one`) y alta densidad de tokens
+  híbridos letra+dígito (excluyendo formas comunes como `v2`, `4b`, `mp3`).
+- Sin cambios para texto normal; sigue siendo conservador y solo se activa con
+  `limits.garbledText: "warn"`.
+
+### Pruebas
+- 3 nuevas en `tests/issue9.test.js`; suite en verde (427).
+
 ## [1.8.4] — 2026-12-15
 
 Mejoras de robustez tras ronda de pruebas determinísticas + smoke real.

@@ -139,8 +139,9 @@ export function detectSimulatedToolCalls(text, toolNames = []) {
 
 /**
  * K6: detector conservador y opt-in (`limits.garbledText = "warn"`). Solo
- * mira forma, no idioma:字符 de reemplazo/control o mezcla de alfabetos con
- * muy pocos espacios. En duda devuelve false (mejor no avisar que avisar mal).
+ * mira forma, no idioma/semántica: caracteres de reemplazo/control, mezcla
+ * anómala de alfabetos, tokens híbridos letra+dígito y repetición anormal.
+ * En duda devuelve false (mejor no avisar que avisar mal).
  */
 function looksGarbled(text) {
   const value = String(text ?? "");
@@ -149,15 +150,74 @@ function looksGarbled(text) {
   const letters = value.match(/[\p{L}]/gu) ?? [];
   if (letters.length < 20) return false;
   const scripts = new Set();
+  let han = 0, cyr = 0, arab = 0, latin = 0;
   for (const ch of letters) {
-    if (/\p{Script=Latin}/u.test(ch)) scripts.add("latin");
-    else if (/\p{Script=Cyrillic}/u.test(ch)) scripts.add("cyrillic");
+    if (/\p{Script=Latin}/u.test(ch)) { scripts.add("latin"); latin++; }
+    else if (/\p{Script=Han}/u.test(ch)) { scripts.add("han"); han++; }
+    else if (/\p{Script=Cyrillic}/u.test(ch)) { scripts.add("cyrillic"); cyr++; }
+    else if (/\p{Script=Arabic}/u.test(ch)) { scripts.add("arabic"); arab++; }
     else if (/\p{Script=Greek}/u.test(ch)) scripts.add("greek");
-    else if (/\p{Script=Han}/u.test(ch)) scripts.add("han");
-    else if (/\p{Script=Arabic}/u.test(ch)) scripts.add("arabic");
   }
+  const letterCount = letters.length;
   const spaceRatio = (value.match(/\s/gu) ?? []).length / value.length;
+  const foreignNonLatin = han + cyr + arab;
+
+  // Mezcla de 3+ scripts con poco espacio (señal original).
   if (scripts.size >= 3 && spaceRatio < 0.2) return true;
+
+  // (1) CJK/cirílico/árabe salpicado dentro de texto mayormente latino (o
+  // latín salpicado dentro de CJK): pocos chars "extranjeros" en un texto
+  // largo = mezcla anómala típica de galimatías multilingüe.
+  if (value.length >= 80 && latin > 10 && foreignNonLatin > 0) {
+    const foreignRatio = foreignNonLatin / letterCount;
+    if (foreignRatio > 0.005 && foreignRatio < 0.35) return true;
+  }
+  if (value.length >= 80 && foreignNonLatin > 10 && latin > 0) {
+    const latinRatio = latin / letterCount;
+    if (latinRatio > 0.005 && latinRatio < 0.35) return true;
+  }
+
+  const tokens = value.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 8) {
+    // (2) Palabras duplicadas adyacentes ("the the", "one one", "of of"):
+    // muy raro en texto real, frecuente en galimatías.
+    let adjacentDupes = 0;
+    for (let i = 1; i < tokens.length; i++) {
+      const a = tokens[i - 1].toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+      const b = tokens[i].toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+      if (a.length >= 2 && a === b) adjacentDupes++;
+    }
+    if (adjacentDupes >= 2 && value.length >= 60) return true;
+
+    // (3) Alta densidad de tokens híbridos letra+dígito (1:0T, BLEMSHE1, a2b3)
+    // excluyendo formas comunes cortas (v2, 4b, mp3, 100ms, gpt4).
+    let weird = 0;
+    for (const t of tokens) {
+      const clean = t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+      if (!clean) continue;
+      const hasLetter = /\p{L}/u.test(clean);
+      const hasDigit = /\d/.test(clean);
+      if (!(hasLetter && hasDigit)) continue;
+      if (/^v?\d{1,4}[a-zA-Z]{1,3}$/i.test(clean)) continue; // 2b, 4k, 100ms
+      if (/^[a-zA-Z]{1,4}\d{1,4}$/i.test(clean)) continue;   // mp3, H2O, gpt4
+      weird++;
+    }
+    if (weird >= 2 && weird / tokens.length >= 0.08) return true;
+  }
+
+  // (4) Repetición anormal de tokens funcionales cortos en texto largo.
+  if (value.length >= 100 && tokens.length >= 20) {
+    const freq = new Map();
+    for (const t of tokens) {
+      const k = t.toLowerCase().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
+      if (k.length < 2 || k.length > 4) continue;
+      freq.set(k, (freq.get(k) ?? 0) + 1);
+    }
+    let repeated = 0;
+    for (const count of freq.values()) if (count >= 4) repeated += count;
+    if (repeated / tokens.length >= 0.35) return true;
+  }
+
   return false;
 }
 
