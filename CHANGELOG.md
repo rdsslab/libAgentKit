@@ -2,6 +2,58 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.13.0] — 2026-12-16
+
+Issues #17/#18 (evidencia 2026-12-16, `lfm3-omni:2b` en CPU): adjuntos de
+imagen grandes, abort del provider por bucle de tokens, compactación que
+re-deriva el resumen cada turno y bucles de respuesta atrapada sin señal en
+el contrato.
+
+### Added
+- `limits.attachmentImageMaxEdge` (default `0` = off): tope de lado mayor (px)
+  para adjuntos de imagen. PNG se reduce en el cliente con el decodificador
+  integrado (`src/core/image-resize.js`: solo `node:zlib`, sin dependencias;
+  8-bit, no interlaced, color types 0/2/4/6); el resto de formatos usan el
+  hook `attachmentImageResizer` del host (`createAgent`/`createSession`).
+  Warnings `ATTACHMENT_IMAGE_DOWNSCALED` (con dimensiones/bytes antes y
+  después) y `ATTACHMENT_IMAGE_UNRESIZED`: el adjunto nunca se pierde — se
+  envía tal cual y el host decide. (#17)
+- `PROVIDER_REPEAT_ABORT` → `statusReason: "repeat_abort"`: el abort de Ollama
+  por bucle de tokens (`token repeat limit reached`) deja de colar como
+  `PROVIDER_UNAVAILABLE` reintentable — el mismo prompt vuelve a abortar.
+  (#17)
+- El perfil de modelo deriva `attachmentImageMaxEdge: 1280` para clases
+  `tiny`/`small` con `vision: supported` en host CPU-only y lo documenta en
+  `notes[]` (la temperatura no se cambia: se avisa, la decisión es del host).
+  `autoLimitsFromProvider` propaga la visión detectada. (#17)
+- Warning `RESPONSE_STUCK_REPEAT`: el texto final es idéntico (normalizado:
+  espacios colapsados) a la entrada assistant más reciente con texto del
+  historial. Señal estructural para que el host detecte el bucle sin difear
+  su propio almacenamiento. (#18, también pedido como observación de #17)
+- `SUMMARY_DERIVED` lleva `details`: `summaryChars`, `compactedEntries`
+  (`summary.from`) y `activeEntries` — cuánto del contexto es resumen vs
+  historial real, sin abrir `exportState()`. (#18)
+
+### Changed
+- **Histéresis de compactación**: la automática apunta al 80 % del objetivo de
+  mensajes/tokens (antes apuntaba exacto al límite y re-disparaba —y
+  re-derivaba el resumen— cada turno; evidencia del bot: `SUMMARY_DERIVED` en
+  11/12 turnos). La compactación manual conserva el objetivo exacto. La cota
+  viva sigue siendo límite + un turno. (#18)
+
+### Notes
+- La "plantilla de resumen constraintiva" que pide #18 para tiny/small ya es
+  el comportamiento del kit: el resumen integrado es determinista
+  (OBJETIVO/CLAVES/CRONOLOGÍA, sin segunda llamada al modelo). La prosa libre
+  solo aparece si el host inyecta `summarizer` propio.
+- `kitCapabilities()` añade `attachmentImageMaxEdge`, `repeatAbortSignal` y
+  `stuckRepeatSignal`.
+
+### Pruebas
+- 21 nuevas en `tests/issues17-18.test.js`; suite en verde (495).
+- `core.compaction.test.js`: números de compactación automática actualizados
+  a la semántica de histéresis (before 5 → after 4, antes 6 → 4).
+
 ## [1.12.0] — 2026-12-16
 
 Issue #16 (integrador): system prompt de referencia medido para modelos ≤2B.

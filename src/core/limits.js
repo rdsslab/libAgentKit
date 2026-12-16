@@ -76,6 +76,12 @@ export const DEFAULT_LIMITS = Object.freeze({
   // recortar el presupuesto del turno a ATTACHMENT_TIMEOUT.timeoutMs (no
   // gastar minutos en un modelo pequeño que no va a responder). Default off.
   autoTimeoutByAttachments: false,
+  // Issue #17: tope de resolución (lado mayor, px) para adjuntos de imagen.
+  // Medido con lfm3-omni:2b en CPU: ≥2 MP degenera el texto o aborta el
+  // provider; ≤0.9 MP (720×1280) funciona. 0 = desactivado (comportamiento
+  // histórico: la imagen se envía tal cual). PNG se reduce en el cliente;
+  // el resto de formatos usan el hook `attachmentImageResizer` del host.
+  attachmentImageMaxEdge: 0,
 });
 
 /**
@@ -114,6 +120,7 @@ const POSITIVE_INT_KEYS = [
   "toolSimulationRetries",
   "emptyRetries",
   "continuations",
+  "attachmentImageMaxEdge",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -122,12 +129,14 @@ function assertPositiveIntOrNull(key, value) {
   // minResponseTextChars accepts 0 to disable the RESPONSE_TOO_SHORT check.
   // toolSimulationRetries accepts 0 to disable the simulation retry.
   // emptyRetries/continuations accept 0: it is their default (feature off).
+  // attachmentImageMaxEdge accepts 0: disabled (send the image as-is).
   const zeroAcceptable = new Set([
     "providerRetries",
     "minResponseTextChars",
     "toolSimulationRetries",
     "emptyRetries",
     "continuations",
+    "attachmentImageMaxEdge",
   ]);
   const minimum = zeroAcceptable.has(key) ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {

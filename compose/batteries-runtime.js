@@ -25,10 +25,17 @@ export function autoLimitsFromProvider(provider) {
   const modelInfo = typeof provider?.modelInfo === "function" ? provider.modelInfo() : null;
   const capabilities = typeof provider?.capabilities === "function" ? provider.capabilities() : null;
   const contextWindow = capabilities?.contextWindow?.value ?? null;
+  // Issue #17: la visión detectada también entra — el perfil deriva
+  // attachmentImageMaxEdge para tiny/small con visión en CPU-only.
+  const vision = capabilities?.vision?.value ?? null;
+  const capabilitiesArg = {
+    ...(contextWindow ? { contextWindow: { value: contextWindow } } : {}),
+    ...(vision ? { vision: { value: vision } } : {}),
+  };
   return suggestLimits({
     parameterSizeB: modelInfo?.parameterSizeB ?? null,
     contextLength: modelInfo?.contextLength ?? null,
-    capabilities: contextWindow ? { contextWindow: { value: contextWindow } } : null,
+    capabilities: Object.keys(capabilitiesArg).length > 0 ? capabilitiesArg : null,
     host: detectHostHints(),
   }).limits;
 }

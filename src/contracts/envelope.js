@@ -33,6 +33,9 @@ export const STATUS_REASON = Object.freeze({
   REJECTED: "rejected",
   TOOL_SIMULATED: "tool_simulated",
   REQUIRE_TOOL_UNMET: "require_tool_unmet",
+  // Issue #17: el provider abortó la generación por bucle de tokens
+  // (PROVIDER_REPEAT_ABORT). El host decide el siguiente paso.
+  REPEAT_ABORT: "repeat_abort",
 });
 
 export const ENVELOPE_LANGUAGES = Object.freeze(["es", "en", "other"]);

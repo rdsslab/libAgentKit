@@ -25,6 +25,7 @@ import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
+import { imageDimensions, downscalePng } from "./image-resize.js";
 import { compactHistory, estimateMessagesTokens, estimateTokens, redactSummaryMessage } from "./compaction.js";
 import { resolveInputBudget, resolveEffectiveContext } from "./budget.js";
 import { buildSessionState, parseSessionState, validateHistoryEntries } from "./state.js";
@@ -33,7 +34,7 @@ import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
 
-export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null } = {}) {
+export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null } = {}) {
   assertProvider(provider);
   return {
     createSession(options = {}) {
@@ -44,7 +45,7 @@ export function createAgent({ provider, tools = [], limits = {}, system = null, 
       // createSession({ system }) sigue ganando; el estado importado gana a
       // todos (lo aplica el constructor).
       const withDefault = system != null && !("system" in options) ? { ...options, system } : options;
-      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context }, ...withDefault });
+      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer }, ...withDefault });
     },
   };
 }
@@ -267,6 +268,9 @@ function assertProvider(provider) {
 // no depende del idioma del usuario ni aporta heurística de contenido.
 const EMPTY_RETRY_INSTRUCTION =
   "Your previous reply was empty or unreadable. Answer in one or two clear, coherent sentences. If you cannot answer, say so plainly.";
+// Issue #18: la compactación automática conserva este ratio del objetivo de
+// mensajes/tokens (histéresis: ver compact()). Solo aplica al modo "auto:".
+const AUTO_COMPACT_KEEP_RATIO = 0.8;
 const CONTINUE_INSTRUCTION =
   "Your previous reply was cut off in the middle of code. Continue exactly where it stopped: do not repeat what you already wrote, and close every open block and code fence.";
 
@@ -393,7 +397,7 @@ function formatQuotedForModel(quoted) {
 }
 
 export class AgentSession {
-  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null } = {}) {
+  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null, attachmentImageResizer = null } = {}) {
     if (state && history) {
       throw new AgentKitError("STATE_AND_HISTORY", "provide either `state` or `history`, not both (D-10)");
     }
@@ -405,6 +409,14 @@ export class AgentSession {
     this.#limits = resolveLimits({ ...agent.limits, ...(limits ?? {}) });
     this.#context = context ?? agent.context ?? null;
     this.#summarizer = summarizer ?? agent.summarizer ?? null;
+    // Issue #17: hook opcional del host para reducir imágenes que el núcleo
+    // no puede re-codificar (JPEG y compañía) cuando
+    // limits.attachmentImageMaxEdge las supera. La validación va DESPUÉS del
+    // fallback al agent: el hook puede llegar por cualquiera de los dos lados.
+    this.#attachmentImageResizer = attachmentImageResizer ?? agent.attachmentImageResizer ?? null;
+    if (this.#attachmentImageResizer != null && typeof this.#attachmentImageResizer !== "function") {
+      throw new TypeError("attachmentImageResizer must be a function");
+    }
     // La identidad viaja en todos los eventos: scopeId (a qué chat pertenece),
     // sessionId y el messageId del turno en curso (se lee al emitir, no al
     // construir: cambia con cada envío).
@@ -469,6 +481,7 @@ export class AgentSession {
   #registry;
   #provider;
   #summarizer;
+  #attachmentImageResizer;
   #inFlight = false;
   #capabilitiesRefreshed = false;
   #turnsThisSession = 0;
@@ -760,6 +773,15 @@ export class AgentSession {
       }
     }
 
+    // Issue #17: tope de resolución de adjuntos (limits.attachmentImageMaxEdge).
+    // Va DESPUÉS del presupuesto de visión (las que caben ya están decididas)
+    // y ANTES de construir el turno: lo que se reduce es lo que se envía.
+    if (this.#limits.attachmentImageMaxEdge > 0 && accepted.length > 0) {
+      const capped = await this.#capAttachmentImages(accepted);
+      accepted = capped.attachments;
+      earlyWarnings.push(...capped.warnings);
+    }
+
     this.#activeMessageId = userMessageId;
     this.#emit(EVENT_TYPES.TURN_STARTED, { messageId: userMessageId });
 
@@ -997,6 +1019,30 @@ export class AgentSession {
       }
     }
 
+    // Issue #18 (+ observación de #17): respuesta atrapada — el texto final es
+    // idéntico (normalizado: espacios colapsados) a la entrada assistant más
+    // reciente con texto del historial. Señal ESTRUCTURAL (igualdad, no
+    // contenido): el kit ve el historial completo y el host no debería tener
+    // que difear su propio almacenamiento para detectar el bucle. Se compara
+    // contra la entrada más reciente CON texto: los marcadores noResponse
+    // (text:"") no son objetivo de comparación.
+    let stuckRepeat = null;
+    if (turn.outcome === "response" || turn.outcome === "rounds_exhausted") {
+      const normalized = (turn.text ?? "").trim().replace(/\s+/g, " ");
+      if (normalized.length > 0) {
+        for (let i = this.#history.length - 1; i >= 0; i -= 1) {
+          const entry = this.#history[i];
+          if (entry?.role !== "assistant") continue;
+          const previous = String(entry.text ?? "").trim();
+          if (!previous) continue;
+          if (previous.replace(/\s+/g, " ") === normalized) {
+            stuckRepeat = { previousMessageId: entry.messageId ?? null, chars: normalized.length };
+          }
+          break;
+        }
+      }
+    }
+
     // Assemble the envelope — built once, returned and committed (D-02).
     // The assistant message references the user message that triggered it (§11.1).
     const envelope = createEnvelope({
@@ -1035,6 +1081,14 @@ export class AgentSession {
         { attempts: continuation.attempts, resolved: continuation.resolved, reasons: continuation.reasons, ...(continuation.failedWith ? { failedWith: continuation.failedWith } : {}) },
       );
     }
+    if (stuckRepeat) {
+      addWarning(
+        envelope,
+        "RESPONSE_STUCK_REPEAT",
+        "the final text is identical to the previous assistant response; the model may be stuck in a loop",
+        stuckRepeat,
+      );
+    }
     envelope.toolExecutions = turn.toolExecutions;
     envelope.sources = buildTurnSources(turn.toolExecutions, jsonBlocks);
     envelope.usage = turn.usage;
@@ -1045,7 +1099,9 @@ export class AgentSession {
       const code = turn.error?.code;
       envelope.statusReason = (code === "PROVIDER_CONTEXT_OVERFLOW" || code === "CONTEXT_OVERFLOW")
         ? STATUS_REASON.CONTEXT_OVERFLOW
-        : STATUS_REASON.PROVIDER_ERROR;
+        : code === "PROVIDER_REPEAT_ABORT"
+          ? STATUS_REASON.REPEAT_ABORT
+          : STATUS_REASON.PROVIDER_ERROR;
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#history.push(this.#assistantMarkerEntry(envelope, "error"));
@@ -1258,11 +1314,22 @@ export class AgentSession {
     // Un resumen marcado `stale` tras una redacción NO se reinyecta: si se
     // pasara a compactHistory, su texto volvería a nacer como resumen fresco.
     const previousSummary = this.#summary?.stale ? null : this.#summary;
+    // Issue #18 (histéresis): compactar JUSTO al límite hacía que el trigger
+    // automático volviera a dispararse casi cada turno (evidencia del bot:
+    // SUMMARY_DERIVED en 11/12 turnos, resumen re-derivado por 1-2 mensajes).
+    // La compactación AUTOMÁTICA deja un margen por debajo del objetivo
+    // (AUTO_COMPACT_KEEP_RATIO), así el historial tiene que volver a crecer
+    // hasta el límite antes de re-compactar: menos re-derivaciones, resumen
+    // más estable. La manual conserva el objetivo exacto (el host la pidió).
+    const automatic = String(reason ?? "").startsWith("auto:");
+    const keepRatio = automatic ? AUTO_COMPACT_KEEP_RATIO : 1;
+    const targetMessages = this.#limits.compactAtMessages ?? this.#limits.maxHistoryMessages;
+    const targetTokens = this.#effectiveCompactAtTokens();
     const result = await compactHistory({
       history: this.#history,
       summary: previousSummary,
-      maxMessages: this.#limits.compactAtMessages ?? this.#limits.maxHistoryMessages,
-      maxTokens: this.#effectiveCompactAtTokens(),
+      maxMessages: Number.isInteger(targetMessages) ? Math.max(1, Math.floor(targetMessages * keepRatio)) : targetMessages,
+      maxTokens: Number.isInteger(targetTokens) ? Math.max(1, Math.floor(targetTokens * keepRatio)) : targetTokens,
       summarizer: this.#summarizer ?? null,
       summaryMaxChars: this.#effectiveSummaryMaxChars(),
     });
@@ -1514,6 +1581,78 @@ export class AgentSession {
     await this.compact({ reason: `auto:${triggers.join("+")}` });
   }
 
+  /**
+   * Issue #17: aplicar `limits.attachmentImageMaxEdge` a los adjuntos que se
+   * van a enviar. PNG → reescalador integrado (node:zlib, sin dependencias).
+   * Cualquier otro formato (o un PNG que el integrador no procese) → hook
+   * `attachmentImageResizer` del host si existe. Si nada puede reducirlo, se
+   * deja pasar tal cual con `ATTACHMENT_IMAGE_UNRESIZED`: el kit nunca pierde
+   * el adjunto del usuario en silencio — el host decide (subir el tope,
+   * inyectar un reescalador, avisar).
+   *
+   * @returns {Promise<{attachments: Array, warnings: Array}>}
+   */
+  async #capAttachmentImages(attachments) {
+    const maxEdge = this.#limits.attachmentImageMaxEdge;
+    if (!Number.isInteger(maxEdge) || maxEdge <= 0) return { attachments, warnings: [] };
+    const out = [];
+    const warnings = [];
+    for (const attachment of attachments) {
+      const dims = imageDimensions(attachment.bytes);
+      // Sin dimensiones conocidas (formato no parseable) no se puede decidir:
+      // no se toca (misma postura conservadora que el resto del núcleo).
+      if (!dims || Math.max(dims.width, dims.height) <= maxEdge) {
+        out.push(attachment);
+        continue;
+      }
+      const from = { width: dims.width, height: dims.height, bytes: attachment.sizeBytes };
+      let reduced = null;
+      let via = null;
+      if (dims.format === "png") {
+        try {
+          const result = downscalePng(attachment.bytes, maxEdge);
+          if (result) { reduced = result; via = "builtin"; }
+        } catch { /* cae al hook del host / unresized */ }
+      }
+      if (!reduced && typeof this.#attachmentImageResizer === "function") {
+        try {
+          const produced = await this.#attachmentImageResizer(attachment.bytes, {
+            mimeType: attachment.mimeType,
+            name: attachment.name,
+            width: dims.width,
+            height: dims.height,
+            maxEdge,
+          });
+          if (produced instanceof Uint8Array && produced.byteLength > 0) {
+            const producedDims = imageDimensions(produced);
+            // Validar la salida: un reescalador que no reduce (o devuelve algo
+            // que no es imagen) no cumple el tope — se trata como fallo.
+            if (producedDims && Math.max(producedDims.width, producedDims.height) <= maxEdge) {
+              reduced = { bytes: produced, width: producedDims.width, height: producedDims.height };
+              via = "host";
+            }
+          }
+        } catch { /* unresized warning below */ }
+      }
+      if (reduced) {
+        out.push({ ...attachment, bytes: Buffer.from(reduced.bytes), sizeBytes: reduced.bytes.byteLength });
+        warnings.push({
+          code: "ATTACHMENT_IMAGE_DOWNSCALED",
+          message: `image "${attachment.name}" was downscaled to respect attachmentImageMaxEdge (${maxEdge} px)`,
+          details: { name: attachment.name, mimeType: attachment.mimeType, maxEdge, via, from, to: { width: reduced.width, height: reduced.height, bytes: reduced.bytes.byteLength } },
+        });
+      } else {
+        out.push(attachment);
+        warnings.push({
+          code: "ATTACHMENT_IMAGE_UNRESIZED",
+          message: `image "${attachment.name}" exceeds attachmentImageMaxEdge (${maxEdge} px) and could not be resized; it is sent as-is`,
+          details: { name: attachment.name, mimeType: attachment.mimeType, maxEdge, width: dims.width, height: dims.height, reason: typeof this.#attachmentImageResizer === "function" ? "resizer_failed" : "no_resizer" },
+        });
+      }
+    }
+    return { attachments: out, warnings };
+  }
+
   #attachArtifact(envelope, descriptor, bytes) {
     if (descriptor.transfer.mode === "inline") {
       addArtifactBlock(envelope, descriptor);
@@ -1561,8 +1700,17 @@ export class AgentSession {
     });
     this.#activeMessageId = null;
     // Summary warning is contract-level: mark derived context usage.
+    // Issue #18: además de la señal, cuánto del contexto es resumen vs historial
+    // real — `compactedEntries` son las entradas que el resumen reemplazó
+    // (summary.from) y `activeEntries` las que hoy están en contexto. Con esto
+    // el host decide si el contexto está dominado por resumen sin tener que
+    // abrir exportState().
     if (this.#summary && !envelope.warnings.some((w) => w.code === "SUMMARY_DERIVED")) {
-      addWarning(envelope, "SUMMARY_DERIVED", "the turn used a derived summary as context; it is not guaranteed truth");
+      addWarning(envelope, "SUMMARY_DERIVED", "the turn used a derived summary as context; it is not guaranteed truth", {
+        summaryChars: this.#summary.text?.length ?? 0,
+        compactedEntries: Number.isInteger(this.#summary.from) ? this.#summary.from : 0,
+        activeEntries: this.#history.length,
+      });
     }
     if (this.#summaryTruncated && !envelope.warnings.some((w) => w.code === "SUMMARY_TRUNCATED")) {
       addWarning(envelope, "SUMMARY_TRUNCATED", "the derived summary was truncated to fit the context budget");

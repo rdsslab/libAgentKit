@@ -24,6 +24,13 @@ const OPS_TIMEOUT_MS = 5_000;
 const CONTEXT_OVERFLOW_RE =
   /request \((\d+) tokens?\) exceeds the available context size \((\d+) tokens?\)/i;
 const CONTEXT_OVERFLOW_LOOSE_RE = /exceeds the (?:available )?context (?:size|length)/i;
+// Issue #17: Ollama aborta una generación cuando el modelo entra en bucle de
+// tokens ("prediction aborted, token repeat limit reached"). Es un fallo
+// estructural del turno (el mismo prompt vuelve a abortar), no de red: merece
+// señal propia en vez de colar como PROVIDER_UNAVAILABLE reintentable. Se
+// casea solo la parte específica del bucle: "prediction aborted" a secas
+// también cubre otras cancelaciones y no queremos reclasificarlas.
+const REPEAT_ABORT_RE = /token repeat limit reached/i;
 
 /**
  * Contrato de /api/chat: los campos de PETICIÓN van al raíz del body
@@ -217,10 +224,25 @@ export function createOllamaProvider({
             fetchImpl,
           });
         } catch (error) {
-          const overflow = error instanceof AgentKitError && error.code === "PROVIDER_PROTOCOL"
-            ? parseContextOverflow(error.message)
+          const kitError = error instanceof AgentKitError ? error : null;
+          const httpKind = kitError != null && (kitError.code === "PROVIDER_PROTOCOL" || kitError.code === "PROVIDER_UNAVAILABLE");
+          const overflow = kitError != null && kitError.code === "PROVIDER_PROTOCOL"
+            ? parseContextOverflow(kitError.message)
             : null;
-          if (!overflow) throw error;
+          if (!overflow) {
+            // Issue #17: Ollama aborta las generaciones que entran en bucle
+            // ("prediction aborted, token repeat limit reached"). Hoy llega al
+            // host como PROVIDER_UNAVAILABLE genérico (que además es
+            // reintentable: el mismo prompt vuelve a abortar). Señal propia.
+            if (httpKind && REPEAT_ABORT_RE.test(kitError.message)) {
+              throw new AgentKitError(
+                "PROVIDER_REPEAT_ABORT",
+                "the provider aborted the generation: token repeat limit reached (the model is looping)",
+                { details: { ...(kitError.details ?? {}) } },
+              );
+            }
+            throw error;
+          }
           const enriched = new AgentKitError(
             "PROVIDER_CONTEXT_OVERFLOW",
             "the request does not fit the context of the loaded model instance (try reloading the model or increasing num_ctx)",

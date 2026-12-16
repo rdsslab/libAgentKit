@@ -72,11 +72,13 @@ test("session: manual compact returns stats and frees dropped entries from activ
     await session.send({ messageId: `u-${index}`, text: `mensaje ${index}` });
   }
   const stats = await session.compact({ reason: "manual" });
-  // Auto-compaction already ran during the sends (compactAtMessages: 4), so
-  // the manual pass starts from the bounded tail and drops two more entries.
-  assert.equal(stats.before, 6);
+  // Auto-compaction ya corrió durante los envíos (compactAtMessages: 4). Con
+  // la histéresis de #18 la compactación automática apunta al 80% del objetivo
+  // (3), así que el pase manual arranca de esa cola y suelta una entrada más.
+  // La manual conserva el objetivo EXACTO (4): before 5 → after 4.
+  assert.equal(stats.before, 5);
   assert.equal(stats.after, 4);
-  assert.equal(stats.dropped, 2);
+  assert.equal(stats.dropped, 1);
 });
 
 test("compaction: summary stays bounded across many compactions (keeps tail)", async () => {

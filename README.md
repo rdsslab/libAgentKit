@@ -290,6 +290,46 @@ cautela estadística están en `docs/SYSTEM_PROMPT.md`.
 - Todas las tools del kit se describen **en inglés** (menú sin mezcla de
   idiomas); las tools MCP llevan la descripción de su servidor.
 
+## Imágenes grandes, aborts y respuestas atrapadas (issues #17/#18)
+
+Medido con `lfm3-omni:2b` en CPU: fotos ≥2 MP (1080×1920) degeneran el texto
+del modelo o hacen que Ollama aborte la generación; la misma foto reducida a
+720×1280 se describe correctamente.
+
+- `limits.attachmentImageMaxEdge` (default `0` = off): tope de lado mayor (px)
+  para adjuntos de imagen. Los PNG se reducen en el cliente con el decodificador
+  integrado (`src/core/image-resize.js`, solo `node:zlib`, sin dependencias);
+  los demás formatos usan el hook del host:
+
+  ```js
+  createAgent({
+    provider,
+    limits: { attachmentImageMaxEdge: 1280 },
+    attachmentImageResizer: async (bytes, info) => miReduccion(bytes, info),
+  });
+  ```
+
+  Si nada puede reducirlo, la imagen se envía tal cual con
+  `ATTACHMENT_IMAGE_UNRESIZED` — el kit nunca pierde el adjunto en silencio.
+  Al reducir, `ATTACHMENT_IMAGE_DOWNSCALED` lleva dimensiones y bytes
+  antes/después.
+- `statusReason: "repeat_abort"`: el abort de Ollama por bucle de tokens
+  (`token repeat limit reached`) llega tipado (`PROVIDER_REPEAT_ABORT`, no
+  reintentable a ciegas) en vez de colar como `PROVIDER_UNAVAILABLE`.
+- El perfil de modelo deriva `attachmentImageMaxEdge: 1280` para las clases
+  `tiny`/`small` con `vision: supported` en host CPU-only y lo documenta en
+  `notes[]` (incluida la preferencia de temperatura baja — el default no se
+  cambia, la decisión es del host).
+- `RESPONSE_STUCK_REPEAT`: warning cuando el texto final es idéntico
+  (normalizado) a la respuesta assistant más reciente del historial — el bucle
+  de respuesta atrapada llega al contrato sin que el host tenga que difear su
+  propio almacenamiento.
+- **Histéresis de compactación**: la automática apunta al 80 % del objetivo de
+  mensajes/tokens (antes apuntaba exacto al límite y re-disparaba —y
+  re-derivaba el resumen— cada turno). `SUMMARY_DERIVED` lleva `details` con
+  `summaryChars`, `compactedEntries` y `activeEntries`: cuánto del contexto es
+  resumen vs historial real.
+
 ## Transporte del turno: reintentos, continuaciones y cambio de modelo (issue #15)
 
 Cinco mecánicas que todo host con modelos pequeños reimplementaba: reintento

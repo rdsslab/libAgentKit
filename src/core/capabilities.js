@@ -34,6 +34,9 @@ export const KIT_CAPABILITIES = Object.freeze({
   emptyRetries: true,           // #15 K-A: limits.emptyRetries → RESPONSE_RETRIED
   autoTimeoutByAttachments: true, // #15 K-B: limits.autoTimeoutByAttachments → TIMEOUT_REDUCED
   codeContinuations: true,      // #15 K-C: limits.continuations → RESPONSE_CONTINUED
+  attachmentImageMaxEdge: true, // #17: tope de resolución de adjuntos (+ hook attachmentImageResizer)
+  repeatAbortSignal: true,      // #17: statusReason "repeat_abort" (PROVIDER_REPEAT_ABORT)
+  stuckRepeatSignal: true,      // #18: RESPONSE_STUCK_REPEAT (respuesta idéntica a la anterior)
   finalAnswerWithoutTools: true, // K9: llamada final sin tools al agotar maxToolRounds
   toolSimulationRetries: true,  // #6/#14: reintentos de TOOL_SIMULATED_IN_TEXT
   minResponseTextChars: true,   // RESPONSE_TOO_SHORT

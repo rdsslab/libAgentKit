@@ -36,6 +36,11 @@ export const ERROR_CODES = Object.freeze({
   // Es un fallo del entorno, no del protocolo: con descargar y recargar el
   // modelo suele curarse (details lleva httpStatus y los tokens de cada lado).
   PROVIDER_CONTEXT_OVERFLOW: { recoverable: true, source: "provider" },
+  // Issue #17: el provider abortó la generación por bucle de tokens
+  // ("prediction aborted, token repeat limit reached" en Ollama). Señal
+  // propia para que el host decida (reintentar con consigna, bajar la
+  // resolución del adjunto, avisar) en vez de reintentar a ciegas.
+  PROVIDER_REPEAT_ABORT: { recoverable: true, source: "provider" },
   // tools
   TOOL_UNKNOWN: { recoverable: false, source: "tool" },
   TOOL_NOT_AUTHORIZED: { recoverable: false, source: "tool" },
@@ -102,6 +107,20 @@ export const WARNING_CODES = Object.freeze([
   // o corchetes desequilibrados) y limits.continuations pidió continuación.
   // `details.resolved` dice si el código quedó cerrado al final.
   "RESPONSE_CONTINUED",
+  // Issue #17: el adjunto superaba limits.attachmentImageMaxEdge pero no se
+  // pudo reducir (formato sin reescalador integrado y sin hook del host, o el
+  // hook falló). La imagen se envía tal cual: el host decide (subir el tope,
+  // inyectar attachmentImageResizer, avisar al usuario).
+  "ATTACHMENT_IMAGE_UNRESIZED",
+  // Issue #17: el adjunto se redució en el cliente para respetar
+  // limits.attachmentImageMaxEdge (PNG integrado o hook del host). Details:
+  // dimensiones/bytes antes y después + `via`.
+  "ATTACHMENT_IMAGE_DOWNSCALED",
+  // Issue #18 (y observación de #17): el texto final es idéntico (normalizado)
+  // a la respuesta assistant más reciente del historial — el modelo puede
+  // estar atrapado en un bucle. Señal estructural para que el host reaccione
+  // (reintentar con consigna distinta, resetear el scope).
+  "RESPONSE_STUCK_REPEAT",
 ]);
 
 export class AgentKitError extends Error {

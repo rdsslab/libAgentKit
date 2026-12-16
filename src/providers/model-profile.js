@@ -154,11 +154,27 @@ export function resolveModelProfile({
     notes.push(`num_ctx clamped to detected context window (${ctxDetected}).`);
   }
 
+  const limits = { timeoutMs, providerTimeoutMs: timeoutMs };
+
+  // Issue #17: modelos tiny/small CON visión en CPU-only. Medido con
+  // lfm3-omni:2b: fotos ≥2 MP (1080×1920) degeneran el texto o hacen que el
+  // provider aborte; ≤0.9 MP (720×1280) funciona. Se deriva el tope de lado
+  // mayor y se documenta la temperatura (la franja 0.5-0.7 del perfil es
+  // exactamente la que degrada en turnos con imagen: no se cambia el default,
+  // se avisa — la decisión es del host).
+  const smallVisionCpu = (name === "tiny" || name === "small")
+    && capabilities?.vision?.value === "supported"
+    && cpuOnly;
+  if (smallVisionCpu) {
+    limits.attachmentImageMaxEdge = 1280;
+    notes.push("Vision image: cap the attached image edge at 1280 px (limits.attachmentImageMaxEdge derived) and prefer a low temperature; ≥2 MP degenerates small vision models on CPU.");
+  }
+
   // Do not set seed by default (caller may pass it explicitly).
   return {
     name,
     options,
-    limits: { timeoutMs, providerTimeoutMs: timeoutMs },
+    limits,
     notes,
     detected: { parameterSizeB: size, contextLength: ctxDetected ?? null },
   };
