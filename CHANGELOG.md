@@ -2,6 +2,45 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.12.0] — 2026-12-16
+
+Issue #16 (integrador): system prompt de referencia medido para modelos ≤2B.
+La matriz (36 ejecuciones, 6 escenarios × 3 prompts × 2 modelos) favoreció las
+instrucciones en inglés; el prompt completo y la cautela estadística están en
+`docs/SYSTEM_PROMPT.md`.
+
+### Added
+- `batteriesSystemPrompt(tools)` (exportada desde `tools/batteries.js` y
+  reexportada por `compose/batteries-runtime.js`): genera el prompt medido
+  desde las tools REALMENTE registradas — sin tools fantasma ("YOU HAVE TOOLS"
+  con una tool inexistente provoca tool-calls simulados). Sin tools se omiten
+  las secciones de tools y de búsqueda; las tools extra/renombradas se listan
+  de forma agregada por nombre.
+- `createBatteriesRuntime` y `createBatteriesAgent` llevan ese prompt por
+  defecto. El host lo reemplaza al construir (`system: "…"`) o lo desactiva
+  (`system: null`). `system` sigue fuera del `policyFingerprint` por defecto:
+  cambiar el prompt no resetea conversaciones.
+- `docs/SYSTEM_PROMPT.md`: prompt medido verbatim (C-en), matriz de resultados,
+  hallazgo del idioma y patrón de generación para hosts propios.
+
+### Fixed
+- `createAgent({ system })` se descartaba en silencio: el system del agent no
+  llegaba a sus sesiones (hay que pasarlo en cada `createSession`). Ahora es el
+  default de todas las sesiones del agent; `createSession({ system })` explícito
+  gana y el estado importado gana a todos.
+
+### Changed
+- **Todas las tools del kit se describen en inglés** (menú sin mezcla de
+  idiomas frente a instrucciones en inglés): `fetch_page` (descripción y
+  parámetros, la última en español) y el mensaje de error de SearXNG
+  (`format=json habilitado` → `format=json enabled`). Es texto que lee el
+  modelo: impacto conductual menor pero real, medido en la matriz del issue.
+  Las tools MCP llevan la descripción que declara su servidor.
+
+### Pruebas
+- 14 nuevas en `tests/issue16.test.js` (incluye barrido anti-español de las 7
+  tools de baterías); suite en verde (474).
+
 ## [1.11.0] — 2026-12-16
 
 Issue #15 (integrador): 5 piezas de transporte del turno que cada host

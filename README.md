@@ -274,6 +274,22 @@ de llamada cae mucho. Con ≤2B, baja también `limits.maxToolRounds` a 2: cada
 ronda re-procesa el prompt y un modelo que no encuentra lo que busca tiende a
 repetir la misma búsqueda hasta agotar el presupuesto.
 
+## System prompt de referencia para modelos pequeños (issue #16)
+
+Medido con una matriz real (6 escenarios × 3 prompts × 2 modelos): las
+**instrucciones en inglés** funcionan mejor con modelos ≤2B y no impiden
+responder en el idioma del usuario. El prompt medido completo, la matriz y la
+cautela estadística están en `docs/SYSTEM_PROMPT.md`.
+
+- Las fábricas de baterías (`createBatteriesRuntime`/`createBatteriesAgent`)
+  llevan ese prompt **por defecto**, generado desde las tools realmente
+  registradas (`batteriesSystemPrompt(tools)`: sin tools fantasma). El host lo
+  reemplaza al construir (`system: "…"`) o lo desactiva (`system: null`).
+- `createAgent({ system })` fija el prompt por defecto de todas sus sesiones
+  (antes se descartaba en silencio); `createSession({ system })` gana.
+- Todas las tools del kit se describen **en inglés** (menú sin mezcla de
+  idiomas); las tools MCP llevan la descripción de su servidor.
+
 ## Transporte del turno: reintentos, continuaciones y cambio de modelo (issue #15)
 
 Cinco mecánicas que todo host con modelos pequeños reimplementaba: reintento

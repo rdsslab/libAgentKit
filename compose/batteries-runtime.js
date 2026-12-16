@@ -11,7 +11,7 @@
  */
 
 import { createRuntime } from "../src/runtime/runtime.js";
-import { createBatteriesTools } from "../tools/batteries.js";
+import { createBatteriesTools, batteriesSystemPrompt } from "../tools/batteries.js";
 import { detectHostHints, suggestLimits } from "../src/providers/model-profile.js";
 
 /**
@@ -69,11 +69,16 @@ export function createBatteriesRuntime({
   const mergedExtra = [...(Array.isArray(extraTools) ? extraTools : []), ...(Array.isArray(extraToolsAlias) ? extraToolsAlias : [])];
   const tools = createBatteriesTools({ calculator, webSearch, fetchPage, createFile, runCommand, transcribeAudio, speak, extraTools: mergedExtra });
   const resolvedLimits = limits === "auto" ? autoLimitsFromProvider(provider) : limits;
+  // Issue #16: system prompt medido por defecto, generado desde las tools
+  // registradas. El `system` del host gana: si lo pasa (aunque sea null), se
+  // respeta tal cual y no se inyecta el default.
+  const hasHostSystem = "system" in runtimeOptions;
   return createRuntime({
     provider,
     tools,
     ...(resolvedLimits !== undefined ? { limits: resolvedLimits } : {}),
     ...runtimeOptions,
+    ...(hasHostSystem ? {} : { system: batteriesSystemPrompt(tools) }),
   });
 }
 
@@ -101,4 +106,4 @@ export async function createBatteriesRuntimeAsync(options = {}) {
  * vivir aquí: un host que importe desde este módulo encuentra todo el dominio,
  * hoy y en futuras reubicaciones.
  */
-export { createBatteriesTools, createBatteriesAgent } from "../tools/batteries.js";
+export { createBatteriesTools, createBatteriesAgent, batteriesSystemPrompt } from "../tools/batteries.js";

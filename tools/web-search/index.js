@@ -274,7 +274,8 @@ export async function searxngSearch({ baseUrl, query, maxResults = 5, language =
     throw new Error(`SearXNG answered a redirect (HTTP ${response.status}); point baseUrl at the final address`);
   }
   if (!response.ok) {
-    throw new Error(`SearXNG HTTP ${response.status} (¿format=json habilitado en settings.yml?)`);
+    // Issue #16: en inglés como el resto de los mensajes que leen las tools.
+    throw new Error(`SearXNG HTTP ${response.status} (is format=json enabled in settings.yml?)`);
   }
   const payload = await readBoundedJson(response, maxBytes);
   return {

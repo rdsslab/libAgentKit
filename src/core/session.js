@@ -33,11 +33,18 @@ import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
 
-export function createAgent({ provider, tools = [], limits = {}, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null } = {}) {
+export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null } = {}) {
   assertProvider(provider);
   return {
     createSession(options = {}) {
-      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context }, ...options });
+      // Issue #16: el `system` del agent es el DEFAULT de sus sesiones. Antes
+      // se descartaba en silencio (createAgent no lo destructuraba): un host
+      // que hiciera createAgent({ system }) recibía sesiones sin prompt y se
+      // enteraba por el comportamiento del modelo. El `system` explícito de
+      // createSession({ system }) sigue ganando; el estado importado gana a
+      // todos (lo aplica el constructor).
+      const withDefault = system != null && !("system" in options) ? { ...options, system } : options;
+      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context }, ...withDefault });
     },
   };
 }

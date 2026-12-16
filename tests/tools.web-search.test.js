@@ -173,7 +173,7 @@ test("searxng provider: maps {url,title,content} and requires the JSON format", 
   try {
     await assert.rejects(
       () => searxngSearch({ baseUrl: `http://127.0.0.1:${bad.address().port}`, query: "x" }),
-      /format=json habilitado/,
+      /format=json enabled/,
     );
   } finally {
     bad.close();
