@@ -62,6 +62,9 @@ export const DEFAULT_LIMITS = Object.freeze({
   // heurísticas de contenido (postura por defecto del kit); "warn" añade
   // RESPONSE_GARBLED cuando la señal es inequívoca.
   garbledText: "off",
+  // Issue #14: reintentos cuando el modelo escribe una tool como texto en vez
+  // de llamarla (TOOL_SIMULATED_IN_TEXT). 1 = comportamiento histórico.
+  toolSimulationRetries: 1,
 });
 
 const POSITIVE_INT_KEYS = [
@@ -87,14 +90,16 @@ const POSITIVE_INT_KEYS = [
   "minResponseTextChars",
   "maxAuditMessages",
   "recentMessageIdsMax",
+  "toolSimulationRetries",
 ];
 
 function assertPositiveIntOrNull(key, value) {
   if (value === null || value === undefined) return null;
   // providerRetries legitimately accepts 0 (disable retries, D-09).
   // minResponseTextChars accepts 0 to disable the RESPONSE_TOO_SHORT check.
+  // toolSimulationRetries accepts 0 to disable the simulation retry.
   const minimum =
-    key === "providerRetries" || key === "minResponseTextChars" ? 0 : 1;
+    key === "providerRetries" || key === "minResponseTextChars" || key === "toolSimulationRetries" ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
     // El mensaje decía «non-negative» para TODAS las claves mientras el mínimo
     // real era 1 en casi todas: a quien pasaba `maxHistoryMessages: 0` se le

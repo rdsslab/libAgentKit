@@ -2,6 +2,26 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.10.0] — 2026-12-16
+
+Issues #11-#14 (integración): controles por turno y señales de envelope.
+
+### Added
+- `limits.toolSimulationRetries` (default 1) para reintentos de `TOOL_SIMULATED_IN_TEXT` (#14.1); el warning incluye `attempts`.
+- `send({ timeoutMs })` override de presupuesto por turno, reenviado por runtime (#14.3).
+- `envelope.language` (`es|en|other|null`, best-effort) y `ENVELOPE_LANGUAGES` (#12).
+- `send({ searchIntent: "off"|"force"|"ask", searchIntentTool })` (opt-in) para detectar intención de búsqueda y forzar/sugerir la tool de consulta (#11).
+- `send({ tools: [...] })` subset de tools por turno + `registry.subset()` (preserva permisos) (#13.1).
+- `envelope.sources[].text` (acotado) y fallbacks `description`/`finalUrl` (#14.2).
+- `fetch_page` devuelve `title`/`description` (HTML/OG, metadatos genéricos) (#13).
+
+### Notes
+- `searchIntent` es heurístico y opt-in (default off); no pisa `requireTool` explícito.
+- No incluye transcripción de YouTube (solo metadatos) ni acortado automático de timeout por adjuntos.
+
+### Pruebas
+- 7 nuevas en `tests/issues11-14.test.js`; suite en verde (436).
+
 ## [1.9.0] — 2026-12-15
 
 Issue #10: el marcador `[sin respuesta...]` se commiteaba como texto assistant y modelos pequeños lo reproducían.

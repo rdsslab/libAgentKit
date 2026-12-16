@@ -50,6 +50,26 @@ export function createAgent({ provider, tools = [], limits = {}, clarification =
  * ejecución por `tool` + orden. Todo lo demás se registra como fuente mínima
  * ({ id, tool, callId, round }) para que el host no tenga que re-parsear.
  */
+function detectLanguage(text) {
+  const v = String(text ?? "").trim();
+  if (!v) return null;
+  if (/[¿¡]/.test(v) || /[áéíóúüñÁÉÍÓÚÜÑ]/.test(v)) return "es";
+  if (/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}|\p{Script=Cyrillic}|\p{Script=Arabic}|\p{Script=Devanagari}|\p{Script=Thai}/u.test(v)) return "other";
+  if (/[A-Za-z]/.test(v)) return "en";
+  return "other";
+}
+
+function detectSearchIntent(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return false;
+  const hasWeb = /\b(internet|web|online|en\s+l[ií]nea|google|noticias|news)\b/i.test(s);
+  const hasSearchVerb = /\b(busca|b[uú]scame|buscar|investiga|investigar|averigua|averiguar|consulta|consultar|googlea|googlear|search|look\s*up|lookup|find\s+out|check\s+online)\b/i.test(s);
+  const asksCurrent = /\b([uú]ltim[oa]s?|recientes?|hoy|actual(?:es)?|latest|current|recent|today|this\s+year|este\s+a[nñ]o)\b/i.test(s);
+  if (hasSearchVerb && (hasWeb || asksCurrent || /\b(busca|buscar|search|look\s*up|lookup)\b/i.test(s))) return true;
+  if (hasWeb && /\b(qui[eé]n|cu[aá]l|cu[aá]les|qu[eé]|dame|dime|mu[eé]strame|muestra|cu[aá]nto|when|who|what|which|show|tell|give)\b/i.test(s)) return true;
+  return false;
+}
+
 function buildTurnSources(executions = [], jsonBlocks = []) {
   const pending = jsonBlocks.slice();
   const sources = [];
@@ -70,16 +90,21 @@ function buildTurnSources(executions = [], jsonBlocks = []) {
     let emitted = false;
     for (const raw of rawResults) {
       if (!raw || typeof raw !== "object") continue;
-      const url = typeof raw.url === "string" ? raw.url : null;
+      const url = typeof raw.url === "string" ? raw.url : (typeof raw.finalUrl === "string" ? raw.finalUrl : null);
       const title = typeof raw.title === "string" ? raw.title : null;
-      const snippet = typeof raw.snippet === "string" ? raw.snippet : null;
-      if (!url && !title && !snippet) continue;
+      const snippet = typeof raw.snippet === "string" ? raw.snippet : (typeof raw.description === "string" ? raw.description : null);
+      // Issue #14/#13: texto extraído acotado (p. ej. fetch_page.text).
+      const extractedText = typeof raw.text === "string" && raw.text
+        ? (raw.text.length > 4000 ? raw.text.slice(0, 4000) + "…" : raw.text)
+        : null;
+      if (!url && !title && !snippet && !extractedText) continue;
       sources.push({
         ...base,
         id: `s${sources.length + 1}`,
         ...(url ? { url } : {}),
         ...(title ? { title } : {}),
         ...(snippet ? { snippet } : {}),
+        ...(extractedText ? { text: extractedText } : {}),
       });
       emitted = true;
     }
@@ -423,6 +448,31 @@ export class AgentSession {
     if (input.requireToolRounds != null && (!Number.isInteger(input.requireToolRounds) || input.requireToolRounds < 1)) {
       throw new AgentKitError("INPUT_INVALID", "requireToolRounds must be an integer >= 1");
     }
+    // Issue #11: detección opt-in de intención de búsqueda externa.
+    const searchIntent = input.searchIntent == null ? "off" : input.searchIntent;
+    if (searchIntent !== "off" && searchIntent !== "force" && searchIntent !== "ask") {
+      throw new AgentKitError("INPUT_INVALID", "searchIntent must be one of: off, force, ask");
+    }
+    const searchIntentTool = typeof input.searchIntentTool === "string" && input.searchIntentTool.length > 0
+      ? input.searchIntentTool
+      : "web_search";
+    let searchIntentDetected = false;
+    let searchIntentInjected = false;
+    // Issue #13: subset de tools por turno (ej. solo fetch_page cuando hay enlace).
+    let turnRegistry = this.#registry;
+    if (input.tools != null) {
+      if (!Array.isArray(input.tools) || input.tools.length === 0) {
+        throw new AgentKitError("INPUT_INVALID", "tools must be a non-empty array of tool names");
+      }
+      try { turnRegistry = this.#registry.subset(input.tools); }
+      catch (e) { throw new AgentKitError("INPUT_INVALID", e.message); }
+    }
+    if (searchIntent !== "off" && !requireTool && detectSearchIntent(text)) {
+      searchIntentDetected = turnRegistry.names().includes(searchIntentTool);
+      if (searchIntentDetected && searchIntent === "force") {
+        requireTool = searchIntentTool;
+      }
+    }
     if (input.quoted && !quoted) {
       earlyWarnings.push({ code: "QUOTED_UNRESOLVED", message: "quoted context was provided but could not be used" });
     }
@@ -450,6 +500,7 @@ export class AgentSession {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
       this.#history.push(this.#assistantMarkerEntry(envelope, "cuota"));
+      envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -458,6 +509,7 @@ export class AgentSession {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
       this.#history.push(this.#assistantMarkerEntry(envelope, "cuota"));
+      envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -608,17 +660,40 @@ export class AgentSession {
     };
     const messages = this.#buildProviderMessages({ userTurn });
 
+    // Issue #11: modo ask (nota suave, sin forzar menú).
+    if (searchIntent === "ask" && searchIntentDetected) {
+      messages.push({ role: "system", text: `The user is asking for current/external information. If appropriate, call the "${searchIntentTool}" tool before answering.` });
+      searchIntentInjected = true;
+    }
+
     // Combined signal: user cancel + turn timeout (single knob, H17 lesson).
-    const signals = [input.signal ?? null, AbortSignal.timeout(this.#limits.timeoutMs)].filter(Boolean);
+    // Issue #14: timeoutMs por turno (override acotado) para presupuestos del host.
+    let turnTimeoutMs = this.#limits.timeoutMs;
+    if (input.timeoutMs != null) {
+      if (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 1) {
+        throw new AgentKitError("INPUT_INVALID", "timeoutMs must be a positive integer");
+      }
+      turnTimeoutMs = input.timeoutMs;
+    }
+    const signals = [input.signal ?? null, AbortSignal.timeout(turnTimeoutMs)].filter(Boolean);
     const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
 
     const artifacts = [];
     const jsonBlocks = [];
-    const effectiveLimits = this.#effectiveLimitsForTurn();
+    let effectiveLimits = this.#effectiveLimitsForTurn();
+    if (input.timeoutMs != null) {
+      effectiveLimits = { ...effectiveLimits, artifacts: { ...(effectiveLimits.artifacts ?? {}) } };
+      if (turnTimeoutMs < (effectiveLimits.timeoutMs ?? turnTimeoutMs)) {
+        effectiveLimits.timeoutMs = turnTimeoutMs;
+      }
+      if (Number.isInteger(effectiveLimits.providerTimeoutMs) && effectiveLimits.providerTimeoutMs > turnTimeoutMs) {
+        effectiveLimits.providerTimeoutMs = turnTimeoutMs;
+      }
+    }
     let turn = await runToolLoop({
       provider: this.#providerOrAgent(),
       messages,
-      registry: this.#registry,
+      registry: turnRegistry,
       limits: effectiveLimits,
       signal,
       emit: this.#emit,
@@ -630,51 +705,58 @@ export class AgentSession {
       // key a per-scope cache when tool instances are shared across scopes).
       toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
       numCtx: this.#effectiveBudget()?.numCtx ?? null,
-      ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? 1 } : {}),
+      ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? (searchIntentDetected && searchIntent === "force" ? 2 : 1) } : {}),
     });
 
-    // Issue #6: el modelo escribió la tool como texto en vez de llamarla.
-    // Un solo reintento con aviso explícito; si reincide, se entrega con warning
-    // pero NO se commitea (evita propagación al historial/resumen).
+    // Issue #6/#14: el modelo escribió la tool como texto en vez de llamarla.
+    // Reintentos configurables (limits.toolSimulationRetries, default 1); si
+    // reincide, se entrega con warning pero NO se commitea (evita propagación).
     let simulatedToolCall = null;
     const detectSimulation = (t) => {
       if (!t || (t.outcome !== "response" && t.outcome !== "rounds_exhausted")) return [];
-      const hits = detectSimulatedToolCalls(t.text, this.#registry.names());
+      const hits = detectSimulatedToolCalls(t.text, turnRegistry.names());
       return hits.filter((h) => !t.toolExecutions.some((e) => e.tool === h.tool && e.ok));
     };
-    const firstSim = detectSimulation(turn);
-    if (firstSim.length > 0) {
-      const names = [...new Set(firstSim.map((h) => h.tool))];
-      turn.messages.push({
-        role: "system",
-        text: `Do not write tool calls as code or text. Call the tool "${names[0]}" using the tool-calling mechanism now.`,
-      });
-      const retryTurn = await runToolLoop({
-        provider: this.#providerOrAgent(),
-        messages: turn.messages,
-        registry: this.#registry,
-        limits: effectiveLimits,
-        signal,
-        emit: this.#emit,
-        artifactsOut: artifacts,
-        jsonOut: jsonBlocks,
-        session: { toolCalls: this.#toolCallsThisSession },
-        toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
-        numCtx: this.#effectiveBudget()?.numCtx ?? null,
-        ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? 1 } : {}),
-      });
-      // Conserva avisos del primer intento y marca el reintento.
-      retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
-      turn = retryTurn;
-      const secondSim = detectSimulation(turn);
-      simulatedToolCall = {
-        tools: names,
-        retried: true,
-        stillSimulated: secondSim.length > 0,
-      };
-      if (secondSim.length > 0) {
-        simulatedToolCall.tools = [...new Set([...names, ...secondSim.map((h) => h.tool)])];
+    const simRetries = Math.max(0, Math.min(5, Number(this.#limits.toolSimulationRetries ?? 1)));
+    let simHits = detectSimulation(turn);
+    if (simHits.length > 0 && simRetries > 0) {
+      const names = new Set(simHits.map((h) => h.tool));
+      let attempts = 0;
+      while (simHits.length > 0 && attempts < simRetries) {
+        attempts++;
+        const target = [...names][0];
+        turn.messages.push({
+          role: "system",
+          text: `Do not write tool calls as code or text. Call the tool "${target}" using the tool-calling mechanism now.`,
+        });
+        const retryTurn = await runToolLoop({
+          provider: this.#providerOrAgent(),
+          messages: turn.messages,
+          registry: turnRegistry,
+          limits: effectiveLimits,
+          signal,
+          emit: this.#emit,
+          artifactsOut: artifacts,
+          jsonOut: jsonBlocks,
+          session: { toolCalls: this.#toolCallsThisSession },
+          toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
+          numCtx: this.#effectiveBudget()?.numCtx ?? null,
+          ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? (searchIntentDetected && searchIntent === "force" ? 2 : 1) } : {}),
+        });
+        // Conserva avisos del intento previo y marca el reintento.
+        retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+        turn = retryTurn;
+        simHits = detectSimulation(turn);
+        for (const h of simHits) names.add(h.tool);
       }
+      simulatedToolCall = {
+        tools: [...names],
+        retried: true,
+        attempts,
+        stillSimulated: simHits.length > 0,
+      };
+    } else if (simHits.length > 0) {
+      simulatedToolCall = { tools: [...new Set(simHits.map((h) => h.tool))], retried: false, attempts: 0, stillSimulated: true };
     }
 
     // Assemble the envelope — built once, returned and committed (D-02).
@@ -707,6 +789,7 @@ export class AgentSession {
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#history.push(this.#assistantMarkerEntry(envelope, "error"));
+      envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -718,6 +801,7 @@ export class AgentSession {
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
       this.#history.push(this.#assistantMarkerEntry(envelope, "cancelada"));
+      envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -808,7 +892,7 @@ export class AgentSession {
         still
           ? `the model wrote tool call(s) as text instead of calling them (${tools.join(", ")}); response not committed`
           : `the model wrote tool call(s) as text instead of calling them (${tools.join(", ")}); retried once`,
-        { tools, retried: Boolean(simulatedToolCall.retried), stillSimulated: still, committed: !still },
+        { tools, retried: Boolean(simulatedToolCall.retried), stillSimulated: still, committed: !still, attempts: simulatedToolCall.attempts ?? 0 },
       );
       if (still) {
         simulatedRejected = true;
@@ -869,6 +953,9 @@ export class AgentSession {
         });
       }
     }
+    // Issue #12: idioma best-effort del turno.
+    const langSource = turn.outcome === "ask_user" ? (turn.askUser?.text ?? turn.text ?? "") : (turn.text ?? "");
+    envelope.language = detectLanguage(langSource || text || "");
     this.#finishTurn({ envelope, startedAt, committed: true });
     return envelope;
   }

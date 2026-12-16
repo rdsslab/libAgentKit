@@ -35,6 +35,8 @@ export const STATUS_REASON = Object.freeze({
   REQUIRE_TOOL_UNMET: "require_tool_unmet",
 });
 
+export const ENVELOPE_LANGUAGES = Object.freeze(["es", "en", "other"]);
+
 /** Fresh envelope skeleton (v2: scopeId + inReplyTo; v1 fields are gone). */
 export function createEnvelope({ status, scopeId, messageId, inReplyTo = null }) {
   if (!STATUSES.has(status)) throw new TypeError(`invalid status: ${status}`);
@@ -61,6 +63,8 @@ export function createEnvelope({ status, scopeId, messageId, inReplyTo = null })
     rejectReason: null,
     // K2: índice estable de fuentes del turno (derivado de tools/json).
     sources: [],
+    // Issue #12: idioma best-effort del turno (fallback cuando no hay señal).
+    language: null,
   };
 }
 

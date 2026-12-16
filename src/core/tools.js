@@ -199,7 +199,7 @@ export function createToolRegistry(tools = [], { allowed = null, rules = null, d
     return { effect: "deny", reason: `the host did not approve ${tool.name} on "${resource}"` };
   }
 
-  return {
+  const registry = {
     get(name) {
       return byName.get(name) ?? null;
     },
@@ -221,9 +221,35 @@ export function createToolRegistry(tools = [], { allowed = null, rules = null, d
         parameters: tool.parameters,
       }));
     },
+    // Issue #13: vista filtrada por turno (no bypass de permisos).
+    subset(names) {
+      const requested = Array.isArray(names) ? names : [];
+      const set = new Set();
+      for (const name of requested) {
+        if (typeof name !== "string" || name.length === 0) {
+          throw new TypeError("tools subset entries must be non-empty strings");
+        }
+        if (!byName.has(name)) throw new TypeError(`tools subset references unregistered tool: ${name}`);
+        set.add(name);
+      }
+      const filtered = [...byName.values()].filter((t) => set.has(t.name));
+      return {
+        get(name) { return set.has(name) ? byName.get(name) ?? null : null; },
+        has(name) { return set.has(name) && byName.has(name); },
+        isAuthorized(name) { return set.has(name) && (allowedSet === null || allowedSet.has(name)); },
+        decide(tool, args, ctx) {
+          if (!set.has(tool.name)) return Promise.resolve({ effect: "deny", reason: `tool "${tool.name}" is not in the selected tool subset` });
+          return decide(tool, args, ctx);
+        },
+        resourceOf,
+        names() { return filtered.map((t) => t.name); },
+        specs() { return filtered.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })); },
+        subset(n2) { return registry.subset(n2); },
+      };
+    },
   };
+  return registry;
 }
-
 /** Validate model-supplied arguments before execution. */
 export function validateToolArguments(tool, args, limits) {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {

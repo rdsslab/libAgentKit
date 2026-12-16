@@ -30,6 +30,34 @@ function stripTags(html) {
   return String(html ?? "").replace(/<[^>]+>/g, " ");
 }
 
+function decodeEntities(text) {
+  return String(text ?? "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => { const cp = Number(n); return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " "; })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => { const cp = parseInt(n, 16); return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " "; });
+}
+
+export function extractHtmlMeta(html) {
+  const s = String(html ?? "");
+  const pick = (re) => decodeEntities((s.match(re)?.[1] ?? "")).replace(/\s+/g, " ").trim();
+  const titleTag = pick(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const ogTitle = pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["'][^>]*>/i)
+    || pick(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["'][^>]*>/i);
+  const desc = pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["'][^>]*>/i)
+    || pick(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["'][^>]*>/i)
+    || pick(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["'][^>]*>/i)
+    || pick(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["'][^>]*>/i);
+  return {
+    title: (ogTitle || titleTag || "").slice(0, 300) || null,
+    description: desc.slice(0, 500) || null,
+  };
+}
+
 /** Minimal HTML → readable text (no external deps). */
 export function htmlToText(html) {
   let s = String(html ?? "");
@@ -263,6 +291,7 @@ export function createFetchPageTool({
 
       const contentType = String(fetched.contentType ?? "").toLowerCase();
       const isHtml = contentType.includes("html") || /<html|<!doctype/i.test(fetched.text.slice(0, 500));
+      const meta = isHtml ? extractHtmlMeta(fetched.text) : { title: null, description: null };
       const rawText = isHtml ? htmlToText(fetched.text) : String(fetched.text ?? "").trim();
       const focused = selectRelevantPassages(rawText, prompt, maxChars);
       const text = focused.text;
@@ -282,6 +311,8 @@ export function createFetchPageTool({
       const data = {
         url: rawUrl,
         finalUrl: fetched.finalUrl,
+        title: meta.title,
+        description: meta.description,
         contentType: fetched.contentType || null,
         bytes: Buffer.byteLength(fetched.text, "utf8"),
         chars: text.length,

@@ -394,6 +394,13 @@ export function createRuntime({
         // D-15/D-16: andamiaje efímero del host y validación pre-commit.
         hostPrefix: input.hostPrefix ?? undefined,
         confirm: input.confirm ?? undefined,
+        // Issue #14: presupuesto por turno.
+        timeoutMs: input.timeoutMs ?? undefined,
+        // Issue #11: detección opt-in de intención de búsqueda.
+        searchIntent: input.searchIntent ?? undefined,
+        searchIntentTool: input.searchIntentTool ?? undefined,
+        // Issue #13: subset de tools por turno.
+        tools: input.tools ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {
