@@ -2,6 +2,23 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.8.3] — 2026-12-15
+
+Issue #8: turnos cancelados/fallidos/rechazados dejaban la pregunta colgada.
+
+### Fixed
+- Los turnos que commiteaban el mensaje de usuario pero no un cierre del
+  asistente ahora cierran el par con el marcador `"[sin respuesta]"`:
+  `provider_error`, `cancelled` (timeout/abort), cuotas de sesión
+  (`SESSION_LIMIT_*`), respuesta rechazada por `confirm` y simulación de tool
+  persistente (#6). Así el modelo no ve una pregunta "colgada".
+- La respuesta rechazada/simulada sigue sin commitearse (solo se commitea el
+  marcador), preservando la garantía de no contaminar el historial.
+
+### Pruebas
+- 3 nuevas en `tests/issue8.test.js`; se ajustaron aserciones de issue5/issue6/
+  compaction para reflejar el cierre con marcador. Suite en verde (424).
+
 ## [1.8.2] — 2026-12-15
 
 Issue #7: turno vacío (sin texto) dejaba la pregunta "colgada" en el historial.

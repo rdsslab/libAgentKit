@@ -275,7 +275,8 @@ test("session 1e: confirm que rechaza no commitea la respuesta del asistente", a
   assert.ok(rejected.warnings.some((w) => w.code === "RESPONSE_REJECTED"));
 
   const state = session.exportState().session;
-  assert.equal(state.history.at(-1).role, "user"); // solo el usuario quedó commiteado
+  assert.equal(state.history.at(-1).role, "assistant"); // se cierra con marcador, no con la respuesta rechazada (issue #8)
+  assert.equal(state.history.at(-1).text, "[sin respuesta]");
   assert.ok(!state.history.some((e) => /falsa\.example/.test(e.text ?? "")));
 
   // El reintento no ve la respuesta rechazada en el contexto.
@@ -305,7 +306,10 @@ test("session 1e: confirm que lanza se trata como rechazo explícito, no como fa
   const warning = envelope.warnings.find((w) => w.code === "RESPONSE_REJECTED");
   assert.equal(warning.details.threw, true);
   assert.match(warning.message, /validador roto/);
-  assert.equal(session.exportState().session.history.at(-1).role, "user");
+  const history = session.exportState().session.history;
+  assert.equal(history.at(-1).role, "assistant");
+  assert.equal(history.at(-1).text, "[sin respuesta]");
+  assert.ok(!history.some((e) => e.role === "assistant" && e.text === "algo"), "la respuesta rechazada no se commitea");
 });
 
 test("compaction: empty drop caps an oversized existing summary", async () => {

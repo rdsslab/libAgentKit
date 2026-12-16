@@ -81,8 +81,11 @@ test("issue6: si el reintento también simula, se entrega con warning y NO se co
   // Se entrega el texto (para que el host decida) pero NO se commitea.
   assert.equal(result.content[0].text, simulated);
   const history = session.exportState().session.history;
-  assert.equal(history.some((m) => m.role === "assistant"), false, "no debe contaminar historial");
-  assert.equal(history.at(-1).role, "user");
+  const assistants = history.filter((m) => m.role === "assistant");
+  assert.equal(assistants.length, 1, "se cierra el par con marcador, sin contaminar con la simulación (issue #8)");
+  assert.equal(assistants[0].text, "[sin respuesta]");
+  assert.equal(history.some((m) => m.text === simulated), false, "la respuesta simulada no entra al historial");
+  assert.equal(history.at(-1).role, "assistant");
 });
 
 test("issue6: calculator simulada también se detecta", async () => {

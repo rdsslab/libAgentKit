@@ -41,7 +41,10 @@ test("issue5 K1: confirm que rechaza expone envelope.rejected y rejectReason", a
   assert.equal(result.rejectReason, "confirm_false");
   assert.ok(result.warnings.some((w) => w.code === "RESPONSE_REJECTED"));
   assert.equal(seen.status, "completed");
-  assert.equal(session.exportState().session.history.at(-1).role, "user", "no se commiteó la respuesta del asistente");
+  const history = session.exportState().session.history;
+  assert.equal(history.at(-1).role, "assistant", "se cierra el par con marcador (issue #8)");
+  assert.equal(history.at(-1).text, "[sin respuesta]");
+  assert.equal(history.some((m) => m.text === "respuesta"), false, "la respuesta rechazada no se commitea");
 });
 
 test("issue5 K1: confirm que lanza => rejectReason=confirm_threw", async () => {

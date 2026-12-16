@@ -389,6 +389,7 @@ export class AgentSession {
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
+      this.#history.push(this.#assistantMarkerEntry(envelope));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -396,6 +397,7 @@ export class AgentSession {
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
       this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
+      this.#history.push(this.#assistantMarkerEntry(envelope));
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -644,6 +646,7 @@ export class AgentSession {
         : STATUS_REASON.PROVIDER_ERROR;
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
+      this.#history.push(this.#assistantMarkerEntry(envelope));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -654,6 +657,7 @@ export class AgentSession {
       envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
       this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
+      this.#history.push(this.#assistantMarkerEntry(envelope));
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
     }
@@ -778,22 +782,21 @@ export class AgentSession {
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
     const userEntry = this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean });
     this.#history.push(userEntry);
-    if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED && !rejected && !simulatedRejected) {
+    if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED) {
       const rawAssistantText = turn.outcome === "ask_user" ? (turn.askUser?.text ?? "") : turn.text;
-      // Issue #7: un turno sin texto visible deja la pregunta "colgada" en el
-      // contexto (el modelo la ve sin respuesta y la contesta turnos después).
-      // Se commitea un marcador explícito para cerrar el par pregunta/respuesta.
-      const assistantText = (turn.outcome !== "ask_user" && rawAssistantText.trim().length === 0)
-        ? "[sin respuesta]"
-        : rawAssistantText;
-      const assistantEntry = {
+      const emptyText = rawAssistantText.trim().length === 0;
+      // Issue #7/#8: cerrar siempre el par. Si la respuesta se rechazó,
+      // simuló o quedó vacía, se commitea un marcador (nunca el texto malo,
+      // nunca "") para que el modelo no vea una pregunta "colgada".
+      const useMarker = rejected || simulatedRejected || (turn.outcome !== "ask_user" && emptyText);
+      const assistantText = useMarker ? "[sin respuesta]" : rawAssistantText;
+      this.#history.push({
         messageId: envelope.messageId,
         role: "assistant",
         text: assistantText,
         status: envelope.status, // committed value == returned value (D-02)
         at: new Date().toISOString(),
-      };
-      this.#history.push(assistantEntry);
+      });
     }
     this.#finishTurn({ envelope, startedAt, committed: true });
     return envelope;
@@ -1029,6 +1032,18 @@ export class AgentSession {
         };
       }),
       ...(q > 0 ? { q } : {}),
+      at: new Date().toISOString(),
+    };
+  }
+
+  // Issue #7/#8: cierra el par pregunta/respuesta cuando no hay respuesta útil
+  // commiteable, para que el modelo no vea una pregunta "colgada".
+  #assistantMarkerEntry(envelope, text = "[sin respuesta]") {
+    return {
+      messageId: envelope.messageId,
+      role: "assistant",
+      text,
+      status: envelope.status,
       at: new Date().toISOString(),
     };
   }
