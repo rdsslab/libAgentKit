@@ -296,3 +296,84 @@ Detalles del contrato (capacidad `kitCapabilities().switchModelLimitsRefit`):
 - Sin fábrica de límites propia, `suggestLimits({ parameterSizeB, host })` +
   `overrides` es el generador estándar; el perfil deriva timeouts alineados y,
   para tiny/small con visión en CPU, `attachmentImageMaxEdge: 1280`.
+
+## Router de intenciones en dos etapas ("doble llamada", issue #23)
+
+Los modelos pequeños no usan sus tools de forma fiable aunque el manifest las
+declare. El host puente midió un flujo de **dos etapas** y lo adoptó (bot
+v339): una pasada barata de clasificación (una palabra: `FILE|SEARCH|CALC|NONE`)
+con un provider APARTE, y el turno real con el forzado vía `requireTool`
+según la clasificación. El kit da ahora el mecanismo; el host elige y mide el
+modelo clasificador.
+
+```js
+const runtime = createRuntime({
+  provider: createOllamaProvider({ baseUrl, model: "lfm3-omni:2b" }), // producción
+  intentProvider: { provider: "ollama", baseUrl, model: "qwen3.5:4b",
+    options: { temperature: 0, num_predict: 16, num_ctx: 4096 },
+    // think: false — ver trampas abajo
+  },
+  tools: [webSearch, createFile, calculator],
+  // intentRouting: "auto" (default) | "on" | "off"
+});
+// Sin flags por turno: todos los send() rutean. Overrides:
+//   send({ intents: "auto" })  → fuerza la pasada este turno
+//   send({ intents: "off" })   → ni keywords ni clasificador este turno
+//   send({ intents: ["file"] }) → keywords del #23 (bypassan el clasificador)
+```
+
+### Contratos
+
+- **`intentProvider`**: instancia de provider O config (se resuelve como el
+  provider principal). Sin él no hay routing (comportamiento histórico). Se
+  inyecta una vez al construir (`createAgent`/`createRuntime`/fábricas de
+  baterías).
+- **`intentRouting`** (default `"auto"`): `"on"` clasifica siempre; `"off"`
+  nunca; `"auto"` omite la pasada cuando el provider de producción expone
+  `modelInfo().parameterSizeB > 3` (clases medium/large: los modelos grandes
+  manejan bien el menú y la pasada es costo evitable). Tiny/small/DESCONOCIDO
+  → rutear (default true). Se evalúa por turno: `switchModel` a un modelo
+  grande desactiva la pasada sin estado extra. **No** se usa la capability
+  `toolCalling`: el 2B medido la declara "supported" y falla igual — la señal
+  fiable es el tamaño.
+- **Mapeo**: `FILE→create_file`, `SEARCH→web_search`, `CALC→calculator`
+  (nombres known de batteries; tools renombradas del host no se fuerzan —
+  misma limitación documentada de `intents`). Si la tool mapeada no está
+  registrada, no hay forzado.
+- **Prompt y parseo son artefactos medidos** (apéndice reproducible del issue
+  #23): system v2 con énfasis en NONE + parseo por prefijo del primer token;
+  **todo fuera de esquema cae a NONE** (fallback seguro: sin forzado).
+- **Timeout acotado** (30 s, constante): protege el turno de un clasificador
+  colgado. La pasada lleva la señal del usuario (cancelación → turno
+  cancelado, sin warning).
+- **Fallo del clasificador** (provider caído/timeout): warning
+  `INTENT_CLASSIFY_FAILED { code }` y el turno sigue SIN forzado.
+- **Capacidad**: `kitCapabilities().intentsClassifier`.
+
+### Criterio de adopción (medición del host, reproducible en el issue #23)
+
+Un router se adopta solo si: **falsos positivos sobre NONE = 0** (o ≤1%) **y
+recall de FILE ≥ 8/9**. Medido (30 mensajes reales con typos, temperatura 0):
+`qwen3.5:4b` + prompt v2 = 97%, 0/13 FP (adoptado); el modelo de producción
+2b como router = 77%, 4/13 FP (RECHAZADO — forzar `create_file` en "Y de
+Quito?" es peor que no forzar). **La métrica de seguridad de un router es la
+tasa de falsos positivos sobre mensajes NONE, no la exactitud global**: forzar
+una tool en un saludo es una regresión; no forzar cuando tocaba, solo una
+oportunidad perdida.
+
+### Trampas medidas (ahorrar debugging)
+
+1. **`think` es top-level en la API de Ollama**, no dentro de `options` (el
+   provider del kit ya lo trata como root field: `keep_alive`/`format`/`think`).
+   Con `num_predict` corto, los híbridos con razonamiento (familia qwen3.5)
+   gastan el presupuesto en thinking y devuelven `content` vacío: la medición
+   parecería "todo NONE".
+2. **`num_predict: 8` es demasiado corto** incluso sin thinking; 16 deja sitio
+   para la palabra y nada más.
+3. **Carga fría**: 4B en CPU ≈ 23-25 s la primera carga (> timeout de 30 s
+   marcado por carga). Usar `keep_alive` en el provider clasificador para
+   mantenerlo caliente; con `keep_alive: "0"` cada pasada paga la recarga.
+4. **Latencia por turno**: la pasada mide 0,6-1,2 s (0.8b), 1,3-1,8 s (2b-q8)
+   y 3-5 s (4b) en caliente. Es costo real por turno en CPU — el modo "auto"
+   la omite para modelos grandes; desactivadla (`"off"`) si vuestro modelo
+   maneja bien el menú.

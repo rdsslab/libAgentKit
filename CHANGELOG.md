@@ -2,6 +2,62 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.18.0] — 2026-12-17
+
+Issue #23 (ampliación del integrador): router de intenciones en dos etapas
+("doble llamada") — la pasada de clasificación que el host puente adoptó y
+midió (bot v339: 97% y 0/13 falsos positivos sobre NONE con clasificador 4b +
+prompt v2) entra al kit como mecanismo opt-in. El host elige y mide el modelo
+clasificador; el kit posee el prompt/parseo medidos y el forzado.
+
+### Added
+- `intentProvider` (createAgent/createRuntime/fábricas de baterías; instancia
+  de provider O config —se resuelve como el provider principal—): al
+  inyectarlo, el routing activa en TODOS los turnos sin flags por turno
+  ("default true" al inyectar). Sin él, comportamiento histórico.
+- `intentRouting: "auto" | "on" | "off"` (default `"auto"`): "auto" omite la
+  pasada cuando el provider de producción expone
+  `modelInfo().parameterSizeB > 3` (los modelos grandes manejan bien el menú;
+  tiny/small/desconocido → rutear). Se evalúa POR TURNO: `switchModel` a un
+  modelo grande desactiva la pasada sin estado extra. No se usa la capability
+  `toolCalling` (el 2B medido la declara "supported" y falla igual).
+- Pasada 1 con artefactos medidos del issue #23: prompt v2 (énfasis en NONE)
+  + parseo por prefijo del primer token + **todo fuera de esquema → NONE**
+  (fallback seguro: sin forzado). Timeout acotado (30 s, constante) y señal
+  del usuario (cancelación silenciosa). Mapeo FILE→create_file,
+  SEARCH→web_search, CALC→calculator (nombres known de batteries; si la tool
+  no está registrada, no hay forzado).
+- `send({ intents })` ampliado: `"auto"` (fuerza la pasada este turno, manda
+  sobre la omisión por tamaño) y `"off"` (ni keywords ni clasificador este
+  turno). Los arrays de keywords siguen bypassando el clasificador.
+- `detectCalcIntent` + `"calc"` en `INTENT_TOOLS` (keywords es/en:
+  "calculadora" o expresión aritmética; los rangos de años "1990-2000" no son
+  aritmética).
+- Warning `INTENT_CLASSIFY_FAILED { code }`: el clasificador falló (provider
+  caído/timeout) — el turno sigue SIN forzado.
+- Capacidad `kitCapabilities().intentsClassifier`.
+- `docs/ADAPTADORES.md`: sección «Router de intenciones en dos etapas» con
+  contratos, criterio de adopción medido (FP sobre NONE = 0 y recall FILE ≥
+  8/9 — la métrica de seguridad es el FP sobre NONE, no la exactitud global)
+  y las trampas medidas (`think` top-level en Ollama, `num_predict: 8`
+  insuficiente, carga fría 23-25 s vs `keep_alive`, latencias por modelo).
+
+### Notes
+- El prompt/parseo de clasificación son artefactos MEDIDOS (apéndice
+  reproducible del issue #23): cambiarlos a la ligera invalida la medición.
+- La calidad del router depende del modelo clasificador del host: el kit da
+  mecanismo + prompt medido + criterio de adopción documentado, no una
+  garantía FP=0 en modelos ajenos (la decisión de adopción es del host, con
+  su harness).
+- Las opciones A/B del comentario de ampliación (`simulatedCalls: 'execute'`,
+  `tool_choice` en openai-compat) son propuestas distintas y quedan pendientes.
+
+### Pruebas
+- 18 nuevas en `tests/intent-router.test.js` (routing por tamaño, modos
+  on/off/auto, overrides por turno, mapeos, fallback seguro ante fallo y
+  salida fuera de esquema, keywords bypass, re-evaluación con switchModel,
+  runtime, capacidades); suite en verde (565).
+
 ## [1.17.0] — 2026-12-17
 
 Issue #23: detección automática de uso de herramientas. El fallo medido: un

@@ -34,8 +34,14 @@ import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
 
-export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null } = {}) {
+export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentRouting = "auto" } = {}) {
   assertProvider(provider);
+  if (!["auto", "on", "off"].includes(intentRouting)) {
+    throw new TypeError('intentRouting must be "auto", "on" or "off"');
+  }
+  // Issue #23 (router): el provider clasificador admite instancia O config
+  // ({ provider: "ollama", model, ... }) — se resuelve una vez, aquí.
+  const resolvedIntentProvider = intentProvider != null ? resolveProviderInstance(intentProvider) : null;
   return {
     createSession(options = {}) {
       // Issue #16: el `system` del agent es el DEFAULT de sus sesiones. Antes
@@ -45,7 +51,7 @@ export function createAgent({ provider, tools = [], limits = {}, system = null, 
       // createSession({ system }) sigue ganando; el estado importado gana a
       // todos (lo aplica el constructor).
       const withDefault = system != null && !("system" in options) ? { ...options, system } : options;
-      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer }, ...withDefault });
+      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentRouting }, ...withDefault });
     },
   };
 }
@@ -211,6 +217,99 @@ function detectFileIntent(text) {
   if (hasCreateVerb && /\b(json|csv|txt|documento|file|document)\b/i.test(s)) return true;
   if (/\b(create|save|write|export|generate|make)\s+(a\s+|an\s+|the\s+|my\s+|new\s+)?(file|document|json|csv|txt)\b/i.test(s)) return true;
   return false;
+}
+
+/**
+ * Issue #23 (router): intención aritmética para send({ intents: ["calc"] }).
+ * "calculadora/calculator" o una expresión aritmética; los rangos de años
+ * ("1990-2000") no son aritmética.
+ */
+function detectCalcIntent(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return false;
+  if (/\b(calculadora|calculator)\b/i.test(s)) return true;
+  if (/\b(?:19|20)\d{2}\s*[-–—]\s*(?:19|20)\d{2}\b/.test(s)) return false;
+  return /\d+\s*[+\-*/^×÷]\s*\d+/.test(s);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #23 (router en dos etapas / "doble llamada"): pasada de clasificación
+// de intención con un provider SEPARADO (el host lo inyecta: el modelo
+// clasificador se elige y se mide en el host — criterio adoptado: 0 falsos
+// positivos sobre NONE y recall FILE ≥ 8/9, ver docs/ADAPTADORES.md).
+//
+// La pasada es barata y medida: system v2 (énfasis en NONE) + mensaje del
+// usuario, UNA palabra de salida (FILE|SEARCH|CALC|NONE), parseo por prefijo
+// del primer token y TODO fuera de esquema cae a NONE (fallback seguro: sin
+// forzado — forzar una tool en un saludo es peor que no forzar).
+// ---------------------------------------------------------------------------
+
+/** Prompt v2 medido (apéndice reproducible del issue #23). No cambiar a la ligera. */
+const INTENT_CLASSIFY_PROMPT =
+  "Elige la herramienta para el mensaje del usuario. Responde SOLO con una palabra en mayusculas: " +
+  "FILE (el usuario pide crear/guardar/exportar un ARCHIVO), SEARCH (el usuario pide buscar informacion actual o en internet), " +
+  "CALC (aritmética), NONE (no pide ninguna herramienta: saludos, preguntas, quejas, peticiones de explicacion o codigo en el chat). " +
+  "Si dudas, responde NONE.";
+
+/**
+ * Timeout acotado de la pasada (constante, no knob): protege el turno de un
+ * clasificador colgado pase lo que pase con el timeout del provider. Medido
+ * en CPU: 0,6-5 s en caliente; la carga fría (23-25 s en 4B) se evita con
+ * keep_alive en el provider clasificador (documentado en ADAPTADORES).
+ */
+const INTENT_CLASSIFY_TIMEOUT_MS = 30_000;
+
+/** Parseo medido: prefijo del primer token; fuera de esquema → NONE. */
+function parseIntentLabel(text) {
+  const token = String(text ?? "").toLowerCase().trim().split(/[\s.,;:!?]/)[0];
+  if (token.startsWith("file")) return "FILE";
+  if (token.startsWith("search")) return "SEARCH";
+  if (token.startsWith("calc")) return "CALC";
+  if (token.startsWith("none")) return "NONE";
+  return "NONE";
+}
+
+/**
+ * Pasada 1 del router. Nunca lanza: el fallo se devuelve como
+ * { failed: true, code } y el turno sigue SIN forzado (fallback seguro).
+ * La señal del usuario aborta la pasada (cancelación silenciosa: el turno
+ * se cancela solo en su propia señal).
+ */
+async function classifyIntentText({ intentProvider, text, signal }) {
+  if (signal?.aborted) return { intent: null, failed: false };
+  try {
+    const response = await intentProvider.chat({
+      messages: [
+        { role: "system", text: INTENT_CLASSIFY_PROMPT },
+        { role: "user", text },
+      ],
+      tools: [],
+      signal,
+      timeoutMs: INTENT_CLASSIFY_TIMEOUT_MS,
+    });
+    return { intent: parseIntentLabel(response?.text ?? ""), failed: false };
+  } catch (error) {
+    const code = error instanceof AgentKitError ? error.code : "ERROR";
+    return { intent: null, failed: true, code };
+  }
+}
+
+/**
+ * ¿El modelo de producción necesita la pasada de clasificación? Los modelos
+ * grandes (>3B = clases medium/large del kit) manejen bien el menú de tools:
+ * la pasada es costo evitable. Desconocido → rutear (default true). Se
+ * evalúa POR TURNO: se adapta a switchModel sin estado extra. NO se usa la
+ * capability toolCalling: el 2B medido la declara "supported" y falla igual
+ * (issue #23) — la señal fiable es el tamaño.
+ */
+function modelNeedsRouting(provider) {
+  try {
+    const info = typeof provider?.modelInfo === "function" ? provider.modelInfo() : null;
+    const sizeB = info?.parameterSizeB;
+    return !(typeof sizeB === "number" && Number.isFinite(sizeB) && sizeB > 3);
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -615,7 +714,7 @@ function formatQuotedForModel(quoted) {
 }
 
 export class AgentSession {
-  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null, attachmentImageResizer = null } = {}) {
+  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null, attachmentImageResizer = null, intentProvider = null, intentRouting = undefined } = {}) {
     if (state && history) {
       throw new AgentKitError("STATE_AND_HISTORY", "provide either `state` or `history`, not both (D-10)");
     }
@@ -634,6 +733,17 @@ export class AgentSession {
     this.#attachmentImageResizer = attachmentImageResizer ?? agent.attachmentImageResizer ?? null;
     if (this.#attachmentImageResizer != null && typeof this.#attachmentImageResizer !== "function") {
       throw new TypeError("attachmentImageResizer must be a function");
+    }
+    // Issue #23 (router en dos etapas): provider clasificador de intención y
+    // modo de routing. createAgent resuelve la config a instancia; aquí se
+    // valida la forma (construcción directa de AgentSession).
+    this.#intentProvider = intentProvider ?? agent?.intentProvider ?? null;
+    if (this.#intentProvider != null && typeof this.#intentProvider.chat !== "function") {
+      throw new TypeError("intentProvider must be a provider instance (chat)");
+    }
+    this.#intentRouting = intentRouting ?? agent?.intentRouting ?? "auto";
+    if (!["auto", "on", "off"].includes(this.#intentRouting)) {
+      throw new TypeError('intentRouting must be "auto", "on" or "off"');
     }
     // La identidad viaja en todos los eventos: scopeId (a qué chat pertenece),
     // sessionId y el messageId del turno en curso (se lee al emitir, no al
@@ -700,6 +810,8 @@ export class AgentSession {
   #provider;
   #summarizer;
   #attachmentImageResizer;
+  #intentProvider;
+  #intentRouting;
   #inFlight = false;
   #capabilitiesRefreshed = false;
   #turnsThisSession = 0;
@@ -839,18 +951,34 @@ export class AgentSession {
     // FORZAR queda acotada como en searchIntent:"force" (menú filtrado + nudge
     // + requireToolRounds). searchIntent sigue siendo la palanca explícita de
     // búsqueda y manda sobre intents:["search"].
-    const INTENT_TOOLS = Object.freeze({ file: "create_file", search: "web_search" });
+    const INTENT_TOOLS = Object.freeze({ file: "create_file", search: "web_search", calc: "calculator" });
     let intentsRequested = null;
+    let intentsOff = false;
+    let intentsClassify = false;
     if (input.intents != null) {
-      if (!Array.isArray(input.intents) || input.intents.length === 0) {
-        throw new AgentKitError("INPUT_INVALID", "intents must be a non-empty array of: file, search");
-      }
-      for (const name of input.intents) {
-        if (typeof name !== "string" || !(name in INTENT_TOOLS)) {
-          throw new AgentKitError("INPUT_INVALID", `intents entries must be one of: ${Object.keys(INTENT_TOOLS).join(", ")}`);
+      if (input.intents === "off") {
+        // Ni keywords ni clasificador este turno (el host lo gestiona).
+        intentsOff = true;
+      } else if (input.intents === "auto") {
+        // Issue #23 (router): fuerza la pasada de clasificación ESTE turno,
+        // incluso si el modo "auto" la omitiría por tamaño de modelo.
+        if (!this.#intentProvider) {
+          throw new AgentKitError("INPUT_INVALID", "intents 'auto' requires an intentProvider (createAgent/createRuntime)");
         }
+        if (this.#intentRouting === "off") {
+          throw new AgentKitError("INPUT_INVALID", "intents 'auto' but intentRouting is 'off'");
+        }
+        intentsClassify = true;
+      } else if (Array.isArray(input.intents) && input.intents.length > 0) {
+        for (const name of input.intents) {
+          if (typeof name !== "string" || !(name in INTENT_TOOLS)) {
+            throw new AgentKitError("INPUT_INVALID", `intents entries must be one of: ${Object.keys(INTENT_TOOLS).join(", ")}`);
+          }
+        }
+        intentsRequested = [...new Set(input.intents)];
+      } else {
+        throw new AgentKitError("INPUT_INVALID", "intents must be a non-empty array (file, search, calc), 'auto', or 'off'");
       }
-      intentsRequested = [...new Set(input.intents)];
     }
     const searchIntentTool = typeof input.searchIntentTool === "string" && input.searchIntentTool.length > 0
       ? input.searchIntentTool
@@ -879,13 +1007,52 @@ export class AgentSession {
     if (intentsRequested && !requireTool) {
       for (const name of intentsRequested) {
         if (name === "search" && (searchIntent === "force" || searchIntent === "ask")) continue;
-        const detected = name === "file" ? detectFileIntent(text) : detectSearchIntent(text);
+        const detected = name === "file" ? detectFileIntent(text)
+          : name === "search" ? detectSearchIntent(text)
+          : detectCalcIntent(text);
         if (!detected) continue;
         const tool = INTENT_TOOLS[name];
         if (!turnRegistry.names().includes(tool)) continue;
         requireTool = tool;
         intentForced = name;
         break;
+      }
+    }
+    // Issue #23 (router en dos etapas): pasada de clasificación (pasada 1).
+    // Se ejecuta por defecto en TODOS los turnos cuando hay intentProvider
+    // ("default true" al inyectar): el modo manda ("on" siempre, "off" nunca,
+    // "auto" omite la pasada para modelos grandes >3B que manejen bien el
+    // menú). Se salta con keywords explícitas (intents: [...]) o con
+    // intents:"off" — el host explícito manda — y nunca pisa un requireTool
+    // ya fijado. El resultado (pasada 2) es el forzado vía el mecanismo
+    // requireTool existente: menú filtrado + nudge + requireToolRounds.
+    if (this.#intentProvider && !requireTool && !intentForced && !intentsOff && !intentsRequested) {
+      const routeThisSend = intentsClassify
+        || this.#intentRouting === "on"
+        || (this.#intentRouting === "auto" && modelNeedsRouting(this.#providerOrAgent()));
+      if (routeThisSend && String(text ?? "").trim().length > 0) {
+        const classification = await classifyIntentText({
+          intentProvider: this.#intentProvider,
+          text,
+          signal: input.signal ?? null,
+        });
+        if (classification.failed) {
+          // El fallback seguro medido es NONE: el turno sigue SIN forzado.
+          // La cancelación del usuario no avisa (el turno se cancela solo).
+          if (!input.signal?.aborted) {
+            earlyWarnings.push({
+              code: "INTENT_CLASSIFY_FAILED",
+              message: `intent classification failed (${classification.code ?? "error"}); proceeding without forced tool`,
+              details: { code: classification.code ?? "error" },
+            });
+          }
+        } else if (classification.intent && classification.intent !== "NONE") {
+          const tool = INTENT_TOOLS[classification.intent.toLowerCase()];
+          if (tool && turnRegistry.names().includes(tool)) {
+            requireTool = tool;
+            intentForced = `classify:${classification.intent.toLowerCase()}`;
+          }
+        }
       }
     }
     if (input.quoted && !quoted) {

@@ -45,7 +45,8 @@ export const KIT_CAPABILITIES = Object.freeze({
   switchModelLimitsRefit: true, // #22: switchModel(..., { limits }) re-ajusta el presupuesto del scope
   claimSignal: true,            // #23: ACTION_CLAIM_UNBACKED (claims de tool sin respaldo)
   claimRetries: true,           // #23: limits.claimRetries + CLAIM_RETRIED
-  intentsAutoForce: true,       // #23: send({ intents: ["file"|"search"] })
+  intentsAutoForce: true,       // #23: send({ intents: ["file"|"search"|"calc"] })
+  intentsClassifier: true,      // #23 router: intentProvider + intentRouting (doble llamada opcional)
   finalAnswerWithoutTools: true, // K9: llamada final sin tools al agotar maxToolRounds
   toolSimulationRetries: true,  // #6/#14: reintentos de TOOL_SIMULATED_IN_TEXT
   minResponseTextChars: true,   // RESPONSE_TOO_SHORT

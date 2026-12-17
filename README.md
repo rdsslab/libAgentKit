@@ -276,10 +276,23 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   claims y en duda el kit calla. Requiere `actionClaims:"warn"` (invariante:
   `claimRetries` sin detección lanza `TypeError` — config fantasma, lección H17).
 - **Intenciones genéricas → tool (issue #23)**: `send({ intents: ["file",
-  "search"] })` fuerza `create_file`/`web_search` cuando el texto del usuario
-  delata la intención (keywords acotadas es/en; precedente: `searchIntent`).
-  El host no necesita regex de producto para intenciones genéricas; el force
-  queda acotado como `requireTool` (menú filtrado + nudge + `requireToolRounds`).
+  "search", "calc"] })` fuerza `create_file`/`web_search`/`calculator` cuando
+  el texto del usuario delata la intención (keywords acotadas es/en;
+  precedente: `searchIntent`). El host no necesita regex de producto para
+  intenciones genéricas; el force queda acotado como `requireTool` (menú
+  filtrado + nudge + `requireToolRounds`).
+- **Router en dos etapas (issue #23, "doble llamada")**: `intentProvider`
+  (provider clasificador inyectado, instancia o config) activa el routing en
+  TODOS los turnos sin flags: una pasada barata de una palabra
+  (`FILE|SEARCH|CALC|NONE`, prompt y parseo medidos; fuera de esquema → NONE)
+  y el turno real con el forzado correspondiente. `intentRouting: "auto"`
+  (default) omite la pasada para modelos grandes (`modelInfo().parameterSizeB
+  > 3`; se re-evalúa por turno, se adapta a `switchModel`); `"on"`/`"off"`
+  fuerzan/desactivan. Por turno: `intents: "auto"` (fuerza la pasada) /
+  `"off"` (nada). Fallo del clasificador → `INTENT_CLASSIFY_FAILED` y el
+  turno sigue sin forzado (fallback seguro medido). Criterio de adopción,
+  trampas (`think` top-level, `num_predict`, carga fría) y métrica de
+  seguridad (FP sobre NONE): `docs/ADAPTADORES.md`.
 - `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los
   nombres de tools del `policyFingerprint`: recortar o ampliar el juego ya no
   provoca `SESSION_RESET`. Sigue contando el proveedor/modelo y

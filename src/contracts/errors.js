@@ -142,6 +142,10 @@ export const WARNING_CODES = Object.freeze([
   // Issue #23: limits.claimRetries pidió reintentar el claim sin respaldo con
   // consigna neutra del kit. Details: { attempts, recovered, failedWith? }.
   "CLAIM_RETRIED",
+  // Issue #23 (router en dos etapas): la pasada de clasificación de intención
+  // falló (provider caído/timeout/error) — el turno sigue SIN forzado (el
+  // fallback seguro medido es NONE). Details: { code }.
+  "INTENT_CLASSIFY_FAILED",
 ]);
 
 export class AgentKitError extends Error {
