@@ -2,6 +2,46 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.14.0] — 2026-12-16
+
+Issue #19 (evidencia 2026-12-16/17, `lfm3-omni:2b` en CPU): el idioma pedido
+se pierde en respuestas largas — una síntesis de búsqueda con 15 fuentes salió
+en inglés a pesar del prompt medido y del retry del host con `hostPrefix`.
+
+### Added
+- `send({ language: "es"|"en" })` (runtime lo reenvía): knob de idioma por
+  turno, opt-in. Inyecta una **nota de sistema del turno** al final de los
+  mensajes (posición más fuerte para modelos pequeños; sobrevive a los
+  reintentos de recuperación porque comparte `messages`). El host no podía
+  hacer esto por su cuenta: `send()` no aceptaba `system` y `hostPrefix`
+  compete mal con contextos largos (fuentes EN + historial).
+- Warning `LANGUAGE_DEVIATION { requested, detected }`: la respuesta final se
+  aparta del idioma pedido con **evidencia decidida** (recuento conservador de
+  function words, misma postura "forma, no contenido" que `garbledText`).
+  `detected` se deriva de la misma evidencia (no del heurístico de acentos).
+  El kit no cambia el `status`: la decisión de reintentar es del host.
+- `docs/SYSTEM_PROMPT.md`: sección «El idioma necesita repetición por turno en
+  modelos tiny/small» (la alternativa menor que pedía el issue + el knob).
+- `kitCapabilities()` añade `perTurnLanguage`.
+
+### Notes
+- **En duda el kit calla**: cualquier marca del idioma pedido gana (una síntesis
+  ES que cita fuentes EN no se marca); el español sin tildes se reconoce por
+  function words, no por acentos; texto ambiguo → sin señal. Un falso positivo
+  haría reintentar respuestas que estaban bien.
+- Solo `"es"`/`"en"`: son los dos idiomas con señal verificable conservadora
+  (pedir otro idioma daría nota pero nunca señal — un knob que avisa la mitad
+  de las veces es peor que uno acotado).
+- El kit **no** traduce respuestas (eso es contenido, no transporte) y no toca
+  el prompt medido del issue #16: `language` es refuerzo por turno, no
+  reemplazo.
+
+### Pruebas
+- 10 nuevas en `tests/issue19.test.js` (inyección de la nota, desvío EN→es,
+  síntesis con citas EN sin falso positivo, español sin tildes, ambiguo calla,
+  validación, supervivencia a `emptyRetries`, passthrough del runtime);
+  suite en verde (505).
+
 ## [1.13.0] — 2026-12-16
 
 Issues #17/#18 (evidencia 2026-12-16, `lfm3-omni:2b` en CPU): adjuntos de

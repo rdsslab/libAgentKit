@@ -37,6 +37,7 @@ export const KIT_CAPABILITIES = Object.freeze({
   attachmentImageMaxEdge: true, // #17: tope de resolución de adjuntos (+ hook attachmentImageResizer)
   repeatAbortSignal: true,      // #17: statusReason "repeat_abort" (PROVIDER_REPEAT_ABORT)
   stuckRepeatSignal: true,      // #18: RESPONSE_STUCK_REPEAT (respuesta idéntica a la anterior)
+  perTurnLanguage: true,        // #19: send({ language }) + nota de sistema + LANGUAGE_DEVIATION
   finalAnswerWithoutTools: true, // K9: llamada final sin tools al agotar maxToolRounds
   toolSimulationRetries: true,  // #6/#14: reintentos de TOOL_SIMULATED_IN_TEXT
   minResponseTextChars: true,   // RESPONSE_TOO_SHORT

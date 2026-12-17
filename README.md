@@ -289,6 +289,13 @@ cautela estadística están en `docs/SYSTEM_PROMPT.md`.
   (antes se descartaba en silencio); `createSession({ system })` gana.
 - Todas las tools del kit se describen **en inglés** (menú sin mezcla de
   idiomas); las tools MCP llevan la descripción de su servidor.
+- **Idioma por turno (issue #19)**: en modelos tiny/small la instrucción de
+  idioma se pierde en respuestas largas (fuentes EN + historial). `send({
+  language: "es"|"en" })` inyecta la nota de idioma en el turno y, si la
+  respuesta final se aparta con evidencia decidida, trae el warning
+  `LANGUAGE_DEVIATION { requested, detected }` para que el host reintente con
+  la señal del kit. Detector conservador: en duda calla (citas EN dentro de
+  una síntesis ES no se marcan). Detalles en `docs/SYSTEM_PROMPT.md`.
 
 ## Imágenes grandes, aborts y respuestas atrapadas (issues #17/#18)
 

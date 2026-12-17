@@ -50,6 +50,46 @@ Por eso **todas las tools del kit se describen en inglés** (desde 1.12.0; la
 frente a instrucciones en inglés. Las tools MCP llevan la descripción que
 declara su servidor (fuera del control del kit).
 
+### El idioma necesita repetición por turno en modelos tiny/small (issue #19)
+
+Medido en la ronda 2026-12-16/17 (`lfm3-omni:2b`, CPU): la sección LANGUAGE del
+prompt **no basta para respuestas largas**. Una síntesis de búsqueda con 15
+fuentes salió en inglés *a pesar de* la instrucción y de un retry del host con
+consigna en `hostPrefix` — con respuestas cortas el retry sí funciona. Para un
+modelo pequeño la instrucción de idioma compite con el contexto dominante
+(fuentes en inglés + historial) y la pierde.
+
+El kit da dos palancas por turno (opt-in, `send({ language })`; el runtime las
+reenvía):
+
+```js
+const r = await session.send({
+  messageId: "m-1",
+  text: "resume la búsqueda",
+  language: "es",   // "es" | "en"
+});
+// r.warnings puede traer LANGUAGE_DEVIATION { requested, detected }
+```
+
+- **Nota de sistema del turno**: el kit inyecta la instrucción de idioma al
+  final de los mensajes del turno (junto a la generación, la posición más
+  fuerte para modelos pequeños) y sobrevive a los reintentos de recuperación.
+  El host no podía hacer esto por su cuenta: `send()` no acepta `system` y
+  `hostPrefix` es andamiaje efímero que compite mal con contextos largos.
+- **Señal de desvío**: si la respuesta final se aparta del idioma pedido con
+  evidencia decidida (recuento conservador de function words, misma postura
+  "forma, no contenido" que `garbledText`), el envelope trae
+  `LANGUAGE_DEVIATION { requested, detected }`. El host decide si reintentar —
+  con la señal del kit, no con su propia heurística de marcadores. **En duda el
+  kit calla**: un falso positivo haría reintentar respuestas que estaban bien
+  (una síntesis en español que cita fuentes en inglés NO se marca: cualquier
+  marca del idioma pedido gana; el español sin tildes se reconoce por function
+  words, no por acentos).
+
+Lo que el kit **no** hace: traducir la respuesta (eso es contenido, no
+transporte) ni tocar el prompt medido de arriba — `language` es un knob de
+refuerzo por turno, no un reemplazo.
+
 ## Qué trae el kit (1.12.0)
 
 El prompt **no** es el default del núcleo (el `system` es política del host y

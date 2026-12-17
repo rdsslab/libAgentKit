@@ -67,6 +67,77 @@ function detectLanguage(text) {
   return "other";
 }
 
+// Issue #19: function words por idioma para la señal de desvío de
+// send({ language }). Lists cortas y conservadoras: solo marcas funcionales
+// frecuentes, casi inexistentes en el otro idioma. NO es un traductor ni una
+// clasificación de contenido — es la misma postura "forma, no contenido" que
+// looksGarbled: en duda, `unknown` (y el kit calla en vez de avisar mal).
+const ENGLISH_FUNCTION_WORDS = new Set([
+  "the", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+  "do", "does", "did", "of", "to", "in", "on", "at", "by", "for", "with", "and",
+  "but", "or", "as", "that", "this", "these", "those", "it", "its", "from", "into",
+  "about", "above", "below", "under", "over", "between", "within", "without",
+  "there", "here", "when", "where", "who", "whom", "whose", "which", "what", "why",
+  "how", "then", "than", "while", "during", "after", "before", "since", "until",
+  "not", "yes", "can", "could", "will", "would", "shall", "should", "may",
+  "might", "must", "also", "such", "only", "very", "more", "most", "some", "any",
+]);
+const SPANISH_FUNCTION_WORDS = new Set([
+  "de", "del", "la", "las", "el", "los", "un", "una", "unos", "unas", "en", "con",
+  "por", "para", "que", "es", "son", "está", "están", "estoy", "estás", "estamos",
+  "este", "esta", "esto", "ese", "esa", "eso", "muy", "más", "como", "cuando",
+  "donde", "quién", "quiénes", "porque", "aunque", "pero", "sino",
+  "también", "además", "ya", "no", "sí", "si", "se", "me", "te", "le", "les",
+  "nos", "su", "sus", "lo", "nosotros", "ellos", "ellas", "ustedes", "hay", "fue", "era",
+  "han", "ha", "todo", "toda", "todos", "todas", "otro", "otra", "tanto", "tan",
+  "soy", "eres", "somos", "puedo", "puede", "debo", "tiene", "tengo", "entre", "sobre",
+]);
+
+/**
+ * Issue #19: evidencia de idioma de un texto final frente al idioma pedido.
+ * Devuelve `{ verdict, es, en }` con verdict "match" (hay señal del idioma
+ * pedido), "deviation" (evidencia decidida de que NO es ese idioma) o
+ * "unknown" (en duda — el kit calla). Los recuentos son de function words
+ * distintos encontrados por idioma.
+ *
+ * Heurística de forma, no de contenido: un texto largo citado (fuentes EN
+ * dentro de una síntesis ES) sesga el recuento hacia EN, por eso el umbral de
+ * desvío es alto (≥2 function words EN y CERO ES) y cualquier marca del
+ * idioma pedido gana.
+ */
+function languageEvidence(text, requested) {
+  const value = String(text ?? "").trim();
+  if (!value) return { verdict: "unknown", es: 0, en: 0 };
+  const words = value.toLowerCase().match(/[\p{L}]+/gu) ?? [];
+  const seen = new Set();
+  let en = 0;
+  let es = 0;
+  for (const word of words) {
+    if (seen.has(word)) continue;
+    if (ENGLISH_FUNCTION_WORDS.has(word)) { seen.add(word); en += 1; }
+    else if (SPANISH_FUNCTION_WORDS.has(word)) { seen.add(word); es += 1; }
+  }
+  if (requested === "es") {
+    // Cualquier marca ES gana a la evidencia EN (citas, nombres, préstamos).
+    if (es > 0) return { verdict: "match", es, en };
+    if (en >= 2) return { verdict: "deviation", es, en };
+    return { verdict: "unknown", es, en };
+  }
+  // requested === "en"
+  if (en > 0) return { verdict: "match", es, en };
+  if (es >= 2) return { verdict: "deviation", es, en };
+  return { verdict: "unknown", es, en };
+}
+
+// Issue #19: nota de sistema por turno. El prompt medido del kit ya trae la
+// sección LANGUAGE, pero con modelos tiny/small se pierde en contextos largos
+// (fuentes EN + historial): la instrucción necesita repetirse EN EL TURNO. Va
+// en inglés (hallazgo del issue #16) y nombrando el idioma objetivo.
+const LANGUAGE_TURN_NOTE = Object.freeze({
+  es: "LANGUAGE: write your ENTIRE reply in Spanish, including long syntheses that use sources or tool results written in other languages — translate their content into Spanish (keep proper nouns, brands and citations as they are). The user writes in Spanish.",
+  en: "LANGUAGE: write your ENTIRE reply in English, including long syntheses that use sources or tool results written in other languages. The user writes in English.",
+});
+
 function detectSearchIntent(text) {
   const s = String(text ?? "").trim();
   if (!s) return false;
@@ -578,6 +649,14 @@ export class AgentSession {
     if (searchIntent !== "off" && searchIntent !== "force" && searchIntent !== "ask") {
       throw new AgentKitError("INPUT_INVALID", "searchIntent must be one of: off, force, ask");
     }
+    // Issue #19: knob de idioma por turno. Solo "es"/"en": son los dos idiomas
+    // que el detector de desvío puede verificar de forma conservadora; pedir
+    // otro idioma daría una nota de sistema pero nunca una señal (y un knob
+    // que avisa de la mitad de las veces es peor que uno acotado).
+    const languageRequest = input.language == null ? null : input.language;
+    if (languageRequest !== null && languageRequest !== "es" && languageRequest !== "en") {
+      throw new AgentKitError("INPUT_INVALID", "language must be one of: es, en");
+    }
     const searchIntentTool = typeof input.searchIntentTool === "string" && input.searchIntentTool.length > 0
       ? input.searchIntentTool
       : "web_search";
@@ -798,6 +877,15 @@ export class AgentSession {
     if (searchIntent === "ask" && searchIntentDetected) {
       messages.push({ role: "system", text: `The user is asking for current/external information. If appropriate, call the "${searchIntentTool}" tool before answering.` });
       searchIntentInjected = true;
+    }
+
+    // Issue #19: send({ language }) — instrucción de idioma DE ESTE TURNO.
+    // Medido con tiny/small (issue #19): el system prompt global se pierde en
+    // contextos largos (fuentes EN + historial) y la síntesis sale en otro
+    // idioma; la nota va al final de los mensajes, junto a la generación, y
+    // sobrevive a los reintentos de recuperación (comparten `messages`).
+    if (languageRequest) {
+      messages.push({ role: "system", text: LANGUAGE_TURN_NOTE[languageRequest] });
     }
 
     // Combined signal: user cancel + turn timeout (single knob, H17 lesson).
@@ -1043,6 +1131,22 @@ export class AgentSession {
       }
     }
 
+    // Issue #19: señal de desvío de send({ language }). Solo con evidencia
+    // decidida (languageEvidence): un falso positivo haría reintentar al host
+    // respuestas que estaban bien, así que en duda el kit calla. `detected`
+    // se deriva de la MISMA evidencia (no de detectLanguage, que es más burdo:
+    // una tilde en un nombre propio no debe contradecir el veredicto).
+    let languageDeviation = null;
+    if (languageRequest && (turn.outcome === "response" || turn.outcome === "rounds_exhausted")) {
+      const evidence = languageEvidence(turn.text ?? "", languageRequest);
+      if (evidence.verdict === "deviation") {
+        const detected = evidence.es > 0 ? "es"
+          : evidence.en > 0 ? "en"
+          : (detectLanguage(turn.text ?? "") ?? "other");
+        languageDeviation = { requested: languageRequest, detected };
+      }
+    }
+
     // Assemble the envelope — built once, returned and committed (D-02).
     // The assistant message references the user message that triggered it (§11.1).
     const envelope = createEnvelope({
@@ -1087,6 +1191,14 @@ export class AgentSession {
         "RESPONSE_STUCK_REPEAT",
         "the final text is identical to the previous assistant response; the model may be stuck in a loop",
         stuckRepeat,
+      );
+    }
+    if (languageDeviation) {
+      addWarning(
+        envelope,
+        "LANGUAGE_DEVIATION",
+        `the final answer is not in the requested language (${languageDeviation.requested}); the host may retry with its own strategy`,
+        languageDeviation,
       );
     }
     envelope.toolExecutions = turn.toolExecutions;

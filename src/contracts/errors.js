@@ -121,6 +121,10 @@ export const WARNING_CODES = Object.freeze([
   // estar atrapado en un bucle. Señal estructural para que el host reaccione
   // (reintentar con consigna distinta, resetear el scope).
   "RESPONSE_STUCK_REPEAT",
+  // Issue #19: send({ language }) pidió un idioma y la respuesta final se
+  // apartó de él con evidencia decidida (detector conservador: en duda, no
+  // se emite). Details: { requested, detected }. El host decide si reintentar.
+  "LANGUAGE_DEVIATION",
 ]);
 
 export class AgentKitError extends Error {

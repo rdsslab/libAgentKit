@@ -424,6 +424,8 @@ export function createRuntime({
         searchIntentTool: input.searchIntentTool ?? undefined,
         // Issue #13: subset de tools por turno.
         tools: input.tools ?? undefined,
+        // Issue #19: knob de idioma por turno.
+        language: input.language ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {
