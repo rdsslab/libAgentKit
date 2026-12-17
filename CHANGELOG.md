@@ -2,6 +2,53 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.18.1] — 2026-12-17
+
+Tooling de medición del router de intenciones (issue #23). Sin cambios en el
+comportamiento de la biblioteca: el impacto es solo `scripts/`.
+
+### Added
+- `scripts/eval-intent-decision.mjs`: mide la clasificación de intención de
+  cualquier modelo de DECISIÓN (`/v1/systemone`: tev1, laya, d1-omni, nimble…)
+  con los 30 casos del apéndice reproducible del issue #23 (typos incluidos) y
+  el criterio de adopción (FP sobre NONE = 0, recall FILE ≥ 8/9). Además del
+  argmax, calcula la **tabla de gate por umbral** (τ = 0.3…0.9 → FP NONE +
+  recall retenido por clase): la ventaja estructural de los modelos de decisión
+  es que sus probabilidades calibradas permiten convertir el criterio en umbral
+  medible.
+- `scripts/eval-intent-chat.mjs`: la misma medición para modelos de CHAT
+  (`/api/chat` + prompt v2 medido verbatim del kit + `think: false` top-level).
+  Es la baseline comparable con la de decisión.
+- `scripts/eval-intent-compare.mjs`: tabla comparativa entre corridas
+  (exactitud, FP NONE, recall FILE, latencias en caliente, confidence, gates
+  por umbral y detalle de FPs).
+
+### Fixed
+- **Arnés de chat (no la biblioteca)**: los mensajes del wire de Ollama usan
+  `content`, no el formato interno del kit (`text`). La primera versión del
+  arnés mandaba `text` y Ollama recibía mensajes vacíos — el modelo respondía
+  chit-chat genérico para los 30 casos y la medición era basura (los NONE
+  "pasaban" por el fallback fuera de esquema). El provider del kit nunca tuvo
+  ese bug (`toWireMessage` mapea text→content correctamente); el fix queda
+  documentado en el script. Con él, las baselines reproducen el apéndice al
+  punto (qwen3.5:0.8b 77% + 4-5 FP; qwen3.5:4b 97% + 0 FP).
+
+### Notes
+- Resolución de la ronda de medición 2026-12-17 (30 casos, i3-1115G4, Ollama
+  0.40.16, misma máquina y metodología del apéndice):
+
+  | modelo | tipo | exactitud | FP NONE | recall FILE | lat mediana |
+  |---|---|---|---|---|---|
+  | tev1:0.8b | decisión | 29/30 (97%) | 0/13 ✔ | 9/9 ✔ | 587 ms |
+  | qwen3.5:4b | chat (v2) | 29/30 (97%) | 0/13 ✔ | 8/9 ✔ | 3.595 ms |
+  | qwen3.5:0.8b | chat (v2) | 23/30 (77%) | 5/13 ✘ | 8/9 ✔ | 873 ms |
+
+  tev1:0.8b pasa el criterio de adopción empatando con la baseline chat grande
+  a 1/4 del tamaño y ~6× la velocidad; su gate por umbral τ=0.5 mantiene
+  FP 0/13 + FILE 9/9 + SEARCH 6/7. Candidatos pendientes de la misma medición:
+  `laya:322m-multilingual-bf16` (multilingüe, probabilidades calibradas RLCD)
+  y `d1-omni:600m` (Liquid AI, visión/audio, MASSIVE intent 86.1).
+
 ## [1.18.0] — 2026-12-17
 
 Issue #23 (ampliación del integrador): router de intenciones en dos etapas
