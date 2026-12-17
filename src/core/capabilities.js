@@ -42,6 +42,7 @@ export const KIT_CAPABILITIES = Object.freeze({
   stuckRetries: true,           // #21: reintento opt-in de respuesta atrapada (STUCK_RETRIED)
   garbledTextReject: true,      // #21: limits.garbledText "reject" (rechazo automático sin confirm())
   languageAutoDetect: true,     // #21: send({ language: "auto" }) + detectConservativeLanguage()
+  switchModelLimitsRefit: true, // #22: switchModel(..., { limits }) re-ajusta el presupuesto del scope
   finalAnswerWithoutTools: true, // K9: llamada final sin tools al agotar maxToolRounds
   toolSimulationRetries: true,  // #6/#14: reintentos de TOOL_SIMULATED_IN_TEXT
   minResponseTextChars: true,   // RESPONSE_TOO_SHORT

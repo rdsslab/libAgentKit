@@ -252,3 +252,47 @@ createAgent({
 Si el hook lanza o devuelve algo que no reduce, el kit emite
 `ATTACHMENT_IMAGE_UNRESIZED` y envía la imagen tal cual: nunca pierde el
 adjunto en silencio.
+
+## Cambio de modelo y límites del scope (`switchModel`)
+
+`runtime.switchModel(scopeId, { model, keepHistory, provider, limits })` cambia el
+provider/modelo de un scope. **Ojo con los límites**: la sesión se crea con el
+presupuesto del modelo con el que nace el scope, y cambiar el provider NO lo
+re-ajusta por sí solo. Sin la opción `limits`, la elección es invisible y
+sorprende: la sesión conserva `timeoutMs`/`maxToolRounds` del modelo viejo —
+evidencia del issue #22: `lfm3-omni:2b → bonsai-2` con "turno 900 s" previsto y
+`TURN_TIMEOUT` a los 360 s exactos.
+
+El host debe decidir de forma EXPLÍCITA, una de tres:
+
+```js
+// 1) Conservar historial Y adoptar el presupuesto del modelo nuevo (recomendado):
+await runtime.switchModel(scopeId, {
+  model: "bonsai-2:latest",
+  provider: createOllamaProvider({ baseUrl, model: "bonsai-2:latest" }),
+  limits: limitsForModel("bonsai-2:latest"),   // ej. suggestLimits(...).limits
+});
+
+// 2) Conservar historial consciente de que los límites quedan obsoletos:
+await runtime.switchModel(scopeId, { model: "…", provider: … }); // sin limits
+
+// 3) Perder el historial y nacer limpio con el presupuesto nuevo:
+await runtime.switchModel(scopeId, { model: "…", provider: …, keepHistory: false, limits: … });
+```
+
+Detalles del contrato (capacidad `kitCapabilities().switchModelLimitsRefit`):
+
+- `limits` se **fusiona** sobre los vigentes (las claves no pasadas conservan su
+  valor) y se valida ANTES de cualquier efecto (un `timeoutMs: -1` no deja el
+  scope a medias). Un `timeoutMs` solo arrastra `providerTimeoutMs` (regla de
+  `suggestLimits`): el deadline por llamada no se queda con el del modelo viejo.
+- El override **sobrevive a eviction+recarga** (igual que el provider): la
+  recarga reconstruye el agent con los límites efectivos, no con los defaults.
+- Cambiar límites **no resetea** la conversación (`includeLimits: false` en el
+  fingerprint, política B4: los límites son política del host).
+- Con turno en vuelo lanza `PROVIDER_BUSY` (setProvider va primero);
+  `session.setLimits()` existe para hosts que gestionan la sesión directamente
+  (lanza `SESSION_CONCURRENT` si hay turno en vuelo).
+- Sin fábrica de límites propia, `suggestLimits({ parameterSizeB, host })` +
+  `overrides` es el generador estándar; el perfil deriva timeouts alineados y,
+  para tiny/small con visión en CPU, `attachmentImageMaxEdge: 1280`.

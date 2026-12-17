@@ -404,7 +404,7 @@ kitCapabilities(); // K-E: capacidades declaradas del kit
   `RESPONSE_CONTINUED` reporta `{ attempts, resolved, reasons }`. La
   detección (`detectCodeTruncation`) solo mira forma, no contenido: en duda,
   no interviene.
-- **K-D `runtime.switchModel(scopeId, { model, keepHistory })`**: el provider
+- **K-D `runtime.switchModel(scopeId, { model, keepHistory, provider, limits })`**: el provider
   lleva el modelo y su capacidad de visión, así que cambiarlo exige una
   instancia nueva: la fabrica `createProvider({ model })` de `createRuntime`
   (o se pasa explícita en la opción `provider`). Con `keepHistory: true`
@@ -412,7 +412,11 @@ kitCapabilities(); // K-E: capacidades declaradas del kit
   provider por scope y fingerprint nuevo persistido, así que el cambio
   sobrevive a eviction+recarga sin `SESSION_RESET`. Con `keepHistory: false`
   el scope se borra (memoria + store) y la próxima sesión arranca limpia.
-  Lanza `PROVIDER_BUSY` si hay un turno en vuelo.
+  Lanza `PROVIDER_BUSY` si hay un turno en vuelo. `limits` (issue #22)
+  re-ajusta el presupuesto del scope en el mismo paso —sin él la sesión
+  conserva el `timeoutMs` del modelo anterior—; se fusiona sobre los vigentes,
+  sobrevive a la recarga y no resetea la conversación. Contrato completo en
+  `docs/ADAPTADORES.md`.
 - **K-E `kitCapabilities()`**: capacidades **declaradas** del kit
   (`statusReason`, `garbledText`, `searchIntent`, `attachmentOverflow`,
   `sources`, `emptyRetries`, `switchModel`, …) como booleanos estables. Más

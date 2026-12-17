@@ -166,6 +166,21 @@ function assertPositiveIntOrNull(key, value) {
   return value;
 }
 
+/**
+ * Issue #22: fusionar overrides sobre una base de límites con la regla de
+ * arrastre de `suggestLimits` — un override de solo `timeoutMs` arrastra
+ * `providerTimeoutMs` (si no se fija explícito), si no el deadline por llamada
+ * se queda con el del modelo anterior. Compartido por `AgentSession.setLimits`
+ * y `runtime.switchModel({ limits })`.
+ */
+export function mergeLimits(base, overrides) {
+  const merged = { ...(base ?? {}), ...(overrides ?? {}) };
+  if (overrides?.timeoutMs != null && overrides?.providerTimeoutMs == null) {
+    merged.providerTimeoutMs = overrides.timeoutMs;
+  }
+  return resolveLimits(merged);
+}
+
 /** Deep-merge host overrides over the defaults, validating every field. */
 export function resolveLimits(overrides = {}) {
   if (!overrides || typeof overrides !== "object") {

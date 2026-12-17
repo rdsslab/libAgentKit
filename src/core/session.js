@@ -20,7 +20,7 @@ import {
   setError,
 } from "../contracts/envelope.js";
 import { generateId, assertValidId } from "./ids.js";
-import { resolveLimits, ATTACHMENT_TIMEOUT } from "./limits.js";
+import { resolveLimits, mergeLimits, ATTACHMENT_TIMEOUT } from "./limits.js";
 import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
@@ -612,6 +612,29 @@ export class AgentSession {
   get scopeId() { return this.#scopeId; }
   /** K3/K7: límites efectivos (copia congruente) para preflight del host. */
   get limits() { return { ...this.#limits, artifacts: { ...this.#limits.artifacts } }; }
+
+  /**
+   * Issue #22: re-ajustar los límites de una sesión viva (p. ej. al cambiar de
+   * modelo con `runtime.switchModel(..., { limits })`, donde el presupuesto lo
+   * marca el modelo nuevo y no el con el que se creó la sesión). Los overrides
+   * se fusionan sobre los límites vigentes y se re-validan con `resolveLimits`.
+   *
+   * Regla de arrastre de `suggestLimits`: un override de solo `timeoutMs`
+   * arrastra `providerTimeoutMs` (si no se fija explícito) —si no, el turno
+   * nuevo correría con el deadline por llamada del modelo anterior.
+   *
+   * No se puede llamar con un turno en vuelo (SESSION_CONCURRENT): los límites
+   * se leen durante el turno y mutarlos a mitad cambiaría el contrato a medias.
+   */
+  setLimits(overrides = {}) {
+    if (this.#inFlight) {
+      throw new AgentKitError("SESSION_CONCURRENT", "a turn is already in flight for this session");
+    }
+    if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+      throw new TypeError("limits must be an object");
+    }
+    this.#limits = mergeLimits(this.#limits, overrides);
+  }
 
   capabilities() {
     return this.#providerOrAgent().capabilities();

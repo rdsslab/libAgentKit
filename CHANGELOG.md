@@ -2,6 +2,47 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.16.0] — 2026-12-16
+
+Issue #22: `switchModel` no re-ajustaba los límites del scope — la sesión
+conservaba el presupuesto del modelo anterior (evidencia real:
+`lfm3-omni:2b → bonsai-2` con "turno 900 s" previsto y `TURN_TIMEOUT` a los
+360 s exactos; el usuario se quedó sin respuesta al pedir la extracción de una
+factura). Aditivo/opt-in: sin `limits`, el comportamiento es el histórico.
+
+### Added
+- `switchModel(scopeId, { ..., limits })`: re-ajusta el presupuesto del scope
+  en el mismo paso. Se **fusiona** sobre los vigentes (las claves no pasadas
+  conservan su valor) y se valida ANTES de cualquier efecto (un valor inválido
+  no deja el scope a medias). Un `timeoutMs` solo arrastra `providerTimeoutMs`
+  (regla de `suggestLimits`): el deadline por llamada no se queda con el del
+  modelo viejo. El override **sobrevive a eviction+recarga** (override por
+  scope, simétrico al provider) y no resetea la conversación
+  (`includeLimits: false`, política B4). Funciona con `keepHistory: true` y
+  `false` (el scope nuevo nace con la fusión base del runtime + overrides).
+- `AgentSession.setLimits(overrides)`: mismo merge+validación para hosts que
+  gestionan la sesión directamente; lanza `SESSION_CONCURRENT` con turno en
+  vuelo.
+- `mergeLimits(base, overrides)` exportada desde `src/core/limits.js`: merge
+  con la regla de arrastre, compartido por `setLimits` y `switchModel`.
+- Capacidad `kitCapabilities().switchModelLimitsRefit` para que el host retire
+  su mitigación (`dropSession` cuando el presupuesto difiere).
+- `docs/ADAPTADORES.md`: sección «Cambio de modelo y límites del scope» con
+  las tres decisiones explícitas del host (conservar historial + presupuesto,
+  conservar historial consciente de límites obsoletos, o perder historial).
+
+### Notes
+- La propuesta 2 del issue (fábrica `createLimitsFor(model)` en `createRuntime`)
+  NO se implementó: tiene un problema de orden (el host actualiza su estado de
+  modelo antes/después de llamar `switchModel` de forma ambigua). La opción
+  explícita `limits` es directa: el host ya conoce los límites por modelo.
+
+### Pruebas
+- 8 nuevas en `tests/issue22.test.js` (escenario del issue, arrastre de
+  timeouts, merge no-replace, supervivencia a recarga, `keepHistory:false`,
+  validación temprana sin efectos, `setLimits` con turno en vuelo);
+  suite en verde (527).
+
 ## [1.15.0] — 2026-12-16
 
 Issues #20/#21 (evidencia del bucle de automejora 2026-12-16/17 con el bot

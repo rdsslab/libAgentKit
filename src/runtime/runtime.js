@@ -5,7 +5,7 @@ import { EVENT_TYPES } from "../contracts/events.js";
 import { createEnvelope, addWarning, STATUS } from "../contracts/envelope.js";
 import { generateId } from "../core/ids.js";
 import { createMemoryStore } from "./store-memory.js";
-import { resolveLimits } from "../core/limits.js";
+import { resolveLimits, mergeLimits } from "../core/limits.js";
 
 // `onBusy` se eliminó en 1.0.5: estaba declarada aquí y no se leía en ningún sitio,
 // así que configurarla no cambiaba nada (el runtime siempre encola y lanza
@@ -141,6 +141,10 @@ export function createRuntime({
     // agentOptions > provider base. Así un switch sobrevive a eviction+recarga
     // (el fingerprint recalculado con el override coincide con el persistido).
     const scopeProvider = scopeProviders.get(scopeId) ?? null;
+    // Issue #22: mismos criterios de prevalencia que scopeProvider — el
+    // re-ajuste de switchModel manda sobre el default del runtime y sobre
+    // agentOptions; la factory por-scope del host (custom) sigue ganando.
+    const scopeLimitOverrides = scopeLimits.get(scopeId) ?? null;
     const opts = {
       provider,
       tools,
@@ -148,6 +152,7 @@ export function createRuntime({
       ...(sessionOnEvent ? { onEvent: sessionOnEvent } : {}),
       ...agentOptions,
       ...(scopeProvider ? { provider: scopeProvider } : {}),
+      ...(scopeLimitOverrides ? { limits: scopeLimitOverrides } : {}),
       ...(custom ?? {}),
     };
     const agent = createAgent(opts);
@@ -168,6 +173,12 @@ export function createRuntime({
   // deleteScope (el switch es la intención del host para ESE scope; si el host
   // quiere volver al default, hace otro switchModel con el provider original).
   const scopeProviders = new Map(); // scopeId -> provider
+  // Issue #22: límites efectivos por scope tras switchModel({ limits }). Mismo
+  // criterio que scopeProviders: el presupuesto lo marca el modelo del scope y
+  // tiene que sobrevivir a eviction+recarga (el agent se reconstruye con estos
+  // overrides). includeLimits: false sigue fuera del fingerprint: cambiar
+  // límites no resetea conversaciones (política B4).
+  const scopeLimits = new Map(); // scopeId -> limits overrides
   const pendingLoads = new Map();
   let active = 0;
   const waiters = [];
@@ -526,11 +537,19 @@ export function createRuntime({
      *   nuevo para que la recarga no dispare SESSION_RESET.
      * - `keepHistory: false`: el scope se borra (memoria + store) y la próxima
      *   sesión de ese scope arranca limpia con el provider nuevo.
+     * - `limits` (issue #22): re-ajusta el presupuesto del scope en el mismo
+     *   paso —el timeout/maxToolRounds del modelo viejo no le sirven al nuevo.
+     *   Se valida antes de cualquier efecto y se FUSIONA sobre los vigentes
+     *   (las claves no pasadas conservan su valor); un `timeoutMs` solo arrastra
+     *   `providerTimeoutMs` (regla de `suggestLimits`). El override sobrevive a
+     *   eviction+recarga igual que el provider. Sin `limits`, la sesión conserva
+     *   el presupuesto con el que se creó (decisión explícita del host: ver
+     *   docs/ADAPTADORES.md «Cambio de modelo y límites del scope»).
      *
      * Lanza PROVIDER_BUSY si hay un turno en vuelo y CONTEXT_OVERFLOW si el
      * historial no cabe en la ventana del provider nuevo ni tras compactar.
      */
-    async switchModel(scopeId, { model = undefined, keepHistory = true, provider = undefined } = {}) {
+    async switchModel(scopeId, { model = undefined, keepHistory = true, provider = undefined, limits = undefined } = {}) {
       assertScopeId(scopeId);
       if (closed) throw new AgentKitError("INPUT_INVALID", "runtime is closed");
       if (typeof keepHistory !== "boolean") {
@@ -538,6 +557,15 @@ export function createRuntime({
       }
       if (model !== undefined && (typeof model !== "string" || model.length === 0)) {
         throw new AgentKitError("INPUT_INVALID", "model must be a non-empty string when provided");
+      }
+      // Issue #22: validar los límites ANTES de cualquier efecto (resolveLimits
+      // lanza TypeError en valores inválidos). Se guardan crudos: el merge con
+      // los vigentes lo hace session.setLimits — resolverlos aquí rellenaría
+      // las claves no pasadas con los defaults y pisaría el presupuesto actual.
+      let limitsOverrides = null;
+      if (limits !== undefined && limits !== null) {
+        resolveLimits(limits);
+        limitsOverrides = limits;
       }
       // Resolver el provider nuevo: instancia/config explícita > fábrica.
       let next = null;
@@ -580,6 +608,11 @@ export function createRuntime({
         }
         try { await store.delete(scopeId); } catch { /* ignore */ }
         scopeProviders.set(scopeId, next);
+        // Issue #22: la próxima sesión de este scope nace con el presupuesto
+        // fusión (base del runtime + overrides), no con los crudos. OJO: la
+        // base es `runtimeLimits`, no el parámetro `limits` —dentro de
+        // switchModel ese nombre lo sombra la opción del mismo nombre.
+        if (limitsOverrides) scopeLimits.set(scopeId, mergeLimits(runtimeLimits, limitsOverrides));
         emit(EVENT_TYPES.SESSION_RESET, { scopeId, reason: "switchModel" });
         return { scopeId, model: next.model, keepHistory: false };
       }
@@ -588,6 +621,17 @@ export function createRuntime({
       // debe coincidir para no perder el estado) e intercambiar in situ.
       const entry = scopes.get(scopeId) ?? await getEntry(scopeId);
       await entry.session.setProvider(next); // PROVIDER_BUSY / CONTEXT_OVERFLOW se propagan
+      // Issue #22: el presupuesto del scope pasa al modelo nuevo en el mismo
+      // paso (sin esto, la sesión conserva el timeout del modelo anterior —
+      // TURN_TIMEOUT a los 360 s con 900 s previstos en la evidencia del issue).
+      if (limitsOverrides) {
+        entry.session.setLimits(limitsOverrides);
+        // Se persisten los límites EFECTIVOS (fusionados y resueltos), no los
+        // overrides crudos: una recarga posterior reconstruye el agent con
+        // estos y reproduce exactamente el presupuesto vivo (las claves no
+        // pasadas no vuelven a los defaults).
+        scopeLimits.set(scopeId, entry.session.limits);
+      }
       scopeProviders.set(scopeId, next);
       entry.fingerprint = entry.built.refingerprint(next);
       await persist(scopeId, entry);
