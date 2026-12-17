@@ -301,31 +301,64 @@ Detalles del contrato (capacidad `kitCapabilities().switchModelLimitsRefit`):
 
 Los modelos pequeños no usan sus tools de forma fiable aunque el manifest las
 declare. El host puente midió un flujo de **dos etapas** y lo adoptó (bot
-v339): una pasada barata de clasificación (una palabra: `FILE|SEARCH|CALC|NONE`)
-con un provider APARTE, y el turno real con el forzado vía `requireTool`
-según la clasificación. El kit da ahora el mecanismo; el host elige y mide el
-modelo clasificador.
+v339): una pasada barata de clasificación (`FILE|SEARCH|CALC|NONE`) con un
+provider APARTE, y el turno real con el forzado vía `requireTool` según la
+clasificación. El kit da el mecanismo; el host elige y mide el clasificador.
+
+**`intentBackend` parametriza la capa de decisión** (issue #23, ronda
+2026-12-17):
 
 ```js
-const runtime = createRuntime({
+// (1) MODELO DE DECISIÓN dedicado (/v1/systemone — tev1, laya, d1-omni,
+//     nimble…): pasada de una llamada que devuelve choice + probabilidades
+//     calibradas (nada que parsear ni que alucinar).
+createRuntime({
   provider: createOllamaProvider({ baseUrl, model: "lfm3-omni:2b" }), // producción
-  intentProvider: { provider: "ollama", baseUrl, model: "qwen3.5:4b",
-    options: { temperature: 0, num_predict: 16, num_ctx: 4096 },
-    // think: false — ver trampas abajo
-  },
+  intentProvider: { provider: "ollama", baseUrl, model: "tev1:0.8b" },
+  intentBackend: "decision",
   tools: [webSearch, createFile, calculator],
-  // intentRouting: "auto" (default) | "on" | "off"
 });
-// Sin flags por turno: todos los send() rutean. Overrides:
-//   send({ intents: "auto" })  → fuerza la pasada este turno
-//   send({ intents: "off" })   → ni keywords ni clasificador este turno
-//   send({ intents: ["file"] }) → keywords del #23 (bypassan el clasificador)
+
+// (2) MODELO DE CHAT como clasificador — dedicado…
+createRuntime({
+  provider: createOllamaProvider({ baseUrl, model: "lfm3-omni:2b" }),
+  intentProvider: { provider: "ollama", baseUrl, model: "qwen3.5:4b",
+    options: { temperature: 0, num_predict: 16, num_ctx: 4096, think: false } },
+  intentBackend: "chat",   // explícito u omitido (con intentProvider se deriva "chat")
+  tools: [...],
+});
+
+// …o el MISMO modelo de producción para las dos tareas (capa de decisión
+// pedida pero sin modelo aparte):
+createRuntime({
+  provider: createOllamaProvider({ baseUrl, model: "lfm3-omni:2b" }),
+  intentBackend: "chat",   // sin intentProvider → self-classification
+  tools: [...],
+});
+
+// (3) SIN capa de decisión: el harness/host rutea como decida (keywords
+//     send({ intents: [...] }) o lógica propia). Default histórico cuando no
+//     hay intentProvider ni backend.
 ```
+
+Sin flags por turno, todos los `send()` rutean (cuando la capa está activa).
+Overrides por turno: `send({ intents: "auto" })` fuerza la pasada;
+`send({ intents: "off" })` la desactiva; `send({ intents: ["file"] })` usa
+las keywords del #23 (bypassan el clasificador).
 
 ### Contratos
 
-- **`intentProvider`**: instancia de provider O config (se resuelve como el
-  provider principal). Sin él no hay routing (comportamiento histórico). Se
+- **`intentBackend`** (`"decision"` | `"chat"` | `"off"`): la capa de
+  decisión. `"decision"` exige un provider con `decide()` (el provider de
+  Ollama lo expone: POST `/v1/systemone`; el payload de preguntas
+  FILE/SEARCH/CALC/NONE es el medido por el arnés y viaja en el kit).
+  `"chat"` usa `chat()` + el prompt v2 medido; **sin `intentProvider` el
+  modelo de producción hace las dos tareas**. `"off"` desactiva la pasada.
+  Default derivado (compat 1.18.0): provider presente → `"chat"`; ausente →
+  `"off"`. Validación temprana: backend sin el método que exige lanza
+  `TypeError` al construir (no a mitad de un turno).
+- **`intentProvider`**: instancia de provider (chat O decisión) O config
+  (`{ provider: "ollama", … }` — se resuelve como el provider principal). Se
   inyecta una vez al construir (`createAgent`/`createRuntime`/fábricas de
   baterías).
 - **`intentRouting`** (default `"auto"`): `"on"` clasifica siempre; `"off"`
@@ -353,13 +386,41 @@ const runtime = createRuntime({
 ### Criterio de adopción (medición del host, reproducible en el issue #23)
 
 Un router se adopta solo si: **falsos positivos sobre NONE = 0** (o ≤1%) **y
-recall de FILE ≥ 8/9**. Medido (30 mensajes reales con typos, temperatura 0):
-`qwen3.5:4b` + prompt v2 = 97%, 0/13 FP (adoptado); el modelo de producción
-2b como router = 77%, 4/13 FP (RECHAZADO — forzar `create_file` en "Y de
-Quito?" es peor que no forzar). **La métrica de seguridad de un router es la
-tasa de falsos positivos sobre mensajes NONE, no la exactitud global**: forzar
-una tool en un saludo es una regresión; no forzar cuando tocaba, solo una
+recall de FILE ≥ 8/9**. **La métrica de seguridad de un router es la tasa de
+falsos positivos sobre mensajes NONE, no la exactitud global**: forzar una
+tool en un saludo es una regresión; no forzar cuando tocaba, solo una
 oportunidad perdida.
+
+Ronda 2026-12-17 (i3-1115G4 CPU-only, Ollama 0.40.16, 30 casos del apéndice
+con typos, temperatura 0 — reproducir con `scripts/eval-intent-decision.mjs`
+/ `scripts/eval-intent-chat.mjs` / `scripts/eval-intent-compare.mjs`):
+
+| modelo | tipo | exactitud | FP NONE | recall FILE | lat mediana | veredicto |
+|---|---|---|---|---|---|---|
+| **tev1:0.8b** | decisión | 29/30 (97%) | **0/13 ✔** | **9/9 ✔** | 587 ms | **pasa en argmax**; gate τ=0.5: FP 0 + FILE 9/9 + SEARCH 6/7 |
+| qwen3.5:4b | chat (v2) | 29/30 (97%) | 0/13 ✔ | 8/9 ✔ | 3.595 ms | pasa (baseline adoptada; 6× más lenta, 4× más grande) |
+| d1-omni:600m | decisión | 26/30 (87%) | 1/13 ✘ | 8/9 ✔ | 369 ms | pasa SOLO con gate τ=0.6 (FP 0, FILE 8/9, SEARCH 4/7) |
+| laya:322m-multilingüe | decisión | 23/30 (77%) | 2/13 ✘ | 6/9 ✘ | 240 ms | **rechazado**: sus probabilidades no separan ("genera un archivo…" → NONE conf 0.80) |
+| qwen3.5:0.8b | chat (v2) | 23/30 (77%) | 5/13 ✘ | 8/9 ✔ | 873 ms | rechazado (mismo veredicto que el host: el modelo de producción como router no pasa) |
+
+Lecturas de la ronda:
+
+- **tev1:0.8b** empató con la baseline chat grande a 1/4 del tamaño y ~6× la
+  velocidad; resolvió el caso de typo "formato Jason" que d1-omni perdió
+  (NONE 0.43 vs FILE 0.35 — diferencia mínima). Su único fallo: "significado
+  de agentic workflow" (NONE 0.53 vs SEARCH 0.47, genuinamente ambiguo).
+- **d1-omni:600m** es el segundo viable (más rápido, visión+audio de futuro,
+  misma familia que el modelo de producción) pero **exige el gate por umbral**
+  — el knob `intentThreshold` está pendiente (issue #23); hoy el kit fuerza
+  por argmax.
+- **laya multilingüe** descarta la hipótesis "cualquier modelo chico sirve":
+  su calibración RLCD no sostiene en intenciones en español (τ=0.9 → FP 0 pero
+  FILE retenido 2/9). El checkpoint inglés (`laya:latest`) podría comportarse
+  distinto; el tráfico del host es español.
+- Caveat de metodología: n=30, una corrida por modelo, y los casos rellenaron
+  los placeholders del apéndice con texto plausible (el A/B es internamente
+  consistente —mismos casos para los cinco—). Antes de adoptar en producción:
+  re-correr con los mensajes reales del bot.
 
 ### Trampas medidas (ahorrar debugging)
 
@@ -367,13 +428,21 @@ oportunidad perdida.
    provider del kit ya lo trata como root field: `keep_alive`/`format`/`think`).
    Con `num_predict` corto, los híbridos con razonamiento (familia qwen3.5)
    gastan el presupuesto en thinking y devuelven `content` vacío: la medición
-   parecería "todo NONE".
+   parecería "todo NONE". **Solo aplica al backend `"chat"`** — los modelos de
+   decisión (`/v1/systemone`) no generan texto: no hay presupuesto de thinking.
 2. **`num_predict: 8` es demasiado corto** incluso sin thinking; 16 deja sitio
-   para la palabra y nada más.
-3. **Carga fría**: 4B en CPU ≈ 23-25 s la primera carga (> timeout de 30 s
-   marcado por carga). Usar `keep_alive` en el provider clasificador para
-   mantenerlo caliente; con `keep_alive: "0"` cada pasada paga la recarga.
-4. **Latencia por turno**: la pasada mide 0,6-1,2 s (0.8b), 1,3-1,8 s (2b-q8)
-   y 3-5 s (4b) en caliente. Es costo real por turno en CPU — el modo "auto"
-   la omite para modelos grandes; desactivadla (`"off"`) si vuestro modelo
-   maneja bien el menú.
+   para la palabra y nada más (backend chat).
+3. **Carga fría**: el chat 4B en CPU ≈ 23-25 s la primera carga (> timeout de
+   30 s marcado por carga); los modelos de decisión cargan mucho más rápido
+   (tev1:0.8b ≈ 2,5 s, laya ≈ 3,4 s, d1-omni ≈ 6 s). Igual: `keep_alive` en
+   el provider clasificador (el kit lo propaga en `decide()` y `chat()`); con
+   `keep_alive: "0"` cada pasada paga la recarga.
+4. **Latencia por turno** (en caliente): decisión 0,8b ≈ 0,24-0,59 s (laya /
+   tev1 / d1-omni) vs chat 0.8b ≈ 0,87 s y chat 4b ≈ 3,6 s. La pasada de
+   decisión es casi gratuita; el modo "auto" igual la omite para modelos
+   grandes de producción; `"off"` si vuestro modelo maneja bien el menú.
+5. **El wire de Ollama usa `content`, no el formato interno del kit (`text`)**:
+   un harness propio que mande `text` recibe mensajes vacíos y el modelo
+   responde chit-chat genérico — medición basura sin error visible (pasó con
+   el primer arnés; el kit nunca tuvo el bug: `toWireMessage` mapea
+   text→content). Ver el FIX documentado en `scripts/eval-intent-chat.mjs`.

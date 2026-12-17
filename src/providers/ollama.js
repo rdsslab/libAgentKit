@@ -181,6 +181,42 @@ export function createOllamaProvider({
     loadedContext,
     ensureContext,
 
+    /**
+     * Issue #23 (capa de decisión): POST /v1/systemone — endpoint de MODELOS
+     * DE DECISIÓN (tev1, laya, d1-omni, nimble…; Ollama ≥ 0.35). A diferencia
+     * de chat(), no genera texto: una pasada única devuelve `answers` con la
+     * `choice` elegida y las `probabilities`/`confidence` de cada opción —
+     * nada que parsear ni que alucinar. El payload de `questions` es del
+     * llamador (el router del kit manda las FILE/SEARCH/CALC/NONE medidas).
+     *
+     * `keep_alive` sale de `options` (mismo criterio que chat: el host lo fija
+     * al construir el provider — mantener el clasificador caliente evita las
+     * recargas frías de 20+s medidas en CPU).
+     *
+     * @param {object} args
+     * @param {string|object|Array} args.state Texto (o JSON) a juzgar.
+     * @param {object} args.questions Preguntas nombradas (type/instructions/criteria).
+     * @returns {Promise<object>} `answers` de la respuesta.
+     */
+    async decide({ state, questions, signal, timeoutMs = defaultTimeoutMs }) {
+      if (state === undefined || state === null) throw new AgentKitError("INPUT_INVALID", "decide requires a state");
+      if (!questions || typeof questions !== "object") throw new AgentKitError("INPUT_INVALID", "decide requires questions");
+      const body = { model, state, questions };
+      const keepAlive = (options ?? {}).keep_alive;
+      if (keepAlive !== undefined && keepAlive !== null) body.keep_alive = keepAlive;
+      const data = await postJson({
+        url: `${base()}/v1/systemone`,
+        body,
+        signal,
+        timeoutMs,
+        fetchImpl,
+      });
+      if (!data || typeof data !== "object" || !data.answers || typeof data.answers !== "object") {
+        throw new AgentKitError("PROVIDER_PROTOCOL", "decision provider returned no answers");
+      }
+      return data.answers;
+    },
+
     async chat({ messages, tools, signal, timeoutMs = defaultTimeoutMs }) {
       // Build options without undefined/null values; never force a seed by default.
       const cleanOptions = {};

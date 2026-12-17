@@ -34,14 +34,40 @@ import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
 
-export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentRouting = "auto" } = {}) {
+export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentBackend = undefined, intentRouting = "auto" } = {}) {
   assertProvider(provider);
   if (!["auto", "on", "off"].includes(intentRouting)) {
     throw new TypeError('intentRouting must be "auto", "on" or "off"');
   }
   // Issue #23 (router): el provider clasificador admite instancia O config
-  // ({ provider: "ollama", model, ... }) — se resuelve una vez, aquí.
-  const resolvedIntentProvider = intentProvider != null ? resolveProviderInstance(intentProvider) : null;
+  // ({ provider: "ollama", model, ... }) — se resuelve una vez, aquí. Las
+  // instancias de decisión (solo decide()) se aceptan tal cual.
+  const resolvedIntentProvider = intentProvider != null ? resolveIntentProvider(intentProvider) : null;
+  // Issue #23 (capa de decisión parametrizada): backend de la pasada 1.
+  //   "decision" — provider con decide() (/v1/systemone: tev1, laya, d1-omni).
+  //   "chat"     — provider con chat() + prompt v2 medido; SIN intentProvider
+  //                el modelo de producción hace las dos tareas (capa de
+  //                decisión pedida pero sin modelo aparte).
+  //   "off"      — sin pasada: el harness/host rutea como decida (keywords
+  //                de send({ intents }) o lógica propia).
+  // Default derivado (compat 1.18.0): provider presente → "chat"; ausente → "off".
+  const resolvedIntentBackend = intentBackend == null
+    ? (resolvedIntentProvider != null ? "chat" : "off")
+    : intentBackend;
+  if (!["decision", "chat", "off"].includes(resolvedIntentBackend)) {
+    throw new TypeError('intentBackend must be "decision", "chat" or "off"');
+  }
+  if (resolvedIntentBackend === "decision") {
+    if (!resolvedIntentProvider) {
+      throw new TypeError('intentBackend "decision" requires an intentProvider (a decision model, e.g. { provider: "ollama", model: "tev1:0.8b" })');
+    }
+    if (typeof resolvedIntentProvider.decide !== "function") {
+      throw new TypeError('intentBackend "decision" requires a provider with decide() (createOllamaProvider on a decision model); this provider does not expose it');
+    }
+  }
+  if (resolvedIntentBackend === "chat" && resolvedIntentProvider != null && typeof resolvedIntentProvider.chat !== "function") {
+    throw new TypeError('intentBackend "chat" requires a provider with chat()');
+  }
   return {
     createSession(options = {}) {
       // Issue #16: el `system` del agent es el DEFAULT de sus sesiones. Antes
@@ -51,7 +77,7 @@ export function createAgent({ provider, tools = [], limits = {}, system = null, 
       // createSession({ system }) sigue ganando; el estado importado gana a
       // todos (lo aplica el constructor).
       const withDefault = system != null && !("system" in options) ? { ...options, system } : options;
-      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentRouting }, ...withDefault });
+      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentBackend: resolvedIntentBackend, intentRouting }, ...withDefault });
     },
   };
 }
@@ -270,7 +296,7 @@ function parseIntentLabel(text) {
 }
 
 /**
- * Pasada 1 del router. Nunca lanza: el fallo se devuelve como
+ * Pasada 1 del router (backend CHAT). Nunca lanza: el fallo se devuelve como
  * { failed: true, code } y el turno sigue SIN forzado (fallback seguro).
  * La señal del usuario aborta la pasada (cancelación silenciosa: el turno
  * se cancela solo en su propia señal).
@@ -288,6 +314,58 @@ async function classifyIntentText({ intentProvider, text, signal }) {
       timeoutMs: INTENT_CLASSIFY_TIMEOUT_MS,
     });
     return { intent: parseIntentLabel(response?.text ?? ""), failed: false };
+  } catch (error) {
+    const code = error instanceof AgentKitError ? error.code : "ERROR";
+    return { intent: null, failed: true, code };
+  }
+}
+
+/**
+ * Issue #23 (capa de decisión): preguntas ESTRUCTURADAS para /v1/systemone —
+ * payload medido por el arnés de evaluación (scripts/eval-intent-decision.mjs,
+ * ronda 2026-12-17: tev1:0.8b 97% + FP 0/13; d1-omni:600m pasa con gate τ=0.6).
+ * Los nombres de opción FILE/SEARCH/CALC/NONE son compatibles con el parseo
+ * por prefijo del kit (parseIntentLabel) y con INTENT_TOOLS. Criteria en
+ * inglés (idioma de entrenamiento de los modelos de decisión); el estado
+ * medido es español. No cambiar a la ligera: es artefacto medido.
+ */
+const INTENT_DECISION_QUESTIONS = Object.freeze({
+  intent: {
+    type: "choice",
+    instructions: "Which option best describes what the user asks for? Choose exactly one.",
+    criteria: {
+      FILE: "The user asks to create, save or export a file (archivo, fichero, json, csv, txt, documento).",
+      SEARCH: "The user asks to search for current information or on the internet (news, prices, weather, latest versions, data from this year).",
+      CALC: "The user asks to perform arithmetic (combine numbers, calculator).",
+      NONE: "The message asks for no tool: greetings, self-introduction, questions, complaints, explanations, code shown in chat, short follow-ups. If in doubt, NONE.",
+    },
+  },
+});
+
+/**
+ * Pasada 1 del router (backend DECISION): /v1/systemone vía provider.decide().
+ * Misma disciplina que el backend chat: nunca lanza, fuera de esquema → NONE
+ * (fallback seguro medido), cancelación del usuario silenciosa. Las
+ * probabilidades/calibración del modelo quedan disponibles en el resultado
+ * (el gate por umbral es un knob pendiente —issue #23—; hoy se usa argmax).
+ */
+async function classifyIntentDecision({ provider, text, signal }) {
+  if (signal?.aborted) return { intent: null, failed: false };
+  try {
+    const answers = await provider.decide({
+      state: text,
+      questions: INTENT_DECISION_QUESTIONS,
+      signal,
+      timeoutMs: INTENT_CLASSIFY_TIMEOUT_MS,
+    });
+    const answer = answers?.intent;
+    const raw = typeof answer?.choice === "string" ? answer.choice : "";
+    return {
+      intent: parseIntentLabel(raw),
+      failed: false,
+      confidence: Number.isFinite(answer?.confidence) ? answer.confidence : null,
+      probabilities: answer?.probabilities && typeof answer.probabilities === "object" ? answer.probabilities : null,
+    };
   } catch (error) {
     const code = error instanceof AgentKitError ? error.code : "ERROR";
     return { intent: null, failed: true, code };
@@ -699,6 +777,21 @@ export function resolveProviderInstance(providerOrConfig) {
   throw new AgentKitError("INPUT_INVALID", `unknown provider type: ${String(provider)}`);
 }
 
+/**
+ * Issue #23: resolución del provider CLASIFICADOR de intención. Acepta
+ * instancias de chat (provider común) O de decisión (solo decide(): modelos
+ * systemone que no generan texto). Las configs ({ provider: "ollama", … })
+ * pasan por resolveProviderInstance como siempre — un provider de Ollama
+ * expone ambas métodos (chat + decide), así que sirve para los dos backends.
+ */
+function resolveIntentProvider(providerOrConfig) {
+  if (providerOrConfig && typeof providerOrConfig === "object") {
+    if (typeof providerOrConfig.chat === "function") return resolveProviderInstance(providerOrConfig);
+    if (typeof providerOrConfig.decide === "function") return providerOrConfig;
+  }
+  return resolveProviderInstance(providerOrConfig);
+}
+
 function normalizeQuoted(quoted) {
   if (!quoted || typeof quoted !== "object") return null;
   const text = typeof quoted.text === "string" ? quoted.text.trim().slice(0, 400) : "";
@@ -714,7 +807,7 @@ function formatQuotedForModel(quoted) {
 }
 
 export class AgentSession {
-  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null, attachmentImageResizer = null, intentProvider = null, intentRouting = undefined } = {}) {
+  constructor({ agent, id = null, scopeId = null, system = null, history = null, state = null, summary = null, tools = null, limits = null, allowedTools = null, permissions = null, onPermissionAsk = null, summarizer = null, onEvent = null, context = null, attachmentImageResizer = null, intentProvider = null, intentBackend = undefined, intentRouting = undefined } = {}) {
     if (state && history) {
       throw new AgentKitError("STATE_AND_HISTORY", "provide either `state` or `history`, not both (D-10)");
     }
@@ -734,12 +827,25 @@ export class AgentSession {
     if (this.#attachmentImageResizer != null && typeof this.#attachmentImageResizer !== "function") {
       throw new TypeError("attachmentImageResizer must be a function");
     }
-    // Issue #23 (router en dos etapas): provider clasificador de intención y
-    // modo de routing. createAgent resuelve la config a instancia; aquí se
-    // valida la forma (construcción directa de AgentSession).
+    // Issue #23 (router en dos etapas): provider clasificador de intención,
+    // backend de la pasada 1 y modo de routing. createAgent resuelve la config
+    // a instancia y deriva el backend; aquí se re-deriva (construcción directa)
+    // y se valida la forma según el backend: "decision" exige decide(),
+    // "chat" exige chat() (o ningún provider: el de producción hace las dos
+    // tareas).
     this.#intentProvider = intentProvider ?? agent?.intentProvider ?? null;
-    if (this.#intentProvider != null && typeof this.#intentProvider.chat !== "function") {
-      throw new TypeError("intentProvider must be a provider instance (chat)");
+    this.#intentBackend = intentBackend ?? agent?.intentBackend ?? (this.#intentProvider != null ? "chat" : "off");
+    if (!["decision", "chat", "off"].includes(this.#intentBackend)) {
+      throw new TypeError('intentBackend must be "decision", "chat" or "off"');
+    }
+    if (this.#intentBackend === "decision" && this.#intentProvider == null) {
+      throw new TypeError('intentBackend "decision" requires an intentProvider');
+    }
+    if (this.#intentProvider != null) {
+      const needed = this.#intentBackend === "decision" ? "decide" : "chat";
+      if (typeof this.#intentProvider[needed] !== "function") {
+        throw new TypeError(`intentBackend "${this.#intentBackend}" requires an intentProvider with ${needed}()`);
+      }
     }
     this.#intentRouting = intentRouting ?? agent?.intentRouting ?? "auto";
     if (!["auto", "on", "off"].includes(this.#intentRouting)) {
@@ -811,6 +917,7 @@ export class AgentSession {
   #summarizer;
   #attachmentImageResizer;
   #intentProvider;
+  #intentBackend;
   #intentRouting;
   #inFlight = false;
   #capabilitiesRefreshed = false;
@@ -962,8 +1069,8 @@ export class AgentSession {
       } else if (input.intents === "auto") {
         // Issue #23 (router): fuerza la pasada de clasificación ESTE turno,
         // incluso si el modo "auto" la omitiría por tamaño de modelo.
-        if (!this.#intentProvider) {
-          throw new AgentKitError("INPUT_INVALID", "intents 'auto' requires an intentProvider (createAgent/createRuntime)");
+        if (this.#intentBackend === "off") {
+          throw new AgentKitError("INPUT_INVALID", "intents 'auto' requires an intentProvider (or intentBackend 'chat'/'decision' to configure one)");
         }
         if (this.#intentRouting === "off") {
           throw new AgentKitError("INPUT_INVALID", "intents 'auto' but intentRouting is 'off'");
@@ -1019,23 +1126,31 @@ export class AgentSession {
       }
     }
     // Issue #23 (router en dos etapas): pasada de clasificación (pasada 1).
-    // Se ejecuta por defecto en TODOS los turnos cuando hay intentProvider
-    // ("default true" al inyectar): el modo manda ("on" siempre, "off" nunca,
-    // "auto" omite la pasada para modelos grandes >3B que manejen bien el
-    // menú). Se salta con keywords explícitas (intents: [...]) o con
-    // intents:"off" — el host explícito manda — y nunca pisa un requireTool
-    // ya fijado. El resultado (pasada 2) es el forzado vía el mecanismo
-    // requireTool existente: menú filtrado + nudge + requireToolRounds.
-    if (this.#intentProvider && !requireTool && !intentForced && !intentsOff && !intentsRequested) {
+    // Se ejecuta por defecto en TODOS los turnos cuando hay capa de decisión
+    // ("default true" al inyectar provider o fijar backend): el modo manda
+    // ("on" siempre, "off" nunca, "auto" omite la pasada para modelos grandes
+    // >3B que manejen bien el menú). Se salta con keywords explícitas
+    // (intents: [...]) o con intents:"off" — el host explícito manda — y nunca
+    // pisa un requireTool ya fijado. El resultado (pasada 2) es el forzado
+    // vía el mecanismo requireTool existente: menú filtrado + nudge +
+    // requireToolRounds.
+    //
+    // Backend de la pasada 1 (capa de decisión parametrizada):
+    //   "decision" → intentProvider.decide() (/v1/systemone, preguntas medidas).
+    //   "chat"     → intentProvider.chat() con el prompt v2; SIN intentProvider
+    //                el modelo de producción hace las dos tareas.
+    //   "off"      → sin pasada (el harness/host rutea como decida).
+    const intentClassifierProvider = this.#intentBackend === "chat" && !this.#intentProvider
+      ? this.#providerOrAgent()
+      : this.#intentProvider;
+    if (this.#intentBackend !== "off" && intentClassifierProvider && !requireTool && !intentForced && !intentsOff && !intentsRequested) {
       const routeThisSend = intentsClassify
         || this.#intentRouting === "on"
         || (this.#intentRouting === "auto" && modelNeedsRouting(this.#providerOrAgent()));
       if (routeThisSend && String(text ?? "").trim().length > 0) {
-        const classification = await classifyIntentText({
-          intentProvider: this.#intentProvider,
-          text,
-          signal: input.signal ?? null,
-        });
+        const classification = this.#intentBackend === "decision"
+          ? await classifyIntentDecision({ provider: intentClassifierProvider, text, signal: input.signal ?? null })
+          : await classifyIntentText({ intentProvider: intentClassifierProvider, text, signal: input.signal ?? null });
         if (classification.failed) {
           // El fallback seguro medido es NONE: el turno sigue SIN forzado.
           // La cancelación del usuario no avisa (el turno se cancela solo).

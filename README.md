@@ -283,16 +283,21 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   filtrado + nudge + `requireToolRounds`).
 - **Router en dos etapas (issue #23, "doble llamada")**: `intentProvider`
   (provider clasificador inyectado, instancia o config) activa el routing en
-  TODOS los turnos sin flags: una pasada barata de una palabra
-  (`FILE|SEARCH|CALC|NONE`, prompt y parseo medidos; fuera de esquema → NONE)
-  y el turno real con el forzado correspondiente. `intentRouting: "auto"`
-  (default) omite la pasada para modelos grandes (`modelInfo().parameterSizeB
-  > 3`; se re-evalúa por turno, se adapta a `switchModel`); `"on"`/`"off"`
-  fuerzan/desactivan. Por turno: `intents: "auto"` (fuerza la pasada) /
-  `"off"` (nada). Fallo del clasificador → `INTENT_CLASSIFY_FAILED` y el
-  turno sigue sin forzado (fallback seguro medido). Criterio de adopción,
-  trampas (`think` top-level, `num_predict`, carga fría) y métrica de
-  seguridad (FP sobre NONE): `docs/ADAPTADORES.md`.
+  TODOS los turnos sin flags: una pasada barata (`FILE|SEARCH|CALC|NONE`,
+  fuera de esquema → NONE) y el turno real con el forzado correspondiente.
+  **`intentBackend` parametriza la capa**: `"decision"` (modelo de decisión
+  dedicado vía `/v1/systemone` — tev1/laya/d1-omni: `decide()` devuelve
+  choice + probabilidades calibradas), `"chat"` (modelos de chat con el
+  prompt v2 medido; **sin `intentProvider` el modelo de producción hace las
+  dos tareas**) u `"off"` (sin capa: el harness rutea como decida).
+  `intentRouting: "auto"` (default) omite la pasada para modelos grandes
+  (`modelInfo().parameterSizeB > 3`; se re-evalúa por turno, se adapta a
+  `switchModel`); `"on"`/`"off"` fuerzan/desactivan. Por turno:
+  `intents: "auto"` / `"off"` / `["file"|"search"|"calc"]` (keywords).
+  Fallo del clasificador → `INTENT_CLASSIFY_FAILED` y el turno sigue sin
+  forzado (fallback seguro medido). Medición 2026-12-17 (5 modelos, 30 casos):
+  tev1:0.8b pasa el criterio de adopción (97%, FP 0/13, FILE 9/9, 587 ms);
+  criterio, trampas y tabla completa: `docs/ADAPTADORES.md`.
 - `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los
   nombres de tools del `policyFingerprint`: recortar o ampliar el juego ya no
   provoca `SESSION_RESET`. Sigue contando el proveedor/modelo y

@@ -2,6 +2,56 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.19.0] — 2026-12-17
+
+Issue #23: capa de decisión parametrizada — el host elige CÓMO se enruta la
+pasada de clasificación (modelo de decisión dedicado / modelo de chat / el
+modelo de producción mismo / sin capa).
+
+### Added
+- `intentBackend: "decision" | "chat" | "off"` (createAgent/createRuntime/
+  fábricas de baterías; default derivado — compat 1.18.0: provider presente →
+  `"chat"`, ausente → `"off"`):
+  - `"decision"`: pasada vía `/v1/systemone` con el payload de preguntas
+    FILE/SEARCH/CALC/NONE medido por el arnés (constante del kit, artefacto
+    medido). Exige un provider con `decide()`.
+  - `"chat"`: prompt v2 medido vía `chat()`. **Sin `intentProvider` el modelo
+    de producción hace las dos tareas** (capa de decisión pedida sin modelo
+    aparte — el caso que pidió el integrador).
+  - `"off"`: sin pasada — el harness/host rutea como decida (keywords o
+    lógica propia). `send({ intents: "auto" })` con backend off → INPUT_INVALID.
+- `decide({ state, questions, signal, timeoutMs })` en el provider Ollama
+  (POST `/v1/systemone`; devuelve `answers` con choice + probabilities +
+  confidence por pregunta). `keep_alive` se propaga desde `options` (mantener
+  el clasificador caliente evita las recargas frías medidas en CPU).
+- `resolveIntentProvider`: el provider clasificador acepta instancias de
+  CHAT o de DECISIÓN (solo `decide()`) + configs como siempre. Validación
+  temprana por backend (`TypeError` al construir, no a mitad de un turno).
+- `classifyIntentDecision`: misma disciplina que el backend chat — nunca
+  lanza, fuera de esquema → NONE (fallback seguro), cancelación del usuario
+  silenciosa, timeout acotado 30 s. Probabilities/confidence viajan en el
+  resultado interno (el gate por umbral `intentThreshold` queda pendiente —
+  issue #23; hoy se usa argmax).
+
+### Notes
+- Medición 2026-12-17 completa (5 modelos × 30 casos del apéndice, misma
+  máquina/metodología) documentada en `docs/ADAPTADORES.md` y publicada como
+  evidencia reproducible en el issue #23: **tev1:0.8b pasa el criterio de
+  adopción** (97%, FP 0/13, FILE 9/9, 587 ms mediana; gate τ=0.5 conserva
+  FILE 9/9 + SEARCH 6/7); d1-omni:600m pasaría SOLO con gate τ=0.6;
+  laya:322m-multilingüe rechazado (sus probabilidades no separan: "genera un
+  archivo…" → NONE conf 0.80); baselines qwen reproducen el apéndice al punto
+  (4b: 97% FP 0/13; 0.8b: 77% FP 5/13).
+- Trampa #5 añadida a ADAPTADORES (aprendida a la mala): el wire de Ollama
+  usa `content`, no el `text` interno del kit — un harness propio que mande
+  `text` produce medición basura sin error visible.
+
+### Pruebas
+- 10 nuevas en `tests/intent-backend.test.js` (backend decision end-to-end por
+  config + fetch systemone falso, self-classification chat, off + validaciones,
+  default derivado compat, runtime, fuera de esquema, clasificador caído);
+  suite en verde (575).
+
 ## [1.18.1] — 2026-12-17
 
 Tooling de medición del router de intenciones (issue #23). Sin cambios en el
