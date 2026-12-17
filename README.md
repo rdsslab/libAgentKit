@@ -90,10 +90,14 @@ const provider = createOpenAICompatibleProvider({ baseUrl: "http://host/v1", mod
   "warnings": [],                      // códigos estables con recuperabilidad
   "usage": null,                       // nunca inventado
   "error": null,
-  "statusReason": null,                // timeout|tool_limit|empty|cancelled|provider_error|context_overflow|rejected
+  "statusReason": null,                // timeout|tool_limit|empty|cancelled|provider_error|context_overflow|
+                                       // rejected|tool_simulated|require_tool_unmet|repeat_abort
   "statusDetail": null,                // detalle del motivo (cuando aplica)
-  "rejected": false,                   // confirm() rechazó la respuesta (K1)
-  "rejectReason": null,                // confirm_false|confirm_threw
+  "rejected": false,                   // confirm() o garbledText:"reject" rechazó la respuesta (K1/#21)
+  "rejectReason": null,                // confirm_false|confirm_threw|garbled_text
+  "language": "es",                    // best-effort del turno (issue #12): acentos/scripts,
+                                       // con nombres propios acentuados puede desviarse; la señal
+                                       // CON evidencia es el warning LANGUAGE_DEVIATION (#19)
   "sources": []                        // índice estable de fuentes del turno (K2)
 }
 ```
@@ -196,6 +200,14 @@ compartida; `detectHostHints()` lee RAM/hilos reales). En el CLI,
 explícito. En `createBatteriesRuntime`, `limits: "auto"` deriva de lo que el
 provider ya conoce, y `createBatteriesRuntimeAsync` refresca la detección
 Ollama antes de resolver.
+
+**Presupuesto por turno vs generación larga en CPU**: en un host CPU-only una
+generación de 100-220 s es trabajo real, no un cuelgue — pero las listas de
+60+ entradas (bibliotecas, catálogos, inventarios) expiran presupuestos de
+360 s aunque el modelo vaya bien. No es bug del kit ni del modelo: es el techo
+de throughput de la máquina. La mitigación es de UX del host: pedir contenido
+**acotado** ("las 10 primeras") o **dividir la entrega** en varios turnos, en
+vez de subir el timeout hasta que todo turno largo se coma el presupuesto.
 
 ## Modelos pequeños: obligar una tool y recortar el menú
 
@@ -327,6 +339,11 @@ del modelo o hacen que Ollama aborte la generación; la misma foto reducida a
   `tiny`/`small` con `vision: supported` en host CPU-only y lo documenta en
   `notes[]` (incluida la preferencia de temperatura baja — el default no se
   cambia, la decisión es del host).
+- **Cantidad también importa**: con modelos tiny/small de visión en CPU,
+  6-8 adjuntos por turno ya están en el borde de degeneration del encoder
+  (medido: 8 fotogramas galimatían, 5 fotogramas del mismo turno OK). El tope
+  `maxAttachmentsPerMessage` evita el truncado, no la degeneration — la guía
+  para hosts es pedir/reunir ≤6 imágenes por turno cuando el modelo sea ≤3B.
 - `RESPONSE_STUCK_REPEAT`: warning cuando el texto final es idéntico
   (normalizado) a la respuesta assistant más reciente del historial — el bucle
   de respuesta atrapada llega al contrato sin que el host tenga que difear su

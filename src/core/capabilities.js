@@ -38,6 +38,10 @@ export const KIT_CAPABILITIES = Object.freeze({
   repeatAbortSignal: true,      // #17: statusReason "repeat_abort" (PROVIDER_REPEAT_ABORT)
   stuckRepeatSignal: true,      // #18: RESPONSE_STUCK_REPEAT (respuesta idéntica a la anterior)
   perTurnLanguage: true,        // #19: send({ language }) + nota de sistema + LANGUAGE_DEVIATION
+  languageRetries: true,        // #21: reintento opt-in del desvío de idioma (LANGUAGE_RETRIED)
+  stuckRetries: true,           // #21: reintento opt-in de respuesta atrapada (STUCK_RETRIED)
+  garbledTextReject: true,      // #21: limits.garbledText "reject" (rechazo automático sin confirm())
+  languageAutoDetect: true,     // #21: send({ language: "auto" }) + detectConservativeLanguage()
   finalAnswerWithoutTools: true, // K9: llamada final sin tools al agotar maxToolRounds
   toolSimulationRetries: true,  // #6/#14: reintentos de TOOL_SIMULATED_IN_TEXT
   minResponseTextChars: true,   // RESPONSE_TOO_SHORT

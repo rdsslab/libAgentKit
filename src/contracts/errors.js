@@ -125,6 +125,14 @@ export const WARNING_CODES = Object.freeze([
   // apartó de él con evidencia decidida (detector conservador: en duda, no
   // se emite). Details: { requested, detected }. El host decide si reintentar.
   "LANGUAGE_DEVIATION",
+  // Issue #21: limits.languageRetries pidió reintentar el desvío de idioma
+  // con consigna neutra del kit. Details: { attempts, recovered, failedWith? }.
+  "LANGUAGE_RETRIED",
+  // Issue #21: limits.stuckRetries pidió reintentar la respuesta atrapada con
+  // consigna neutra del kit. Details: { attempts, recovered, sessionReset,
+  // failedWith? } — sessionReset viaja siempre en false: el kit no resetea la
+  // sesión automáticamente (el historial es dato del usuario).
+  "STUCK_RETRIED",
 ]);
 
 export class AgentKitError extends Error {

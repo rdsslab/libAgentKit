@@ -2,6 +2,66 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.15.0] — 2026-12-16
+
+Issues #20/#21 (evidencia del bucle de automejora 2026-12-16/17 con el bot
+puente OpenFusionAPI): recuperaciones de transporte opt-in + documentación de
+los hallazgos del reporte integral. Defaults = comportamiento histórico.
+
+### Added
+- `limits.languageRetries` (default 0, tope 5): con `send({ language })`, si la
+  evidencia detecta desvío, reintento con consigna neutra del kit (modo
+  reescritura — "vuelve a responder" no bastaba, medido). Warning
+  `LANGUAGE_RETRIED { attempts, recovered, failedWith? }`. Mismo criterio de
+  fallo que `emptyRetries` (D-08). (#21)
+- `limits.garbledText: "reject"` (nuevo valor): el kit rechaza el galimatías
+  automáticamente — `rejected: true` + `rejectReason: "garbled_text"` +
+  marcador `noResponse` en el commit — sin necesidad del hook `confirm()` que
+  todo host escribía. `RESPONSE_GARBLED` se mantiene; con `emptyRetries` se
+  intenta recuperar antes de rechazar. (#21)
+- `limits.stuckRetries` (default 0, tope 5): con `RESPONSE_STUCK_REPEAT`,
+  reintento con consigna de no repetición. Warning `STUCK_RETRIED
+  { attempts, recovered, sessionReset }` — `sessionReset` viaja SIEMPRE en
+  `false`: el kit no resetea la sesión automáticamente (el historial es dato
+  del usuario); el host conserva `deleteScope` como último recurso. (#21)
+- `detectConservativeLanguage(text)` exportada desde `src/core/session.js`:
+  detección de idioma por function words (forma, no contenido; ni acentos ni
+  scripts) — hosts y kit cuentan las mismas palabras (cierra el caso "Raúl").
+  Devuelve `"es"`/`"en"`/`null` (sin decisión). (#21)
+- `send({ language: "auto" })`: resuelve el idioma del mensaje del usuario con
+  ese detector; sin decisión, sin nota ni señal este turno. (#21)
+
+### Changed (documentación — issue #20)
+- `tools/web-search/README.md`: contrato explícito del provider inyectable
+  `search` → `{ engine, results: [{title,url,snippet,date?}] }`. Un array
+  pelado deja `results = []` sin error visible ("no encuentra información" +
+  `sources` vacías: costó un loop completo diagnosticarlo).
+- README (contrato del envelope): `statusReason` completado
+  (`tool_simulated`, `require_tool_unmet`, `repeat_abort`), `rejectReason`
+  incluye `garbled_text`, y el campo `language` aparece con su nota
+  best-effort (la señal con evidencia es `LANGUAGE_DEVIATION`).
+- README (timeouts): presupuesto por turno vs generación larga en CPU — las
+  listas de 60+ entradas expiran 360 s; mitigación de UX (pedir acotado o
+  dividir entregas), no es bug.
+- README (imágenes): cantidad también importa — 6-8 adjuntos por turno ya
+  están en el borde de degeneration del encoder con modelos ≤3B en CPU.
+- `docs/SYSTEM_PROMPT.md`: `envelope.language` es best-effort (acentos/scripts;
+  el caso "Raúl"); para recuperaciones usar la señal con evidencia.
+- `docs/ADAPTADORES.md`: sección «Patrones de host de referencia» — los
+  patrones del bot puente (trigger de idioma ignorando citas, unwrap de valla
+  exterior, rescate de archivo desde la valla, frase decorativa EN suprimida
+  con artefacto), marcados como política de host + ejemplo
+  `attachmentImageResizer` con ffmpeg para JPEG.
+
+### Notes
+- `kitCapabilities()` añade `languageRetries`, `stuckRetries`,
+  `garbledTextReject` y `languageAutoDetect`.
+- Lo que el issue #21 descarta mover al kit se respeta: regex de producto,
+  transporte Telegram y política de entrega del host siguen en el host.
+
+### Pruebas
+- 14 nuevas en `tests/issue21.test.js`; suite en verde (519).
+
 ## [1.14.0] — 2026-12-16
 
 Issue #19 (evidencia 2026-12-16/17, `lfm3-omni:2b` en CPU): el idioma pedido

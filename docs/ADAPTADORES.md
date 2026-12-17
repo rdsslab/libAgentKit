@@ -181,3 +181,74 @@ const runtime = createRuntime({
 
 El `policyFingerprint` se calcula por scope con las opciones efectivas: si las
 tools de un chat cambian, solo ese chat se reinicia (`SESSION_RESET`).
+
+## Patrones de host de referencia (bot puente OpenFusionAPI, issue #20)
+
+Patrones que el bot puente acumuló durante el bucle de automejora 2026-12-16/17
+(y que costaron loops enteros diagnosticar). Son **política de host**, no
+comportamiento del kit: el kit da las señales, el host decide qué hacer con
+ellas. Se documentan aquí para que otro host no los reimplemente a ciegas.
+
+1. **Trigger de idioma**: desde 1.14.0/1.15.0 el kit lo cubre —
+   `send({ language })` + `LANGUAGE_DEVIATION` + `detectConservativeLanguage()`
+   (function words, ignora acentos: el caso "Raúl" ya no etiqueta inglés como
+   `es`). El refinamiento que queda en el host es **ignorar pasajes citados**
+   al detectar el idioma del mensaje del usuario (una cita larga EN dentro de
+   un mensaje ES sesga cualquier recuento).
+2. **Unwrap de valla exterior**: cuando el modelo vuelca el contenido dentro de
+   una valla ```text de adorno (en vez de llamar `create_file`), el host puede
+   desenvolver la valla para entregar el contenido. Es decisión de entrega del
+   host: el kit informa creación/respuesta, la presentación la decide el bot.
+3. **Rescate de archivo desde la valla cuando `create_file` sale unmet**:
+   mismo origen que (2) — el pedido explícito de archivo se cumplió "en texto".
+   Señal del kit: `REQUIRE_TOOL_UNMET` / ausencia de la ejecución en
+   `envelope.toolExecutions`.
+4. **Frase decorativa EN suprimida con artefacto**: si el turno produce un
+   artefacto válido pero la frase que lo acompaña está en otro idioma (y el
+   host pidió uno), suprimirla es política de entrega del host — la señal es
+   `LANGUAGE_DEVIATION` + `envelope.sources`/artefacto presentes.
+
+### Ejemplo: `attachmentImageResizer` para JPEG (ffmpeg)
+
+El núcleo reduce PNG con `node:zlib` sin dependencias; JPEG requiere
+re-codificar (fuera del núcleo a propósito). El hook del host encaja ffmpeg —
+la misma dependencia opcional que ya usa el extractor de fotogramas:
+
+```js
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+async function ffmpegImageResizer(bytes, info) {
+  const { mimeType, maxEdge } = info;
+  const ext = mimeType === "image/png" ? ".png" : ".jpg";
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ak-resize-"));
+  const src = path.join(dir, `in${ext}`);
+  const dst = path.join(dir, `out${ext}`);
+  try {
+    await fs.writeFile(src, bytes);
+    // scale=min(maxEdge…): ffmpeg reduce solo si hace falta; -2 preserva paridad.
+    await new Promise((resolve, reject) => {
+      execFile("ffmpeg", [
+        "-y", "-loglevel", "error", "-i", src,
+        "-vf", `scale='if(gt(iw,${maxEdge}),${maxEdge},iw)':'if(gt(ih,${maxEdge}),${maxEdge},ih)':'-2'`,
+        "-q:v", "5", dst,
+      ], { timeout: 20_000 }, (error) => (error ? reject(error) : resolve()));
+    });
+    return await fs.readFile(dst);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+createAgent({
+  provider,
+  limits: { attachmentImageMaxEdge: 1280 },   // política tiny/small con visión en CPU
+  attachmentImageResizer: ffmpegImageResizer, // JPEG y compañía
+});
+```
+
+Si el hook lanza o devuelve algo que no reduce, el kit emite
+`ATTACHMENT_IMAGE_UNRESIZED` y envía la imagen tal cual: nunca pierde el
+adjunto en silencio.

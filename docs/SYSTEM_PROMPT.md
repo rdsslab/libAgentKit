@@ -90,6 +90,16 @@ Lo que el kit **no** hace: traducir la respuesta (eso es contenido, no
 transporte) ni tocar el prompt medido de arriba — `language` es un knob de
 refuerzo por turno, no un reemplazo.
 
+### `envelope.language` es best-effort (no la señal con evidencia)
+
+El campo `language` del envelope (#12) detecta por acentos y scripts: un
+párrafo en inglés con un nombre propio acentuado ("Raúl") puede etiquetarse
+`"es"`. Para decidir **recuperaciones** (reintentar, reescribir, avisar) usá
+la señal con evidencia: el warning `LANGUAGE_DEVIATION` (#19), que recuenta
+function words — hosts y kit cuentan las mismas palabras vía
+`detectConservativeLanguage()` exportada, y `send({ language: "auto" })`
+resuelve el idioma del usuario con ese mismo detector.
+
 ## Qué trae el kit (1.12.0)
 
 El prompt **no** es el default del núcleo (el `system` es política del host y

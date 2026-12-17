@@ -60,7 +60,9 @@ export const DEFAULT_LIMITS = Object.freeze({
   finalAnswerWithoutTools: true,
   // K6: detección opt-in de texto final incoherente. "off" no añade
   // heurísticas de contenido (postura por defecto del kit); "warn" añade
-  // RESPONSE_GARBLED cuando la señal es inequívoca.
+  // RESPONSE_GARBLED cuando la señal es inequívoca; "reject" (issue #21) además
+  // rechaza el galimatías automáticamente (rejected + rejectReason:"garbled_text"
+  // + marcador noResponse en el commit) — sin necesidad del hook confirm().
   garbledText: "off",
   // Issue #14: reintentos cuando el modelo escribe una tool como texto en vez
   // de llamarla (TOOL_SIMULATED_IN_TEXT). 1 = comportamiento histórico.
@@ -76,6 +78,17 @@ export const DEFAULT_LIMITS = Object.freeze({
   // recortar el presupuesto del turno a ATTACHMENT_TIMEOUT.timeoutMs (no
   // gastar minutos en un modelo pequeño que no va a responder). Default off.
   autoTimeoutByAttachments: false,
+  // Issue #21: si send({ language }) pidió un idioma y la evidencia detecta
+  // desvío, reintentar con consigna neutra del kit (mismo patrón que
+  // emptyRetries). Warning LANGUAGE_RETRIED { attempts, recovered }. 0 = solo
+  // señal (LANGUAGE_DEVIATION), el host decide. Tope: 5.
+  languageRetries: 0,
+  // Issue #21: si RESPONSE_STUCK_REPEAT (respuesta idéntica a la anterior),
+  // reintentar con consigna neutra del kit. Warning STUCK_RETRIED
+  // { attempts, recovered, sessionReset }. El kit NO resetea la sesión solo
+  // (el historial es dato del usuario): sessionReset viaja siempre en false y
+  // el host conserva deleteScope como último recurso. 0 = solo señal. Tope: 5.
+  stuckRetries: 0,
   // Issue #17: tope de resolución (lado mayor, px) para adjuntos de imagen.
   // Medido con lfm3-omni:2b en CPU: ≥2 MP degenera el texto o aborta el
   // provider; ≤0.9 MP (720×1280) funciona. 0 = desactivado (comportamiento
@@ -121,6 +134,8 @@ const POSITIVE_INT_KEYS = [
   "emptyRetries",
   "continuations",
   "attachmentImageMaxEdge",
+  "languageRetries",
+  "stuckRetries",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -130,6 +145,7 @@ function assertPositiveIntOrNull(key, value) {
   // toolSimulationRetries accepts 0 to disable the simulation retry.
   // emptyRetries/continuations accept 0: it is their default (feature off).
   // attachmentImageMaxEdge accepts 0: disabled (send the image as-is).
+  // languageRetries/stuckRetries accept 0: signal-only (historical behavior).
   const zeroAcceptable = new Set([
     "providerRetries",
     "minResponseTextChars",
@@ -137,6 +153,8 @@ function assertPositiveIntOrNull(key, value) {
     "emptyRetries",
     "continuations",
     "attachmentImageMaxEdge",
+    "languageRetries",
+    "stuckRetries",
   ]);
   const minimum = zeroAcceptable.has(key) ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
@@ -194,8 +212,8 @@ export function resolveLimits(overrides = {}) {
     resolved.attachmentOverflow = overrides.attachmentOverflow;
   }
   if ("garbledText" in overrides) {
-    if (!["off", "warn"].includes(overrides.garbledText)) {
-      throw new TypeError('limits.garbledText must be "off" or "warn"');
+    if (!["off", "warn", "reject"].includes(overrides.garbledText)) {
+      throw new TypeError('limits.garbledText must be "off", "warn" or "reject"');
     }
     resolved.garbledText = overrides.garbledText;
   }

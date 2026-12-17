@@ -2,6 +2,32 @@
 
 Tool opcional de producción (v2 §8): búsqueda web con **interfaz inyectable**.
 
+## Contrato del provider inyectable (`search`)
+
+La función `search` que inyectas en `createWebSearchTool({ search })` **debe**
+devolver un objeto con esta forma:
+
+```js
+{ engine: "searxng", results: [{ title, url, snippet, date? }, …] }
+```
+
+El handler lee `outcome.results` y descarta cualquier fila sin `url`. Un
+**array pelado** (`[{title,url,…}]`, sin el envoltorio `{ engine, results }`)
+da `results = []`: la tool responde "no hay resultados", el modelo "no
+encuentra información" y `envelope.sources` sale vacío — sin ningún error que
+delate la forma. Si tu proveedor devuelve otra cosa (p. ej. `{web:{results}}`
+de Brave), envuélvelo:
+
+```js
+search: async (input) => {
+  const raw = await miBrave(input);            // { web: { results: […] } }
+  return { engine: "brave", results: raw.web.results };
+}
+```
+
+`engine` es informativo (termina en `outcome.engine` / el bloque json); lo
+crítico es `results` con `url` por fila.
+
 ## Opción recomendada: SearXNG local (gratis, sin scraping)
 
 SearXNG hace el trabajo anti-bot por nosotros y expone JSON limpio:

@@ -94,6 +94,41 @@ const SPANISH_FUNCTION_WORDS = new Set([
 ]);
 
 /**
+ * Recuento de function words DISTINTOS por idioma (forma, no contenido).
+ * Base compartida del detector conservador y de la evidencia de desvío.
+ */
+function countFunctionWords(value) {
+  const words = String(value ?? "").toLowerCase().match(/[\p{L}]+/gu) ?? [];
+  const seen = new Set();
+  let en = 0;
+  let es = 0;
+  for (const word of words) {
+    if (seen.has(word)) continue;
+    if (ENGLISH_FUNCTION_WORDS.has(word)) { seen.add(word); en += 1; }
+    else if (SPANISH_FUNCTION_WORDS.has(word)) { seen.add(word); es += 1; }
+  }
+  return { es, en };
+}
+
+/**
+ * Issue #21: detección de idioma CONSERVADORA exportada para que hosts y kit
+ * cuenten las mismas palabras (el `langOf` propio de cada host divergía del
+ * del kit —caso "Raúl": un párrafo EN etiquetado 'es' por los acentos del
+ * nombre—). Solo forma: function words, ni acentos ni scripts ni contenido.
+ *
+ * Devuelve "es" (alguna marca española), "en" (≥2 function words inglesas y
+ * ninguna española) o null (sin decisión — el host/kit deben callar).
+ */
+export function detectConservativeLanguage(text) {
+  const value = String(text ?? "").trim();
+  if (!value) return null;
+  const { es, en } = countFunctionWords(value);
+  if (es > 0) return "es";
+  if (en >= 2) return "en";
+  return null;
+}
+
+/**
  * Issue #19: evidencia de idioma de un texto final frente al idioma pedido.
  * Devuelve `{ verdict, es, en }` con verdict "match" (hay señal del idioma
  * pedido), "deviation" (evidencia decidida de que NO es ese idioma) o
@@ -108,15 +143,7 @@ const SPANISH_FUNCTION_WORDS = new Set([
 function languageEvidence(text, requested) {
   const value = String(text ?? "").trim();
   if (!value) return { verdict: "unknown", es: 0, en: 0 };
-  const words = value.toLowerCase().match(/[\p{L}]+/gu) ?? [];
-  const seen = new Set();
-  let en = 0;
-  let es = 0;
-  for (const word of words) {
-    if (seen.has(word)) continue;
-    if (ENGLISH_FUNCTION_WORDS.has(word)) { seen.add(word); en += 1; }
-    else if (SPANISH_FUNCTION_WORDS.has(word)) { seen.add(word); es += 1; }
-  }
+  const { es, en } = countFunctionWords(value);
   if (requested === "es") {
     // Cualquier marca ES gana a la evidencia EN (citas, nombres, préstamos).
     if (es > 0) return { verdict: "match", es, en };
@@ -137,6 +164,20 @@ const LANGUAGE_TURN_NOTE = Object.freeze({
   es: "LANGUAGE: write your ENTIRE reply in Spanish, including long syntheses that use sources or tool results written in other languages — translate their content into Spanish (keep proper nouns, brands and citations as they are). The user writes in Spanish.",
   en: "LANGUAGE: write your ENTIRE reply in English, including long syntheses that use sources or tool results written in other languages. The user writes in English.",
 });
+
+// Issue #21: consigna neutra del reintento de idioma (límite languageRetries).
+// Modo reescritura (la iteración v325 del host puente demostró que "vuelve a
+// responder" no bastaba: el modelo re-escribía en inglés si no se le dice que
+// reescriba la MISMA respuesta). Sin información nueva: es transporte.
+const LANGUAGE_RETRY_INSTRUCTION = Object.freeze({
+  es: "Your previous reply was not in Spanish. Rewrite the SAME answer in Spanish, keeping proper nouns, brands and citations as they are. Do not add new information.",
+  en: "Your previous reply was not in English. Rewrite the SAME answer in English. Do not add new information.",
+});
+
+// Issue #21: consigna neutra del reintento de respuesta atrapada
+// (límite stuckRetries). Misma familia que emptyRetries/languageRetries.
+const STUCK_RETRY_INSTRUCTION =
+  "Your previous reply repeated an answer you already gave. Do not repeat it: give a different, useful answer based on what you know, or say plainly that you have no more information.";
 
 function detectSearchIntent(text) {
   const s = String(text ?? "").trim();
@@ -653,9 +694,15 @@ export class AgentSession {
     // que el detector de desvío puede verificar de forma conservadora; pedir
     // otro idioma daría una nota de sistema pero nunca una señal (y un knob
     // que avisa de la mitad de las veces es peor que uno acotado).
-    const languageRequest = input.language == null ? null : input.language;
+    // Issue #21: "auto" resuelve el idioma del mensaje con el detector
+    // conservador del kit (detectConservativeLanguage) — hosts y kit cuentan
+    // las mismas palabras. Sin decisión (null) → sin nota ni señal este turno.
+    let languageRequest = input.language == null ? null : input.language;
+    if (languageRequest === "auto") {
+      languageRequest = detectConservativeLanguage(text);
+    }
     if (languageRequest !== null && languageRequest !== "es" && languageRequest !== "en") {
-      throw new AgentKitError("INPUT_INVALID", "language must be one of: es, en");
+      throw new AgentKitError("INPUT_INVALID", "language must be one of: es, en, auto");
     }
     const searchIntentTool = typeof input.searchIntentTool === "string" && input.searchIntentTool.length > 0
       ? input.searchIntentTool
@@ -1012,7 +1059,9 @@ export class AgentSession {
       const unreadableReason = (t) => {
         const text = t.text ?? "";
         if (text.trim().length === 0) return "empty";
-        if (this.#limits.garbledText === "warn" && looksGarbled(text)) return "garbled";
+        // "warn" y "reject" (issue #21) cuentan como ilegible para el
+        // reintento: primero se intenta recuperar, si persiste se actúa.
+        if (this.#limits.garbledText !== "off" && looksGarbled(text)) return "garbled";
         return null;
       };
       let attempts = 0;
@@ -1107,6 +1156,59 @@ export class AgentSession {
       }
     }
 
+    // Issue #19 + #21: desvío de idioma y reintento opt-in
+    // (limits.languageRetries). La detección es la evidencia conservadora
+    // (languageEvidence); el reintento usa consigna neutra del kit — misma
+    // familia que emptyRetries/continuations, con el mismo criterio de fallo
+    // (D-08: si el reintento falla, vale el resultado previo) y el mismo tope.
+    let languageRetry = null;
+    let languageDeviation = null;
+    const languageRetries = Math.max(0, Math.min(5, Number(this.#limits.languageRetries ?? 0)));
+    if (languageRequest && (turn.outcome === "response" || turn.outcome === "rounds_exhausted")) {
+      let attempts = 0;
+      let deviation = languageEvidence(turn.text ?? "", languageRequest);
+      let failedWith = null;
+      while (deviation.verdict === "deviation" && attempts < languageRetries) {
+        attempts += 1;
+        turn.messages.push({ role: "system", text: LANGUAGE_RETRY_INSTRUCTION[languageRequest] });
+        const retryTurn = await rerunLoop(turn.messages);
+        if (retryTurn.outcome === "ask_user") {
+          retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+          turn = retryTurn;
+          deviation = { verdict: "unknown", es: 0, en: 0 };
+          break;
+        }
+        if (retryTurn.outcome === "cancelled") {
+          if (input.signal?.aborted) turn = retryTurn;
+          failedWith = "cancelled";
+          break;
+        }
+        if (retryTurn.outcome === "provider_error") {
+          failedWith = "provider_error";
+          break;
+        }
+        retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+        turn = retryTurn;
+        deviation = languageEvidence(turn.text ?? "", languageRequest);
+      }
+      if (attempts > 0) {
+        languageRetry = {
+          attempts,
+          recovered: deviation.verdict !== "deviation",
+          ...(failedWith ? { failedWith } : {}),
+        };
+      }
+      // `detected` se deriva de la MISMA evidencia (no de detectLanguage, que
+      // es más burdo: una tilde en un nombre propio no debe contradecir el
+      // veredicto). En duda (unknown) el kit calla: no hay señal.
+      if (deviation.verdict === "deviation") {
+        const detected = deviation.es > 0 ? "es"
+          : deviation.en > 0 ? "en"
+          : (detectLanguage(turn.text ?? "") ?? "other");
+        languageDeviation = { requested: languageRequest, detected };
+      }
+    }
+
     // Issue #18 (+ observación de #17): respuesta atrapada — el texto final es
     // idéntico (normalizado: espacios colapsados) a la entrada assistant más
     // reciente con texto del historial. Señal ESTRUCTURAL (igualdad, no
@@ -1114,36 +1216,67 @@ export class AgentSession {
     // que difear su propio almacenamiento para detectar el bucle. Se compara
     // contra la entrada más reciente CON texto: los marcadores noResponse
     // (text:"") no son objetivo de comparación.
+    const findStuckRepeat = (finalText) => {
+      const normalized = (finalText ?? "").trim().replace(/\s+/g, " ");
+      if (!normalized) return null;
+      for (let i = this.#history.length - 1; i >= 0; i -= 1) {
+        const entry = this.#history[i];
+        if (entry?.role !== "assistant") continue;
+        const previous = String(entry.text ?? "").trim();
+        if (!previous) continue;
+        if (previous.replace(/\s+/g, " ") === normalized) {
+          return { previousMessageId: entry.messageId ?? null, chars: normalized.length };
+        }
+        break;
+      }
+      return null;
+    };
     let stuckRepeat = null;
     if (turn.outcome === "response" || turn.outcome === "rounds_exhausted") {
-      const normalized = (turn.text ?? "").trim().replace(/\s+/g, " ");
-      if (normalized.length > 0) {
-        for (let i = this.#history.length - 1; i >= 0; i -= 1) {
-          const entry = this.#history[i];
-          if (entry?.role !== "assistant") continue;
-          const previous = String(entry.text ?? "").trim();
-          if (!previous) continue;
-          if (previous.replace(/\s+/g, " ") === normalized) {
-            stuckRepeat = { previousMessageId: entry.messageId ?? null, chars: normalized.length };
-          }
-          break;
-        }
-      }
+      stuckRepeat = findStuckRepeat(turn.text);
     }
 
-    // Issue #19: señal de desvío de send({ language }). Solo con evidencia
-    // decidida (languageEvidence): un falso positivo haría reintentar al host
-    // respuestas que estaban bien, así que en duda el kit calla. `detected`
-    // se deriva de la MISMA evidencia (no de detectLanguage, que es más burdo:
-    // una tilde en un nombre propio no debe contradecir el veredicto).
-    let languageDeviation = null;
-    if (languageRequest && (turn.outcome === "response" || turn.outcome === "rounds_exhausted")) {
-      const evidence = languageEvidence(turn.text ?? "", languageRequest);
-      if (evidence.verdict === "deviation") {
-        const detected = evidence.es > 0 ? "es"
-          : evidence.en > 0 ? "en"
-          : (detectLanguage(turn.text ?? "") ?? "other");
-        languageDeviation = { requested: languageRequest, detected };
+    // Issue #21: reintento opt-in de respuesta atrapada (limits.stuckRetries).
+    // El kit NO resetea la sesión automáticamente: el historial es dato del
+    // usuario y borrarlo desde una señal de warning sería destructivo. La
+    // recuperación es la consigna neutra (misma familia que emptyRetries);
+    // STUCK_RETRIED lo dice explícitamente (sessionReset: false) y el host
+    // conserva deleteScope/dropSession como último recurso.
+    const stuckRetries = Math.max(0, Math.min(5, Number(this.#limits.stuckRetries ?? 0)));
+    let stuckRetry = null;
+    if (stuckRepeat && stuckRetries > 0 && (turn.outcome === "response" || turn.outcome === "rounds_exhausted")) {
+      let attempts = 0;
+      let failedWith = null;
+      while (stuckRepeat && attempts < stuckRetries) {
+        attempts += 1;
+        turn.messages.push({ role: "system", text: STUCK_RETRY_INSTRUCTION });
+        const retryTurn = await rerunLoop(turn.messages);
+        if (retryTurn.outcome === "ask_user") {
+          retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+          turn = retryTurn;
+          stuckRepeat = null;
+          break;
+        }
+        if (retryTurn.outcome === "cancelled") {
+          if (input.signal?.aborted) turn = retryTurn;
+          failedWith = "cancelled";
+          break;
+        }
+        if (retryTurn.outcome === "provider_error") {
+          failedWith = "provider_error";
+          break;
+        }
+        retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+        turn = retryTurn;
+        stuckRepeat = findStuckRepeat(turn.text);
+      }
+      if (attempts > 0) {
+        stuckRetry = {
+          attempts,
+          recovered: !stuckRepeat,
+          sessionReset: false,
+          ...(failedWith ? { failedWith } : {}),
+        };
       }
     }
 
@@ -1193,12 +1326,32 @@ export class AgentSession {
         stuckRepeat,
       );
     }
+    if (stuckRetry) {
+      addWarning(
+        envelope,
+        "STUCK_RETRIED",
+        stuckRetry.recovered
+          ? `the response repeated the previous one; a neutral retry broke the loop (${stuckRetry.attempts} attempt(s))`
+          : `the response repeated the previous one and the retry did not break the loop (${stuckRetry.attempts} attempt(s)); the host may reset the scope`,
+        { attempts: stuckRetry.attempts, recovered: stuckRetry.recovered, sessionReset: stuckRetry.sessionReset, ...(stuckRetry.failedWith ? { failedWith: stuckRetry.failedWith } : {}) },
+      );
+    }
     if (languageDeviation) {
       addWarning(
         envelope,
         "LANGUAGE_DEVIATION",
         `the final answer is not in the requested language (${languageDeviation.requested}); the host may retry with its own strategy`,
         languageDeviation,
+      );
+    }
+    if (languageRetry) {
+      addWarning(
+        envelope,
+        "LANGUAGE_RETRIED",
+        languageRetry.recovered
+          ? `the answer deviated from the requested language; a neutral retry recovered it (${languageRetry.attempts} attempt(s))`
+          : `the answer deviated from the requested language and the retry did not recover it (${languageRetry.attempts} attempt(s))`,
+        { attempts: languageRetry.attempts, recovered: languageRetry.recovered, ...(languageRetry.failedWith ? { failedWith: languageRetry.failedWith } : {}) },
       );
     }
     envelope.toolExecutions = turn.toolExecutions;
@@ -1235,6 +1388,7 @@ export class AgentSession {
     }
 
     // Text, JSON and artifact blocks.
+    let garbledDetected = false;
     if (turn.outcome === "rounds_exhausted") {
       addWarning(envelope, "TOOL_LIMIT_ROUNDS", `tool round limit (${this.#limits.maxToolRounds}) reached; the result may be partial`);
       envelope.statusReason = STATUS_REASON.TOOL_LIMIT;
@@ -1258,7 +1412,10 @@ export class AgentSession {
       const hasVisibleText = turn.text.trim().length > 0;
       if (hasVisibleText) {
         addTextBlock(envelope, turn.text);
-        if (this.#limits.garbledText === "warn" && looksGarbled(turn.text)) {
+        // "warn" avisa (histórico); "reject" (issue #21) además activa el
+        // rechazo automático más abajo — mismo detector, misma señal.
+        if (this.#limits.garbledText !== "off" && looksGarbled(turn.text)) {
+          garbledDetected = true;
           addWarning(envelope, "RESPONSE_GARBLED", "the final text looks incoherent or unreadable", { chars: turn.text.length });
         }
       }
@@ -1329,11 +1486,23 @@ export class AgentSession {
       }
     }
 
+    // Issue #21: garbledText "reject" — el kit rechaza el galimatías por su
+    // cuenta, sin esperar el hook confirm() del host (todo host escribía ese
+    // hook de 3 líneas). Mismo camino estructurado que D-16: rejected +
+    // rejectReason + marcador noResponse en el commit (el texto malo nunca se
+    // commitea). Si el host además tiene confirm y lo usa, este manda: su
+    // veredicto pisa el motivo (RESPONSE_REJECTED deja rastro de ambos).
+    let rejected = false;
+    if (this.#limits.garbledText === "reject" && garbledDetected && envelope.status === STATUS.COMPLETED) {
+      rejected = true;
+      envelope.rejected = true;
+      envelope.rejectReason = "garbled_text";
+    }
+
     // 1e (D-16): validación del host antes del commit. Solo turnos con
     // respuesta final; ask_user/cancelled/failed siguen su propio ciclo. Un
     // hook que lanza se trata como rechazo explícito, nunca como `failed` a
     // posteriori (el turno ya ocurrió y se comunica tal cual).
-    let rejected = false;
     if (confirm && envelope.status === STATUS.COMPLETED) {
       let approved = true;
       let threw = null;
