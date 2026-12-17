@@ -266,6 +266,20 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   el kit emite `TOOL_SIMULATED_IN_TEXT`, reintenta 1 vez y **no commitea** la
   respuesta simulada (evita contaminar historial/resumen). Si persiste, entrega
   con warning + `statusReason:"tool_simulated"`.
+- **Confabulación de éxito (issue #23)**: `limits.actionClaims: "warn"` activa
+  `ACTION_CLAIM_UNBACKED` — el texto final afirma una acción de tool ("he
+  generado el archivo", "he buscado en internet") que ninguna ejecución del
+  turno respaldó. `limits.claimRetries` (default 0, tope 5) reintenta con
+  consigna neutra ("llama la tool o di que no la llamaste", warning
+  `CLAIM_RETRIED`). Heurística de vocabulario acotada es/en: solo fiscaliza
+  categorías cuya tool está registrada en la sesión, las negaciones no son
+  claims y en duda el kit calla. Requiere `actionClaims:"warn"` (invariante:
+  `claimRetries` sin detección lanza `TypeError` — config fantasma, lección H17).
+- **Intenciones genéricas → tool (issue #23)**: `send({ intents: ["file",
+  "search"] })` fuerza `create_file`/`web_search` cuando el texto del usuario
+  delata la intención (keywords acotadas es/en; precedente: `searchIntent`).
+  El host no necesita regex de producto para intenciones genéricas; el force
+  queda acotado como `requireTool` (menú filtrado + nudge + `requireToolRounds`).
 - `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los
   nombres de tools del `policyFingerprint`: recortar o ampliar el juego ya no
   provoca `SESSION_RESET`. Sigue contando el proveedor/modelo y

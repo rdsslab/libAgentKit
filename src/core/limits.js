@@ -89,6 +89,18 @@ export const DEFAULT_LIMITS = Object.freeze({
   // (el historial es dato del usuario): sessionReset viaja siempre en false y
   // el host conserva deleteScope como último recurso. 0 = solo señal. Tope: 5.
   stuckRetries: 0,
+  // Issue #23: detección opt-in de claims de acción SIN respaldo ("he creado
+  // el archivo" sin ejecución de tool que lo respalde) → warning
+  // ACTION_CLAIM_UNBACKED. "off" no añade heurísticas de vocabulario (misma
+  // postura que garbledText); "warn" activa la detección (y el gate de
+  // claimRetries — ver la invariante de abajo).
+  actionClaims: "off",
+  // Issue #23: con ACTION_CLAIM_UNBACKED detectado, reintento con consigna
+  // neutra ("llama a la tool o di que no la llamaste"). Warning CLAIM_RETRIED
+  // { attempts, recovered }. Requiere actionClaims:"warn" (invariante de
+  // resolveLimits: claimRetries sin detección es config fantasma, lección H17).
+  // 0 = solo señal. Tope: 5.
+  claimRetries: 0,
   // Issue #17: tope de resolución (lado mayor, px) para adjuntos de imagen.
   // Medido con lfm3-omni:2b en CPU: ≥2 MP degenera el texto o aborta el
   // provider; ≤0.9 MP (720×1280) funciona. 0 = desactivado (comportamiento
@@ -136,6 +148,7 @@ const POSITIVE_INT_KEYS = [
   "attachmentImageMaxEdge",
   "languageRetries",
   "stuckRetries",
+  "claimRetries",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -145,7 +158,8 @@ function assertPositiveIntOrNull(key, value) {
   // toolSimulationRetries accepts 0 to disable the simulation retry.
   // emptyRetries/continuations accept 0: it is their default (feature off).
   // attachmentImageMaxEdge accepts 0: disabled (send the image as-is).
-  // languageRetries/stuckRetries accept 0: signal-only (historical behavior).
+  // languageRetries/stuckRetries/claimRetries accept 0: signal-only
+  // (historical behavior).
   const zeroAcceptable = new Set([
     "providerRetries",
     "minResponseTextChars",
@@ -155,6 +169,7 @@ function assertPositiveIntOrNull(key, value) {
     "attachmentImageMaxEdge",
     "languageRetries",
     "stuckRetries",
+    "claimRetries",
   ]);
   const minimum = zeroAcceptable.has(key) ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
@@ -237,6 +252,18 @@ export function resolveLimits(overrides = {}) {
       throw new TypeError("limits.autoTimeoutByAttachments must be a boolean");
     }
     resolved.autoTimeoutByAttachments = overrides.autoTimeoutByAttachments;
+  }
+  if ("actionClaims" in overrides) {
+    if (!["off", "warn"].includes(overrides.actionClaims)) {
+      throw new TypeError('limits.actionClaims must be "off" or "warn"');
+    }
+    resolved.actionClaims = overrides.actionClaims;
+  }
+  // Issue #23: invariante anti config fantasma (lección H17) — claimRetries
+  // sin detección no haría nada visible: los reintentos actúan sobre la
+  // detección de ACTION_CLAIM_UNBACKED, que vive en actionClaims.
+  if (Number.isInteger(resolved.claimRetries) && resolved.claimRetries > 0 && resolved.actionClaims === "off") {
+    throw new TypeError('limits.claimRetries requires limits.actionClaims to be "warn"');
   }
   const artifactOverrides = overrides.artifacts ?? {};
   // `artifacts: 5` reventaba con «Cannot use 'in' operator» desde dentro del

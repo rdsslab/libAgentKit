@@ -133,6 +133,15 @@ export const WARNING_CODES = Object.freeze([
   // failedWith? } — sessionReset viaja siempre en false: el kit no resetea la
   // sesión automáticamente (el historial es dato del usuario).
   "STUCK_RETRIED",
+  // Issue #23: el texto final AFIRMA una acción de tool (crear/guardar
+  // archivo, buscar en internet) que ninguna ejecución de tool del turno
+  // respaldó. Confabulación de éxito: sin esta señal el usuario recibe la
+  // mentira con aspecto de éxito. Details: { claims: [{ category, sample }] }.
+  // Opt-in via limits.actionClaims:"warn" (heurística de vocabulario acotada).
+  "ACTION_CLAIM_UNBACKED",
+  // Issue #23: limits.claimRetries pidió reintentar el claim sin respaldo con
+  // consigna neutra del kit. Details: { attempts, recovered, failedWith? }.
+  "CLAIM_RETRIED",
 ]);
 
 export class AgentKitError extends Error {

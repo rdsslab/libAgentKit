@@ -2,6 +2,58 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.17.0] — 2026-12-17
+
+Issue #23: detección automática de uso de herramientas. El fallo medido: un
+2B responde "He generado el archivo JSON…" sin haber llamado `create_file`
+(cero eventos de tool) — confabulación de éxito SIN señal: el usuario recibía
+la mentira con aspecto de éxito. Todo opt-in; defaults = comportamiento histórico.
+
+### Added
+- `limits.actionClaims: "warn"` + warning `ACTION_CLAIM_UNBACKED
+  { claims: [{ category, sample }], chars }`: el texto final afirma una acción
+  de tool (crear/guardar/exportar archivo, buscar en internet — patrones es/en
+  acotados) que ninguna ejecución `ok` del turno respaldó. `detectUnbackedClaims`
+  exportada para tests/hosts. Conservadurismo: solo fiscaliza categorías cuya
+  tool conocida está REGISTRADA en la sesión (host sin `create_file` → no se
+  fiscaliza "file"); las negaciones cercanas ("no he creado…", "couldn't…")
+  no son claims; en duda, el kit calla. El `status` no cambia: entregar o
+  rechazar es del host (`confirm()` o su política sobre el warning). (#23.1)
+- `limits.claimRetries` (default 0, tope 5) + warning `CLAIM_RETRIED
+  { attempts, recovered, failedWith? }`: reintento con consigna neutra
+  ("llama la tool o di que no la llamaste"), misma familia y criterio D-08 que
+  `emptyRetries`/`languageRetries`/`stuckRetries`. **Invariante anti config
+  fantasma** (lección H17): `claimRetries > 0` con `actionClaims: "off"` lanza
+  `TypeError` en `resolveLimits`. (#23.2)
+- `send({ intents: ["file", "search"] })` (runtime lo reenvía): intención
+  genérica → tool. `detectFileIntent` (keywords acotadas es/en; "json" suelto
+  NO dispara — ¿qué es json? no pide un archivo) y `detectSearchIntent` (#11)
+  fuerzan `create_file`/`web_search` vía el mecanismo `requireTool` (menú
+  filtrado + nudge + `requireToolRounds: 2`). No pisa `requireTool` explícito
+  ni el force/ask de `searchIntent`. Hosts y kit sin regex de producto. (#23.3)
+- `batteriesSystemPrompt(tools, { fewShot, toolsLast })` — mecanismo default-off
+  (issue #23.4/.5): `fewShot` añade ejemplos de disciplina de tools al FINAL
+  (texto SIN medir: validarlo en el banco del host antes de activarlo);
+  `toolsLast` mueve las secciones de tools/búsqueda al final (recencia). Sin
+  opciones, la salida es byte-idéntica al prompt medido del #16 (verificado).
+- `kitCapabilities()` añade `claimSignal`, `claimRetries` e `intentsAutoForce`.
+
+### Notes
+- `TOOL_SIMULATED_IN_TEXT` caza la sintaxis de llamada en texto;
+  `ACTION_CLAIM_UNBACKED` caza la prosa que afirma la acción — son señales
+  complementarias, no sustitutas.
+- Las listas de patrones son vocabulario acotado (precedente: function words
+  del #19, keywords de `searchIntent` del #11): mantenimiento conocido y
+  documentado, no una clasificación de contenido.
+- Lo que el issue dice que NO se propone (tool_choice nativo, mover al kit la
+  decisión de qué tool exigir por default) se respeta.
+
+### Pruebas
+- 20 nuevas en `tests/issue23.test.js` (claim sin respaldo/respaldado/negado/
+  categoría no registrada, recuperación y fallo de claimRetries, invariante
+  config fantasma, intents con/sin intención/inválidos/runtime, prompts
+  default-vs-fewShot-vs-toolsLast, capacidades); suite en verde (547).
+
 ## [1.16.0] — 2026-12-16
 
 Issue #22: `switchModel` no re-ajustaba los límites del scope — la sesión

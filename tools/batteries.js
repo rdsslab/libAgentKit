@@ -156,10 +156,22 @@ const BATTERIES_TOOL_POLICY = new Map([
  *   ask_user, que no se menciona: no forma parte de la batería medida).
  * - `extraTools`/tools renombradas: se listan de forma agregada por nombre.
  *
+ * Issue #23 (opciones, AMBAS default-off — el texto medido no se toca solo):
+ * - `fewShot: true`: añade al FINAL dos ejemplos de disciplina de tools.
+ *   TEXTO SIN MEDIR: el host debe validarlo en su banco (harness) antes de
+ *   activarlo — la matriz del #16 midió el prompt actual, no este añadido.
+ * - `toolsLast: true`: mueve las secciones de tools/búsqueda al final del
+ *   prompt (los modelos pequeños obedecen lo último). Mismo criterio: medir
+ *   antes de adoptar. Sin opciones, la salida es byte-idéntica a la medida.
+ *
  * @param {Array} tools Instancias de tool (salida de createBatteriesTools).
+ * @param {object} [options]
+ * @param {boolean} [options.fewShot=false] Ejemplos de disciplina de tools al final.
+ * @param {boolean} [options.toolsLast=false] Secciones de tools al final del prompt.
  * @returns {string} prompt en inglés, listo para `system`.
  */
-export function batteriesSystemPrompt(tools = []) {
+export function batteriesSystemPrompt(tools = [], options = {}) {
+  const { fewShot = false, toolsLast = false } = options ?? {};
   const list = (Array.isArray(tools) ? tools : []).filter((t) => t && typeof t === "object");
   const lines = [];
   const others = [];
@@ -175,7 +187,7 @@ export function batteriesSystemPrompt(tools = []) {
     if (name === "calculator") hasCalculator = true;
   }
 
-  const sections = [
+  const base = [
     "You are a helpful, direct and honest assistant. Reply in the user's language, clearly and briefly.",
     "LANGUAGE: if the user says something like \"I will write in Spanish but you answer me in English\", that is a language request: reply IN THAT LANGUAGE from the first message and confirm it with one short sentence in that language. If they ask nothing, use the language they write in.",
   ];
@@ -184,27 +196,27 @@ export function batteriesSystemPrompt(tools = []) {
   if (hasWebSearch) steps.push("if the fact may have changed, call web_search");
   if (hasCalculator) steps.push("if it is arithmetic, use calculator");
   steps.push("if it depends on what the user said earlier, check the conversation");
-  sections.push(
+  base.push(
     "MAIN RULE: NEVER invent data. Do not fill gaps with assumptions presented as facts.\n" +
     `BEFORE GIVING UP (in this order): ${steps.map((s, i) => `(${i + 1}) ${s}`).join("; ")}; ONLY if none of those resolve it and you truly do not know, say you do not know.\n` +
     "\"I don't know\" is NOT a default answer: if you know the answer, GIVE IT. Admitting you do not know is valid, but never as the first option.",
   );
 
+  const toolSections = [];
   if (lines.length > 0 || others.length > 0) {
     const parts = ["YOU HAVE TOOLS. Never say you have none or that you have no internet:"];
     parts.push(...lines);
     if (others.length > 0) parts.push(`- Other registered tools: ${others.join(", ")}. Use them when they add value.`);
-    sections.push(parts.join("\n"));
+    toolSections.push(parts.join("\n"));
   }
-
   if (hasWebSearch) {
-    sections.push(
+    toolSections.push(
       "WHEN TO SEARCH AND WHEN NOT: use web_search ONLY for data that CHANGES — prices, weather, news, versions, sports results, people in office, future dates, releases. NOT for stable knowledge (what the sun is, formulas, definitions, closed history, how something works): answer those directly, without searching.\n" +
       "Use a tool only when it adds value; for general knowledge, answer directly.",
     );
   }
 
-  sections.push(
+  const tail = [
     "MEMORY AND IMAGES:\n" +
     "- The conversation history in your context is real: use it, do not say you have no access to earlier messages.\n" +
     "- You can remember what was said about an old image or video; what you cannot do is see the file again in this turn (images belong to the current turn). If needed, ask the user to resend it.\n" +
@@ -218,7 +230,22 @@ export function batteriesSystemPrompt(tools = []) {
     "CURRENT TOPIC: answer what the message in front of you asks for. Topics from earlier turns are not picked back up unless the user mentions them.\n" +
     "ABOUT YOU: if they ask who you are or what you can do, answer in one or two sentences and move on; never say you do not know.\n" +
     "IMAGES: if an image is attached and you cannot make it out, describe the essential in one sentence and say the image was not clear; do not invent its content.",
-  );
+  ];
+
+  // Default (sin opciones): orden MEDIDO del #16, byte-idéntico. toolsLast
+  // mueve las secciones de tools al final (recencia); fewShot añade los
+  // ejemplos de disciplina al FINAL absoluto (la posición más obedecida).
+  const sections = toolsLast ? [...base, ...tail, ...toolSections] : [...base, ...toolSections, ...tail];
+
+  if (fewShot) {
+    // Issue #23.4 — TEXTO SIN MEDIR: validarlo en el banco del host antes de
+    // activarlo en producción (la matriz del #16 midió el prompt, no esto).
+    sections.push(
+      "EXAMPLES (tool discipline):\n" +
+      "- User: \"crea un archivo con las 5 frutas\" → You: call create_file with the list, then summarize it in one sentence. Never write \"he creado el archivo\" without calling the tool.\n" +
+      "- User: \"busca la última versión de node\" → You: call web_search, cite the source you used, and answer briefly.",
+    );
+  }
 
   return sections.join("\n\n");
 }

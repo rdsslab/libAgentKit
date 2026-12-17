@@ -210,6 +210,31 @@ IMAGES: if an image is attached and you cannot make it out, describe the essenti
 sentence and say the image was not clear; do not invent its content.
 ```
 
+## Mecanismos opt-in sobre el prompt medido (issue #23)
+
+El prompt de arriba es el artefacto MEDIDO: el kit no lo cambia por su cuenta.
+`batteriesSystemPrompt(tools, options)` expone dos palancas **default-off**
+para experimentos medidos por el host:
+
+```js
+batteriesSystemPrompt(createBatteriesTools(), { fewShot: true });   // ejemplos de disciplina de tools al FINAL
+batteriesSystemPrompt(createBatteriesTools(), { toolsLast: true }); // secciones de tools/búsqueda al FINAL (recencia)
+```
+
+- `fewShot` añade dos ejemplos de disciplina ("usuario pide archivo → llama
+  `create_file` → resume; nunca escribas «he creado el archivo» sin llamar la
+  tool"). **Texto sin medir**: la matriz del #16 midió el prompt actual, no el
+  añadido — validadlo en vuestro banco (harness) antes de activarlo.
+- `toolsLast` mueve las secciones de tools al final del system: los modelos
+  pequeños obedecen lo último (hipótesis del issue #23.5, también sin medir).
+- Sin opciones, la salida es **byte-idéntica** al prompt medido (lo verifica
+  `tests/issue23.test.js`).
+
+La palanca barata contra la confabulación de éxito no es el prompt sino la
+señal: `limits.actionClaims: "warn"` + `limits.claimRetries` (issue #23) —
+`ACTION_CLAIM_UNBACKED` detecta "he generado el archivo…" sin ejecución de
+tool que lo respalde, sea cual sea el prompt.
+
 ## Reproducir la medición
 
 El arnés es un script de ~300 líneas sobre `createBatteriesRuntime` +

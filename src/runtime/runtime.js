@@ -437,6 +437,8 @@ export function createRuntime({
         tools: input.tools ?? undefined,
         // Issue #19: knob de idioma por turno.
         language: input.language ?? undefined,
+        // Issue #23: intenciones genéricas → tool (opt-in).
+        intents: input.intents ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {

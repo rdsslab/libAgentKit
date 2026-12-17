@@ -179,6 +179,12 @@ const LANGUAGE_RETRY_INSTRUCTION = Object.freeze({
 const STUCK_RETRY_INSTRUCTION =
   "Your previous reply repeated an answer you already gave. Do not repeat it: give a different, useful answer based on what you know, or say plainly that you have no more information.";
 
+// Issue #23: consigna del reintento de claim sin respaldo (claimRetries).
+// La alternativa honesta siempre existe: llamar la tool o admitir que no se
+// pudo — nunca afirmar la acción.
+const CLAIM_RETRY_INSTRUCTION =
+  "Your previous reply claimed an action that no tool call performed. Either call the appropriate tool now, or say plainly that you could not do it. Never claim an action you did not perform.";
+
 function detectSearchIntent(text) {
   const s = String(text ?? "").trim();
   if (!s) return false;
@@ -188,6 +194,106 @@ function detectSearchIntent(text) {
   if (hasSearchVerb && (hasWeb || asksCurrent || /\b(busca|buscar|search|look\s*up|lookup)\b/i.test(s))) return true;
   if (hasWeb && /\b(qui[eé]n|cu[aá]l|cu[aá]les|qu[eé]|dame|dime|mu[eé]strame|muestra|cu[aá]nto|when|who|what|which|show|tell|give)\b/i.test(s)) return true;
   return false;
+}
+
+/**
+ * Issue #23: intención de creación de archivo (es/en), para
+ * send({ intents: ["file"] }). Keywords acotadas —precedente: detectSearchIntent
+ * (#11)—; la decisión de FORZAR la tool la acota requireTool (menú filtrado +
+ * nudge + requireToolRounds). "json" suelto NO dispara (¿qué es json? no pide
+ * un archivo): hace falta un verbo de creación junto al sustantivo.
+ */
+function detectFileIntent(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return false;
+  if (/\b(archivo|fichero)\b/i.test(s)) return true;
+  const hasCreateVerb = /\b(crea|crear|creame|genera|generar|guarda|guardar|guardalo|exporta|exportar|escribe|escribir|haz|hacer|dame|create|generate|save|export|write|make)\b/i.test(s);
+  if (hasCreateVerb && /\b(json|csv|txt|documento|file|document)\b/i.test(s)) return true;
+  if (/\b(create|save|write|export|generate|make)\s+(a\s+|an\s+|the\s+|my\s+|new\s+)?(file|document|json|csv|txt)\b/i.test(s)) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Issue #23: claims de acción SIN respaldo (ACTION_CLAIM_UNBACKED).
+//
+// El modelo pequeño confabula éxitos: "He generado el archivo JSON…" sin
+// haber llamado a create_file (medido 2026-12-17, lfm3-omni:2b). TOOL_
+// SIMULATED_IN_TEXT caza la SINTAXIS de llamada en texto; esto caza la PROSA
+// que afirma la acción y la contrasta con las ejecuciones reales del turno
+// (turn.toolExecutions). Heurística de vocabulario acotada (precedente:
+// detectSearchIntent / function words del #19), opt-in vía
+// limits.actionClaims:"warn"; en duda (negación, categoría no registrada,
+// ejecución ok que respalda) el kit calla.
+// ---------------------------------------------------------------------------
+
+/** Tools known de batteries por categoría de claim. */
+const ACTION_CLAIM_TOOLS = Object.freeze({
+  file: ["create_file"],
+  search: ["web_search", "fetch_page"],
+});
+
+const ACTION_CLAIM_CHECKS = Object.freeze([
+  {
+    category: "file",
+    patterns: [
+      /\b(he|has|han|hemos)\s+(generado|creado|guardado|exportado|escrito)\b/i,
+      /\b(creé|generé|guardé|exporté)\b/i,
+      /\barchivo\s+(ha\s+sido\s+)?(generado|creado|guardado|exportado)\b/i,
+      /\b(the\s+)?file\s+(has\s+been\s+)?(generated|created|saved|exported)\b/i,
+      /\b(i|i've|ive|i\s+have|i\s+we)\s+(generated|created|saved|exported|written)\b/i,
+      /\b(i|we)\s+(generated|created|saved|exported)\b/i,
+    ],
+  },
+  {
+    category: "search",
+    patterns: [
+      /\b(he|has|han|hemos)\s+(buscado|investigado|consultado)\b/i,
+      /\b(busqué|investigué|consulté)\b/i,
+      /\b(i|i've|ive|i\s+have|i\s+we)\s+(searched|researched)\b/i,
+      /\b(i|we)\s+(searched|researched)\b/i,
+    ],
+  },
+]);
+
+/** Negaciones cercanas al claim (ventana previa): "no he podido crear…". */
+const CLAIM_NEGATION_RE = /\b(?:no|nunca|jamás|tampoco|not|never|couldn't|could\s+not|didn't|did\s+not|wasn't|were\s+not|failed\s+to|unable\s+to)\b[^.!?;]{0,30}$/i;
+
+function isNegatedBefore(value, index) {
+  const window = value.slice(Math.max(0, index - 60), index);
+  return CLAIM_NEGATION_RE.test(window);
+}
+
+/**
+ * Claims de acción de tool que ninguna ejecución `ok` del turno respalda.
+ * Solo se fiscalizan categorías cuya tool conocida está REGISTRADA en la
+ * sesión (un host sin create_file no recibe claims de "file": no hay nada
+ * que respaldar ni que fiscalizar).
+ *
+ * @param {string} text texto final del turno.
+ * @param {Array} toolExecutions ejecuciones del turno ({ tool, ok }).
+ * @param {string[]} registeredToolNames tools registradas (registro del turno).
+ * @returns {Array<{category: string, sample: string}>} una muestra por categoría.
+ */
+export function detectUnbackedClaims(text, toolExecutions = [], registeredToolNames = []) {
+  const value = String(text ?? "");
+  if (!value.trim()) return [];
+  const names = Array.isArray(registeredToolNames) ? registeredToolNames : [];
+  const executions = Array.isArray(toolExecutions) ? toolExecutions : [];
+  const out = [];
+  for (const { category, patterns } of ACTION_CLAIM_CHECKS) {
+    const known = ACTION_CLAIM_TOOLS[category].filter((n) => names.includes(n));
+    if (known.length === 0) continue; // la sesión no tiene tools de esta categoría
+    const backed = executions.some((e) => e && e.ok === true && known.includes(e.tool));
+    if (backed) continue;
+    for (const re of patterns) {
+      const match = re.exec(value);
+      if (match && !isNegatedBefore(value, match.index)) {
+        out.push({ category, sample: boundText(match[0], 80) });
+        break; // una muestra por categoría basta
+      }
+    }
+  }
+  return out;
 }
 
 function buildTurnSources(executions = [], jsonBlocks = []) {
@@ -727,6 +833,25 @@ export class AgentSession {
     if (languageRequest !== null && languageRequest !== "es" && languageRequest !== "en") {
       throw new AgentKitError("INPUT_INVALID", "language must be one of: es, en, auto");
     }
+    // Issue #23: intenciones genéricas → tool (opt-in). Precedente: searchIntent
+    // (#11). El host no debería necesitar regex de producto para intenciones
+    // genéricas (archivo→create_file, búsqueda→web_search); la decisión de
+    // FORZAR queda acotada como en searchIntent:"force" (menú filtrado + nudge
+    // + requireToolRounds). searchIntent sigue siendo la palanca explícita de
+    // búsqueda y manda sobre intents:["search"].
+    const INTENT_TOOLS = Object.freeze({ file: "create_file", search: "web_search" });
+    let intentsRequested = null;
+    if (input.intents != null) {
+      if (!Array.isArray(input.intents) || input.intents.length === 0) {
+        throw new AgentKitError("INPUT_INVALID", "intents must be a non-empty array of: file, search");
+      }
+      for (const name of input.intents) {
+        if (typeof name !== "string" || !(name in INTENT_TOOLS)) {
+          throw new AgentKitError("INPUT_INVALID", `intents entries must be one of: ${Object.keys(INTENT_TOOLS).join(", ")}`);
+        }
+      }
+      intentsRequested = [...new Set(input.intents)];
+    }
     const searchIntentTool = typeof input.searchIntentTool === "string" && input.searchIntentTool.length > 0
       ? input.searchIntentTool
       : "web_search";
@@ -745,6 +870,22 @@ export class AgentSession {
       searchIntentDetected = turnRegistry.names().includes(searchIntentTool);
       if (searchIntentDetected && searchIntent === "force") {
         requireTool = searchIntentTool;
+      }
+    }
+    // Issue #23: intenciones genéricas detectadas → force de la tool mapeada.
+    // No pisa un requireTool explícito ni el force de searchIntent (ese gobierna
+    // "search" en sus modos force/ask). La tool mapeada debe estar registrada.
+    let intentForced = null;
+    if (intentsRequested && !requireTool) {
+      for (const name of intentsRequested) {
+        if (name === "search" && (searchIntent === "force" || searchIntent === "ask")) continue;
+        const detected = name === "file" ? detectFileIntent(text) : detectSearchIntent(text);
+        if (!detected) continue;
+        const tool = INTENT_TOOLS[name];
+        if (!turnRegistry.names().includes(tool)) continue;
+        requireTool = tool;
+        intentForced = name;
+        break;
       }
     }
     if (input.quoted && !quoted) {
@@ -1027,7 +1168,7 @@ export class AgentSession {
       // key a per-scope cache when tool instances are shared across scopes).
       toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
       numCtx: this.#effectiveBudget()?.numCtx ?? null,
-      ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? (searchIntentDetected && searchIntent === "force" ? 2 : 1) } : {}),
+      ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? ((searchIntentDetected && searchIntent === "force") || intentForced ? 2 : 1) } : {}),
     });
     let turn = await rerunLoop(messages);
 
@@ -1303,6 +1444,53 @@ export class AgentSession {
       }
     }
 
+    // Issue #23: claims de acción sin respaldo (ACTION_CLAIM_UNBACKED) y
+    // reintento opt-in (limits.claimRetries). Va DESPUÉS del resto de etapas
+    // porque fiscaliza el texto FINAL del turno contra las ejecuciones de tool
+    // de ese mismo turno. La detección es el gate de ambas cosas (la invariante
+    // de resolveLimits garantiza que claimRetries sin detección no existe).
+    let actionClaimUnbacked = null;
+    let claimRetry = null;
+    if (this.#limits.actionClaims !== "off" && (turn.outcome === "response" || turn.outcome === "rounds_exhausted")) {
+      const claimRetries = Math.max(0, Math.min(5, Number(this.#limits.claimRetries ?? 0)));
+      let attempts = 0;
+      let unbacked = detectUnbackedClaims(turn.text ?? "", turn.toolExecutions, turnRegistry.names());
+      let failedWith = null;
+      while (unbacked.length > 0 && attempts < claimRetries) {
+        attempts += 1;
+        turn.messages.push({ role: "system", text: CLAIM_RETRY_INSTRUCTION });
+        const retryTurn = await rerunLoop(turn.messages);
+        if (retryTurn.outcome === "ask_user") {
+          retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+          turn = retryTurn;
+          unbacked = [];
+          break;
+        }
+        if (retryTurn.outcome === "cancelled") {
+          if (input.signal?.aborted) turn = retryTurn;
+          failedWith = "cancelled";
+          break;
+        }
+        if (retryTurn.outcome === "provider_error") {
+          failedWith = "provider_error";
+          break;
+        }
+        retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+        turn = retryTurn;
+        unbacked = detectUnbackedClaims(turn.text ?? "", turn.toolExecutions, turnRegistry.names());
+      }
+      if (attempts > 0) {
+        claimRetry = {
+          attempts,
+          recovered: unbacked.length === 0,
+          ...(failedWith ? { failedWith } : {}),
+        };
+      }
+      if (unbacked.length > 0) {
+        actionClaimUnbacked = { claims: unbacked, chars: (turn.text ?? "").length };
+      }
+    }
+
     // Assemble the envelope — built once, returned and committed (D-02).
     // The assistant message references the user message that triggered it (§11.1).
     const envelope = createEnvelope({
@@ -1375,6 +1563,28 @@ export class AgentSession {
           ? `the answer deviated from the requested language; a neutral retry recovered it (${languageRetry.attempts} attempt(s))`
           : `the answer deviated from the requested language and the retry did not recover it (${languageRetry.attempts} attempt(s))`,
         { attempts: languageRetry.attempts, recovered: languageRetry.recovered, ...(languageRetry.failedWith ? { failedWith: languageRetry.failedWith } : {}) },
+      );
+    }
+    // Issue #23: la confabulación de éxito merece señal propia — sin ella el
+    // usuario recibe "he generado el archivo…" con cero tool calls y ningún
+    // aviso. El status NO cambia (entregar o rechazar es del host: confirm()
+    // o su propia política sobre el warning).
+    if (actionClaimUnbacked) {
+      addWarning(
+        envelope,
+        "ACTION_CLAIM_UNBACKED",
+        "the final text claims tool actions that no tool call performed in this turn",
+        { claims: actionClaimUnbacked.claims, chars: actionClaimUnbacked.chars },
+      );
+    }
+    if (claimRetry) {
+      addWarning(
+        envelope,
+        "CLAIM_RETRIED",
+        claimRetry.recovered
+          ? `the answer claimed an unperformed tool action; a neutral retry recovered it (${claimRetry.attempts} attempt(s))`
+          : `the answer claimed an unperformed tool action and the retry did not recover it (${claimRetry.attempts} attempt(s))`,
+        { attempts: claimRetry.attempts, recovered: claimRetry.recovered, ...(claimRetry.failedWith ? { failedWith: claimRetry.failedWith } : {}) },
       );
     }
     envelope.toolExecutions = turn.toolExecutions;
