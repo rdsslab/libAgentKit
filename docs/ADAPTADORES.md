@@ -297,6 +297,65 @@ Detalles del contrato (capacidad `kitCapabilities().switchModelLimitsRefit`):
   `overrides` es el generador estándar; el perfil deriva timeouts alineados y,
   para tiny/small con visión en CPU, `attachmentImageMaxEdge: 1280`.
 
+## Aislamiento de adjuntos por turno (issue #27)
+
+**Medición 2026-12-18 01:31-02:03 (bot puente OpenFusionAPI, lfm3-omni:2b):**
+el historial de la sesión arrastra **menciones en texto plano** de adjuntos de
+turnos anteriores ("la factura de lavandería", fotos descritas en turnos
+pasados) y los modelos pequeños (≤3B) no distinguen "la imagen que puedo ver
+en este turno" de "las imágenes que el historial menciona":
+
+- Turno 314: mensaje actual = mensaje citado CON imagen + "Responde"; la
+  respuesta habló del problema matemático "522 dividido por 15 por 1.24" — de
+  un turno anterior (309, voice, **sin imagen**). Hilos mezclados.
+- Turno 318: imagen nueva (187 kB) + "guarda todos los datos en un archivo
+  json"; el fence del modelo decía "la factura de lavandería" — de un turno
+  anterior — y el rescate de valla del host amplificó el error (entregó el
+  contenido equivocado).
+
+La sección MEMORY AND IMAGES del prompt medido ("images belong to the current
+turn") no basta en 2B: el modelo obedece la forma pero mezcla el contenido.
+
+**El kit lo cubre desde 1.21.0 con `send({ attachmentIsolation: true })`**
+(opt-in; default off = comportamiento histórico): cuando el turno trae
+adjuntos **aceptados**, se inyecta al final de los mensajes una nota de
+sistema — "la única imagen que puedes ver es la adjunta a ESTE mensaje; lo
+mencionado antes pertenece a OTRO turno" — junto a la generación (misma
+razón que la nota de idioma #19: el system prompt global se pierde en
+contextos largos) y fuera del alcance de edición del historial. Convive con la
+nota de idioma (esta última siempre última) y sobrevive a los reintentos de
+recuperación. El bot puente (v346+) ya lo hacía por su cuenta con `hostPrefix`;
+el knob lo estandariza para todos los hosts.
+
+```js
+await session.send({
+  messageId: "m-9",
+  text: "guarda todos los datos en un archivo json",
+  attachments: [photo],
+  attachmentIsolation: true,   // nota de aislamiento en este turno
+});
+```
+
+Matices medidos/diseño:
+
+- **Solo con adjuntos aceptados**: si el gate de capacidades (D-07) u otros
+  límites dejaron el turno sin imagen, la nota mentiría — eso ya lo señalan
+  `CAPABILITY_UNSUPPORTED` / `ATTACHMENTS_TRUNCATED` /
+  `CONTEXT_IMAGES_OVER_BUDGET`.
+- **No se implementó el "stale de menciones de adjuntos"** (propuesta 2 del
+  issue) tal cual, por evidencia: la contaminación medida entra por **texto**
+  (el turno 309 era voice SIN imagen — no hay metadato de adjunto que
+  detectar), así que la detección sería heurística sobre texto libre; y
+  descartar el resumen derivado entero (`#summary.stale`) por la llegada de
+  una imagen perdería todo el contexto previo de sesiones largas. La nota en
+  la ventana de generación ataca el fallo medido (mezcla al describir) sin
+  costo de contexto. Si la medición futura muestra filtración VÍA RESUMEN
+  (el summary describiendo la factura y la nota sin efecto), el stale
+  selectivo del resumen será el siguiente paso con datos.
+- Las imágenes **nunca se reenvían entre turnos** (política §11.4: pasado =
+  solo texto) — el kit ya era correcto en eso; lo que faltaba era la señal
+  en la ventana de generación.
+
 ## Router de intenciones en dos etapas ("doble llamada", issue #23)
 
 Los modelos pequeños no usan sus tools de forma fiable aunque el manifest las

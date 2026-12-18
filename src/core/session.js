@@ -197,6 +197,21 @@ const LANGUAGE_TURN_NOTE = Object.freeze({
   en: "LANGUAGE: write your ENTIRE reply in English, including long syntheses that use sources or tool results written in other languages. The user writes in English.",
 });
 
+// Issue #27: nota de AISLAMIENTO de adjuntos por turno (send({
+// attachmentIsolation })). Medido 2026-12-18 (lfm3-omni:2b, turnos 314/318):
+// el historial arrastra menciones en texto plano de adjuntos de OTROS turnos
+// y los modelos pequeños describen la imagen actual con datos ajenos (el
+// turno 314 respondió con el problema matemático del turno 309 — sin imagen —;
+// el 318 entregó "la factura de lavandería" de un turno anterior). La sección
+// MEMORY AND IMAGES del prompt medido no basta en 2B: la nota va al final de
+// los mensajes, junto a la generación (misma razón que la nota de idioma #19),
+// fuera del alcance de edición del historial. En inglés (política #16).
+const ATTACHMENT_ISOLATION_NOTE =
+  "ATTACHMENTS: the only image(s) or document(s) you can see are the ones attached to THIS message. " +
+  "Anything mentioned earlier in the conversation (photos, invoices, screenshots, documents) belongs to a DIFFERENT turn and you CANNOT see it now. " +
+  "Do not describe, quote, or mix its content into your answer about the current attachment(s). " +
+  "If the answer requires information from an earlier attachment you cannot see, say so instead of guessing.";
+
 // Issue #21: consigna neutra del reintento de idioma (límite languageRetries).
 // Modo reescritura (la iteración v325 del host puente demostró que "vuelve a
 // responder" no bastaba: el modelo re-escribía en inglés si no se le dice que
@@ -989,6 +1004,10 @@ export class AgentSession {
    * the tool menu to that single tool during `requireToolRounds` rounds
    * (default 1), injects one system nudge if the model still skips it, and
    * ends the turn with warning REQUIRE_TOOL_UNMET if it never complies.
+   * 1.20 (issue #25): `requireTools` (array) forces several tools in
+   * sequence; 1.21 (issue #27): `attachmentIsolation: true` injects a
+   * turn-scoped system note so small models don't mix the current attachment
+   * with mentions of attachments from earlier turns.
    */
   async send(input = {}) {
     if (this.#inFlight) throw new AgentKitError("SESSION_CONCURRENT", "a turn is already in flight for this session");
@@ -1079,6 +1098,13 @@ export class AgentSession {
     if (languageRequest !== null && languageRequest !== "es" && languageRequest !== "en") {
       throw new AgentKitError("INPUT_INVALID", "language must be one of: es, en, auto");
     }
+    // Issue #27: send({ attachmentIsolation }) — nota de aislamiento de
+    // adjuntos DE ESTE TURNO (booleano; default off = comportamiento
+    // histórico). Solo tiene efecto cuando el turno trae adjuntos aceptados.
+    if (input.attachmentIsolation != null && typeof input.attachmentIsolation !== "boolean") {
+      throw new AgentKitError("INPUT_INVALID", "attachmentIsolation must be a boolean when provided");
+    }
+    const attachmentIsolation = input.attachmentIsolation === true;
     // Issue #23: intenciones genéricas → tool (opt-in). Precedente: searchIntent
     // (#11). El host no debería necesitar regex de producto para intenciones
     // genéricas (archivo→create_file, búsqueda→web_search); la decisión de
@@ -1415,6 +1441,15 @@ export class AgentSession {
     if (searchIntent === "ask" && searchIntentDetected) {
       messages.push({ role: "system", text: `The user is asking for current/external information. If appropriate, call the "${searchIntentTool}" tool before answering.` });
       searchIntentInjected = true;
+    }
+
+    // Issue #27: aislamiento de adjuntos — solo cuando el turno trae adjuntos
+    // ACEPTADOS (si todos cayeron por límites, el modelo no ve imagen alguna y
+    // la nota mentiría; eso ya lo señalan ATTACHMENTS_TRUNCATED /
+    // CONTEXT_IMAGES_OVER_BUDGET). Va antes que la nota de idioma: la de
+    // idioma queda siempre última, junto a la generación (#19).
+    if (attachmentIsolation && accepted.length > 0) {
+      messages.push({ role: "system", text: ATTACHMENT_ISOLATION_NOTE });
     }
 
     // Issue #19: send({ language }) — instrucción de idioma DE ESTE TURNO.

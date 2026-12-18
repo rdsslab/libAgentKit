@@ -2,6 +2,48 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.21.0] — 2026-12-17
+
+Issue #27: aislamiento de adjuntos por turno — los modelos pequeños ya no
+confunden la imagen del turno actual con las menciones de adjuntos arrastradas
+por el historial.
+
+### Added
+- **`send({ attachmentIsolation: true })`** en sesión y runtime (opt-in;
+  default `false` = comportamiento histórico): cuando el turno trae adjuntos
+  **aceptados**, se inyecta al final de los mensajes una nota de sistema
+  ("the only image(s) or document(s) you can see are the ones attached to THIS
+  message…") — misma posición y supervivencia que la nota de idioma (#19):
+  junto a la generación, fuera del alcance de edición del historial y
+  compartida por los reintentos de recuperación. Evidencia medida
+  2026-12-18 (lfm3-omni:2b, turnos 314/318 del bot puente): sin la nota, el
+  modelo describía la imagen actual con datos de OTROS turnos (el 314 respondió
+  con el problema matemático del turno 309 — voice sin imagen; el 318 entregó
+  "la factura de lavandería" de un turno anterior y el rescate de valla del
+  host amplificó el error). Validación: no booleano → INPUT_INVALID.
+- Documentación de la medición y del diseño en `docs/ADAPTADORES.md`
+  (sección "Aislamiento de adjuntos por turno"), incluida la razón de NO
+  implementar el "stale de menciones de adjuntos" (propuesta 2 del issue): la
+  contaminación medida entra por texto libre (el turno 309 no tenía ningún
+  metadato de adjunto que detectar) y descartar el resumen derivado entero por
+  la llegada de una imagen perdería contexto previo valioso.
+
+### Notes
+- Las imágenes nunca se reenvían entre turnos (política §11.4) — el kit ya era
+  correcto en eso; lo que faltaba era la señal en la ventana de generación.
+- La nota solo se inyecta con adjuntos aceptados: si el gate de capacidades
+  (D-07) u otros límites dejaron el turno sin imagen, la nota mentiría — eso
+  ya lo señalan `CAPABILITY_UNSUPPORTED` / `ATTACHMENTS_TRUNCATED` /
+  `CONTEXT_IMAGES_OVER_BUDGET`.
+- Convive con `send({ language })`: la nota de idioma queda siempre última.
+
+### Pruebas
+- 9 nuevas en `tests/issue27.test.js` (nota al final con adjuntos, default
+  intacto, knob on sin adjuntos, adjunto descartado por capacidades,
+  escenario del turno 318 con historial previo, convivencia con la nota de
+  idioma, supervivencia a emptyRetries, validación, runtime passthrough);
+  suite en verde (602).
+
 ## [1.20.0] — 2026-12-17
 
 Issues #24 / #25 / #26 (evidencia del bot puente OpenFusionAPI, rondas

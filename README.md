@@ -406,6 +406,14 @@ del modelo o hacen que Ollama aborte la generación; la misma foto reducida a
   (medido: 8 fotogramas galimatían, 5 fotogramas del mismo turno OK). El tope
   `maxAttachmentsPerMessage` evita el truncado, no la degeneration — la guía
   para hosts es pedir/reunir ≤6 imágenes por turno cuando el modelo sea ≤3B.
+- **Aislamiento de adjuntos por turno (issue #27)**: `send({
+  attachmentIsolation: true })` (opt-in; default off) inyecta al final de los
+  mensajes una nota de sistema — "la única imagen que puedes ver es la
+  adjunta a ESTE mensaje; lo mencionado antes es de OTRO turno" — cuando el
+  turno trae adjuntos aceptados. Medido con lfm3-omni:2b (turnos 314/318):
+  sin la nota, el modelo describe la imagen actual con datos de adjuntos
+  MENCIONADOS en el historial (el historial nunca reenvía imágenes, pero sí
+  sus descripciones en texto). Medición y diseño: `docs/ADAPTADORES.md`.
 - `RESPONSE_STUCK_REPEAT`: warning cuando el texto final es idéntico
   (normalizado) a la respuesta assistant más reciente del historial — el bucle
   de respuesta atrapada llega al contrato sin que el host tenga que difear su
