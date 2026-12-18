@@ -217,7 +217,7 @@ export function createOllamaProvider({
       return data.answers;
     },
 
-    async chat({ messages, tools, signal, timeoutMs = defaultTimeoutMs }) {
+    async chat({ messages, tools, signal, timeoutMs = defaultTimeoutMs, think }) {
       // Build options without undefined/null values; never force a seed by default.
       const cleanOptions = {};
       for (const [key, value] of Object.entries(options ?? {})) {
@@ -246,6 +246,15 @@ export function createOllamaProvider({
         stream: false,
         ...rootFields,
       };
+      // Issue #24: override de `think` POR LLAMADA (top-level en la API de
+      // Ollama; dentro de options se ignora). La pasada de clasificación del
+      // router lo manda en false: el razonamiento nunca aporta a un veredicto
+      // de una palabra y con num_predict corto SIEMPRE resta — los híbridos
+      // (familia qwen3.5) gastan el presupuesto en thinking y devuelven
+      // content vacío (medido 2026-12-17: NONE silencioso sin forzado).
+      // Providers que no conozcan el parámetro lo ignoran (contrato aditivo).
+      if (think === false) body.think = false;
+      else if (think === true) body.think = true;
       if (Object.keys(modelOptions).length > 0) body.options = modelOptions;
       if (tools && tools.length > 0) body.tools = tools.map(toWireTool);
       let attemptedReload = false;

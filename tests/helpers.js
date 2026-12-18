@@ -17,8 +17,10 @@ export function createFakeProvider({ script = [], capabilities = null, model = "
       // Host-style boolean declarations normalize like the real providers.
       return mergeCapabilities({ declared: null, detected: null, hostOverride: capabilities });
     },
-    async chat({ messages, tools, signal }) {
-      calls.push({ messages: structuredClone(messages), tools: tools?.map((t) => t.name) ?? [] });
+    async chat({ messages, tools, signal, think }) {
+      // think se registra (aditivo): los tests del router (#24) verifican que la
+      // pasada de clasificación lo manda en false.
+      calls.push({ messages: structuredClone(messages), tools: tools?.map((t) => t.name) ?? [], think });
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
       const current = script[Math.min(step, script.length - 1)];
       step += 1;

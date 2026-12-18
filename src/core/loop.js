@@ -29,7 +29,7 @@ const RETRYABLE = new Set(["PROVIDER_UNAVAILABLE", "PROVIDER_TIMEOUT"]);
  *   error: AgentKitError|null, askUser: object|null, messages: Array
  * }>}
  */
-export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null, session = null, numCtx = null, toolContext = null, requireTool = null, requireToolRounds = 1 }) {
+export async function runToolLoop({ provider, messages, registry, limits, signal, emit = () => {}, artifactsOut = null, jsonOut = null, session = null, numCtx = null, toolContext = null, requireTool = null, requireTools = null, requireToolRounds = 1, turnToolCalls = null }) {
   const toolExecutions = [];
   const warnings = [];
   let rounds = 0;
@@ -37,20 +37,44 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
   let lastUsage = null;
   let askUser = null;
   let error = null;
-  // send({ requireTool }): obligar una tool (H1 del bot). Ollama no soporta
-  // tool_choice, así que la fuerza es kit-level: durante las rondas exigidas
-  // el menú se FILTRA a la tool requerida — un modelo pequeño con un solo
-  // nombre en el menú la llama — y si aun así no la llama, un único aviso
-  // inyectado y un reintento (tras el cual vale la respuesta del modelo).
-  const requiredSpec = requireTool
-    ? registry.specs().find((spec) => spec.name === requireTool) ?? null
-    : null;
-  if (requireTool && !requiredSpec) {
-    throw new AgentKitError("INPUT_INVALID", `requireTool "${requireTool}" is not a registered tool`);
-  }
+  // send({ requireTool / requireTools }): obligar tools (H1 del bot + issue
+  // #25). Ollama no soporta tool_choice, así que la fuerza es kit-level:
+  // durante las rondas exigidas el menú se FILTRA a la tool que se está
+  // exigiendo — un modelo pequeño con un solo nombre en el menú la llama — y
+  // si aun así no la llama, un aviso inyectado POR TOOL. requireTools (array)
+  // exige en SECUENCIA: se fuerza la primera tool sin ejecución ok, y al
+  // cumplirse pasa a la siguiente (menú y nudge propios); la fase termina
+  // cuando todas tienen ejecución ok o se agotan las rondas.
+  const requiredNames = Array.isArray(requireTools) && requireTools.length > 0
+    ? [...requireTools]
+    : (requireTool ? [requireTool] : []);
+  const requiredSpecs = requiredNames.map((name) => {
+    const spec = registry.specs().find((candidate) => candidate.name === name) ?? null;
+    if (!spec) {
+      throw new AgentKitError("INPUT_INVALID", `requireTool "${name}" is not a registered tool`);
+    }
+    return spec;
+  });
   const requiredRounds = Number.isInteger(requireToolRounds) && requireToolRounds > 0 ? requireToolRounds : 1;
-  let requireNudgeUsed = false;
-  let requiredToolCalled = false;
+  const nudgedSpecs = new Set(); // tools ya avisadas en este intento
+  const calledSpecs = new Set(); // tools con ejecución ok
+  const requireToolUnmetWarning = () => {
+    const unmet = requiredSpecs.filter((spec) => !calledSpecs.has(spec.name)).map((spec) => spec.name);
+    if (unmet.length === 0) return;
+    warnings.push({
+      code: "REQUIRE_TOOL_UNMET",
+      message: `the model did not call the required tool${unmet.length > 1 ? "s" : ""}: ${unmet.map((name) => `"${name}"`).join(", ")}`,
+      details: { tools: requiredSpecs.map((spec) => spec.name), unmet },
+    });
+  };
+  // Issue #26: budget ACUMULADO de ejecuciones de tools por turno — el ref lo
+  // comparte AgentSession entre TODOS los reruns del send() (los reintentos
+  // de recuperación ya no multiplican maxToolCallsPerTurn). null interno =
+  // conteo por intento (histórico, llamadas directas al loop).
+  const turnToolExecutions = turnToolCalls ?? { value: 0 };
+  const turnBudgetCap = Number.isInteger(limits.maxToolExecutionsPerTurn) && limits.maxToolExecutionsPerTurn > 0
+    ? limits.maxToolExecutionsPerTurn
+    : null;
   // Mutable session-level tool-call counter shared with AgentSession (ref { value }).
   const sessionToolCalls = session && session.toolCalls ? session.toolCalls : { value: 0 };
   const turnToolMessageIndexes = [];
@@ -75,18 +99,21 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
 
   while (true) {
     if (signal?.aborted) {
-      return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings };
+      return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings, toolCallsThisAttempt: calls };
     }
     let response;
-    const enforceRequired = Boolean(requiredSpec) && !requiredToolCalled && rounds < requiredRounds;
+    // Issue #25: la tool exigida es la primera SIN ejecución ok — al cumplirse
+    // una, el forzado pasa a la siguiente (forzado secuencial).
+    const enforceSpec = requiredSpecs.find((spec) => !calledSpecs.has(spec.name)) ?? null;
+    const enforceRequired = Boolean(enforceSpec) && rounds < requiredRounds;
     try {
       response = await chatWithRetry({
         provider, messages, registry, limits, signal, emit, round: rounds,
-        tools: enforceRequired ? [requiredSpec] : null,
+        tools: enforceRequired ? [enforceSpec] : null,
       });
     } catch (caught) {
       if (caught instanceof AgentKitError && caught.code === "PROVIDER_CANCELLED") {
-        return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings };
+        return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings, toolCallsThisAttempt: calls };
       }
       return {
         outcome: "provider_error",
@@ -100,6 +127,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         askUser: null,
         messages,
         warnings,
+        toolCallsThisAttempt: calls,
       };
     }
     lastUsage = response.usage ?? lastUsage;
@@ -113,22 +141,21 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     const toolCalls = response.toolCalls ?? [];
 
     if (toolCalls.length === 0) {
-      if (enforceRequired && !requireNudgeUsed) {
-        requireNudgeUsed = true;
+      if (enforceRequired && !nudgedSpecs.has(enforceSpec.name)) {
+        nudgedSpecs.add(enforceSpec.name);
         messages.push({
           role: "system",
-          text: `You MUST call the tool "${requireTool}" to answer this request. Call it now; do not answer from memory.`,
+          text: `You MUST call the tool "${enforceSpec.name}" to answer this request. Call it now; do not answer from memory.`,
         });
         continue;
       }
-      // La exigencia se cumple si la tool se ejecutó en cualquier ronda del
-      // turno (aunque las rondas filtradas ya hayan pasado); si no, se declara.
-      if (requireTool && !requiredToolCalled) {
-        warnings.push({ code: "REQUIRE_TOOL_UNMET", message: `the model did not call the required tool "${requireTool}"` });
-      }
+      // La exigencia se cumple si cada tool se ejecutó en cualquier ronda del
+      // turno (aunque las rondas filtradas ya hayan pasado); si no, se declara
+      // — con los nombres (issue #25 P2: el host formatea avisos exactos).
+      requireToolUnmetWarning();
       messages.push({ role: "assistant", text });
       const outcome = rounds >= limits.maxToolRounds ? "rounds_exhausted" : "response";
-      return { outcome, text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings };
+      return { outcome, text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings, toolCallsThisAttempt: calls };
     }
 
     rounds += 1;
@@ -157,6 +184,14 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_LIMIT_ROUNDS", message: `tool call limit (${limits.maxToolCallsPerTurn}) exceeded` });
         continue;
       }
+      // Issue #26: budget ACUMULADO por turno (compartido entre los reruns de
+      // los reintentos de recuperación). Al agotarse se rechaza la llamada
+      // con código propio: el modelo recibe el feedback y no se queman más
+      // ejecuciones en rondas improductivas.
+      if (turnBudgetCap != null && turnToolExecutions.value + 1 > turnBudgetCap) {
+        entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_BUDGET_EXHAUSTED", message: `turn tool-execution budget (${turnBudgetCap}) exhausted` });
+        continue;
+      }
       const tool = registry.get(call.name);
       if (!tool) {
         entries.push({ kind: "rejection", callId, toolName: call.name, code: "TOOL_UNKNOWN", message: `unknown tool "${boundText(call.name, 64)}"` });
@@ -178,6 +213,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       }
       calls += 1;
       sessionToolCalls.value += 1;
+      turnToolExecutions.value += 1;
       entries.push({ kind: "execute", callId, tool, args: validation.args });
     }
 
@@ -242,8 +278,11 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
         }
       }
 
-      if (requireTool && execution.ok && entry.tool.name === requireTool) {
-        requiredToolCalled = true;
+      if (execution.ok) {
+        // Issue #25: cada ejecución ok cumple su requisito — el forzado pasa
+        // a la siguiente tool de la lista (secuencial).
+        const required = requiredSpecs.find((spec) => spec.name === entry.tool.name);
+        if (required) calledSpecs.add(entry.tool.name);
       }
       if (!execution.ok) {
         toolExecutions.push({ callId: entry.callId, tool: entry.tool.name, round: rounds, ok: false, error: execution.error.toJSON(), durationMs: execution.durationMs ?? 0, resultBytes: 0, truncated: false });
@@ -297,12 +336,10 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     }
 
     if (askedNow) {
-      return { outcome: "ask_user", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser, messages, warnings };
+      return { outcome: "ask_user", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser, messages, warnings, toolCallsThisAttempt: calls };
     }
     if (rounds >= limits.maxToolRounds) {
-      if (requireTool && !requiredToolCalled) {
-        warnings.push({ code: "REQUIRE_TOOL_UNMET", message: `the model did not call the required tool "${requireTool}"` });
-      }
+      requireToolUnmetWarning();
       // D-08: the model gets NO extra TOOL round after the limit. Pero con
       // finalAnswerWithoutTools (H5 del bot) SÍ hay una llamada final SIN
       // menú de tools: el modelo pequeño que gastó los rounds en tools suele
@@ -319,17 +356,17 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
           lastUsage = finalResponse.usage ?? lastUsage;
           const finalText = finalResponse.text ?? "";
           messages.push({ role: "assistant", text: finalText });
-          return { outcome: "rounds_exhausted", text: finalText, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings };
+          return { outcome: "rounds_exhausted", text: finalText, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings, toolCallsThisAttempt: calls };
         } catch (caught) {
           if (caught instanceof AgentKitError && caught.code === "PROVIDER_CANCELLED") {
-            return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings };
+            return { outcome: "cancelled", text: "", rounds, toolExecutions, usage: lastUsage, error: null, askUser: null, messages, warnings, toolCallsThisAttempt: calls };
           }
           // D-08 fallback: el último texto del modelo manda.
         }
       }
       // D-08: the model gets NO extra round after the limit — its last text
       // stands and the session marks the partial result with a warning.
-      return { outcome: "rounds_exhausted", text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings };
+      return { outcome: "rounds_exhausted", text, rounds, toolExecutions, usage: lastUsage, error, askUser, messages, warnings, toolCallsThisAttempt: calls };
     }
   }
 }

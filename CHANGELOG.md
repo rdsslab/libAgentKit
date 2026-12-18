@@ -2,6 +2,72 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.20.0] — 2026-12-17
+
+Issues #24 / #25 / #26 (evidencia del bot puente OpenFusionAPI, rondas
+2026-12-17/18): la pasada de clasificación del router ya no depende de
+`think:false` manual, el forzado cubre mensajes de doble intención y el
+presupuesto de tools del turno sobrevive a los reintentos de recuperación.
+
+### Added
+- **`think` por llamada en el contrato `chat()` de los providers** (#24):
+  parámetro aditivo (`think: false | true | omitir`); el provider Ollama lo
+  manda **top-level** en el body (dentro de `options` la API lo ignora). La
+  pasada de clasificación del router (backend `"chat"` y self-classification)
+  lo fija en `false`: los híbridos con razonamiento (familia qwen3.5) con
+  `num_predict` corto gastaban el presupuesto en thinking y devolvían
+  `content: ""` → NONE silencioso → sin forzado (medido 2026-12-17). Los
+  providers que no conozcan el parámetro lo ignoran.
+- Warning **`INTENT_CLASSIFY_EMPTY { backend }`** (#24): el clasificador
+  devolvió contenido vacío — no decidió NONE, no respondió. El turno sigue sin
+  forzado (fallback seguro) pero el host sabe que la pasada no decidió.
+- **`send({ requireTools: [...] })`** en sesión y runtime (#25): forzado
+  SECUENCIAL de varias tools — cada una con su menú filtrado y su nudge, en
+  orden; al cumplirse una (ejecución ok), el forzado pasa a la siguiente.
+  `requireToolRounds` default con N tools: `N+1`. Validación temprana
+  (INPUT_INVALID si algún nombre no está registrado).
+- Las keywords de `send({ intents })` ahora **recolectan todas** las
+  intenciones detectadas (#25): "Busca en Internet ese producto y genera un
+  archivo de texto" con `intents: ["search", "file"]` exige `web_search` y
+  `create_file` en secuencia (antes: una a medias → REQUIRE_TOOL_UNMET en el
+  turno 311 medido).
+- **`limits.maxToolExecutionsPerTurn`** (#26, default `null` = histórico):
+  budget de ejecuciones de tools ACUMULADO por turno a través de TODOS sus
+  reintentos de recuperación (`emptyRetries`/`claimRetries`/`languageRetries`/
+  `stuckRetries`/continuations). Sin él, `maxToolCallsPerTurn` se cuenta por
+  intento y los reintentos lo multiplicaban (medido turno 299-300: 20
+  ejecuciones con cap 8). Agotado: las llamadas se rechazan con código propio,
+  las 6 etapas de reintento dejan de gastar rondas y el turno termina con
+  causa accionable.
+- Warning **`TOOL_BUDGET_EXHAUSTED { executions, cap }`** +
+  **`STATUS_REASON.TOOL_BUDGET`** (`"tool_budget"`): cuando el budget se
+  agotó Y el turno quedó sin texto, ese es el statusReason (gana a `empty`;
+  el warning `TOOL_LIMIT_ROUNDS` sigue contando la historia de las rondas).
+
+### Changed
+- `REQUIRE_TOOL_UNMET` (#25 P2): el warning gana `details: { tools, unmet }`
+  con los nombres exigidos y los que faltan, y su `statusDetail` pasa a
+  `{ reason, requireTool (primera, compat 1.18), requireTools, forcedBy,
+  intent }` — `forcedBy` ∈ `requireTool | searchIntent | keywordIntents |
+  intentClassifier`. El host formatea avisos exactos ("no conseguí la
+  creación del archivo") sin parsear mensajes ni mentir sobre la tool faltante
+  (medido: turnos 306/312 del bot avisaban de la tool equivocada).
+- `statusDetail` de `tool_limit` y `tool_budget` lleva contadores
+  (`toolExecutionsThisTurn`, `toolExecutionsThisAttempt`, `cap`) — el host
+  decide con cifras si reintentar o cortar (#26, propuesta 2).
+- `envelope.toolExecutions` se **acumula entre intentos** (bonus #26): antes
+  solo reflejaba el último intento; con reintentos de recuperación el host ve
+  todo el movimiento de tools del turno.
+
+### Pruebas
+- 18 nuevas en `tests/issues24-26.test.js` (think top-level contra servidor
+  Ollama falso, think:false en pasada 1 y self-classification, vacío →
+  INTENT_CLASSIFY_EMPTY en backends chat y decision, NONE legítimo sin aviso,
+  forzado secuencial con conmutación de menú, nudge por tool, keywords duales
+  del turno 311, validaciones, runtime passthrough, budget a través de
+  emptyRetries, rechazos intra-intento, acumulación entre intentos, defaults
+  históricos, contadores en tool_limit); suite en verde (593).
+
 ## [1.19.0] — 2026-12-17
 
 Issue #23: capa de decisión parametrizada — el host elige CÓMO se enruta la

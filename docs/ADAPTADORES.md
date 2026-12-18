@@ -381,6 +381,32 @@ las keywords del #23 (bypassan el clasificador).
   cancelado, sin warning).
 - **Fallo del clasificador** (provider caído/timeout): warning
   `INTENT_CLASSIFY_FAILED { code }` y el turno sigue SIN forzado.
+- **`think: false` por llamada** (issue #24): la pasada de clasificación
+  (backends `"chat"` y self-classification) manda `think: false` — parámetro
+  aditivo del contrato `chat()`; providers que no lo conozcan lo ignoran. Sin
+  él, los híbridos (qwen3.5…) devuelven `content` vacío con `num_predict`
+  corto. Si aun así el clasificador vuelve vacío, warning
+  `INTENT_CLASSIFY_EMPTY { backend }` (el turno sigue sin forzado — NONE es el
+  fallback — pero el host sabe que la pasada NO decidió).
+- **Forzado multi-tool** (issue #25): el clasificador sigue siendo de una
+  etiqueta (FILE|SEARCH|CALC|NONE), pero `send({ requireTools: [...] })`
+  (runtime y sesión) exige varias tools **en secuencia** — menú y nudge
+  propios por tool, `requireToolRounds` default `N+1`. Las keywords de
+  `send({ intents })` recolectan TODAS las intenciones detectadas
+  (`forcedBy: "keywordIntents"`, `intent: "search+file"`). El envelope expone
+  el forzado: `statusDetail` de `require_tool_unmet` lleva `requireTools`,
+  `requireTool` (primera, compat 1.18), `forcedBy` (`requireTool` |
+  `searchIntent` | `keywordIntents` | `intentClassifier`) e `intent`; el
+  warning `REQUIRE_TOOL_UNMET` lleva `details: { tools, unmet }` con los
+  nombres que faltan.
+- **Budget de tools por turno** (issue #26): `limits.maxToolExecutionsPerTurn`
+  (default `null` = histórico) acota las ejecuciones ACUMULADAS del turno a
+  través de todos sus reintentos de recuperación. Agotado: rechazo
+  `TOOL_BUDGET_EXHAUSTED` en las llamadas, los reintentos dejan de gastar
+  rondas, warning `TOOL_BUDGET_EXHAUSTED { executions, cap }` y — si el turno
+  queda sin texto — `statusReason: "tool_budget"` (gana a `empty`) con
+  contadores en `statusDetail`. `envelope.toolExecutions` se acumula entre
+  intentos (antes solo el último).
 - **Capacidad**: `kitCapabilities().intentsClassifier`.
 
 ### Criterio de adopción (medición del host, reproducible en el issue #23)
@@ -430,6 +456,13 @@ Lecturas de la ronda:
    gastan el presupuesto en thinking y devuelven `content` vacío: la medición
    parecería "todo NONE". **Solo aplica al backend `"chat"`** — los modelos de
    decisión (`/v1/systemone`) no generan texto: no hay presupuesto de thinking.
+   **Issue #24 — el kit ya lo resuelve**: la pasada de clasificación manda
+   `think: false` POR LLAMADA (parámetro aditivo del contrato `chat()` de los
+   providers; Ollama lo manda en el body top-level). Medido 2026-12-17: sin él,
+   "Quiero un archivo con un resumen de la historia de Ecuador" con
+   qwen3.5:4b + `num_predict: 16` devolvía `content: ""` → NONE silencioso →
+   sin forzado; con `think: false`, FILE. Y si aun así el clasificador vuelve
+   vacío, el turno lo deja por escrito: warning `INTENT_CLASSIFY_EMPTY`.
 2. **`num_predict: 8` es demasiado corto** incluso sin thinking; 16 deja sitio
    para la palabra y nada más (backend chat).
 3. **Carga fría**: el chat 4B en CPU ≈ 23-25 s la primera carga (> timeout de

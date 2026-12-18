@@ -423,7 +423,9 @@ export function createRuntime({
         replyToMessageId: input.replyToMessageId ?? undefined,
         // H1 del bot: obligar una tool (p. ej. web_search) en las primeras
         // rondas del turno; la sesión valida el nombre contra el registro.
+        // Issue #25: requireTools (array) exige varias tools EN SECUENCIA.
         requireTool: input.requireTool ?? undefined,
+        requireTools: input.requireTools ?? undefined,
         requireToolRounds: input.requireToolRounds ?? undefined,
         // D-15/D-16: andamiaje efímero del host y validación pre-commit.
         hostPrefix: input.hostPrefix ?? undefined,

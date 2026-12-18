@@ -225,6 +225,15 @@ const result = await session.send({
   requireToolRounds: 1,        // default 1: solo la primera ronda va filtrada
 });
 
+// Issue #25: varias tools EN SECUENCIA (doble intención: "busca X y genera
+// un archivo"). Cada una se exige con menú y nudge propios, en orden; al
+// cumplirse una, el forzado pasa a la siguiente.
+await session.send({
+  messageId: "m-3",
+  text: "busca en internet ese producto y genera un archivo de texto",
+  requireTools: ["web_search", "create_file"],
+});
+
 // H5: al agotar maxToolRounds, una llamada final SIN tools para redactar.
 const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } });
 ```
@@ -234,7 +243,12 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   Si aun así el modelo no la llama, se inyecta **un** aviso de sistema y se
   reintenta una vez; si sigue sin llamarla, el turno termina con el texto del
   modelo y el warning `REQUIRE_TOOL_UNMET` (el host decide si reintentar).
-  Al cumplirse la exigencia, el menú vuelve a ser completo. Matices:
+  Al cumplirse la exigencia, el menú vuelve a ser completo. El envelope dice
+  **qué** se forzó y **por qué**: `statusDetail` de `require_tool_unmet` lleva
+  `requireTools` (todas), `requireTool` (primera, compat) y `forcedBy`
+  (`requireTool` | `searchIntent` | `keywordIntents` | `intentClassifier`), e
+  `intent` (p. ej. `"search+file"`); el warning lleva `details.unmet` con las
+  tools que faltan (el host formatea avisos exactos sin adivinar). Matices:
   - Es un filtro **publicitario**, no un allowlist: las llamadas se resuelven
     contra el registro completo, así que un provider que emite otra tool
     registrada la ejecuta igual. El límite real lo pone el modelo respetando el
@@ -280,7 +294,20 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   el texto del usuario delata la intención (keywords acotadas es/en;
   precedente: `searchIntent`). El host no necesita regex de producto para
   intenciones genéricas; el force queda acotado como `requireTool` (menú
-  filtrado + nudge + `requireToolRounds`).
+  filtrado + nudge + `requireToolRounds`). Issue #25: se **recolectan todas**
+  las intenciones detectadas — "busca X y genera un archivo" con
+  `intents: ["search", "file"]` exige las dos tools en secuencia, no una.
+- **Budget de tools por turno (issue #26)**: `limits.maxToolExecutionsPerTurn`
+  (default `null` = histórico) acota las ejecuciones de tools **acumuladas por
+  turno** a través de TODOS sus reintentos de recuperación
+  (`emptyRetries`/`claimRetries`/`languageRetries`/continuations…). Sin él,
+  `maxToolCallsPerTurn` se cuenta por intento y los reintentos lo
+  multiplicaban (medido: 20 ejecuciones con cap 8). Agotado: las llamadas se
+  rechazan (`TOOL_BUDGET_EXHAUSTED` en `toolExecutions` + warning), los
+  reintentos dejan de gastar rondas y, si el turno queda sin texto,
+  `statusReason: "tool_budget"` (gana a `empty`) con los contadores en
+  `statusDetail`. De paso: `envelope.toolExecutions` ahora se **acumula entre
+  intentos** (antes solo reflejaba el último).
 - **Router en dos etapas (issue #23, "doble llamada")**: `intentProvider`
   (provider clasificador inyectado, instancia o config) activa el routing en
   TODOS los turnos sin flags: una pasada barata (`FILE|SEARCH|CALC|NONE`,
@@ -295,7 +322,10 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   `switchModel`); `"on"`/`"off"` fuerzan/desactivan. Por turno:
   `intents: "auto"` / `"off"` / `["file"|"search"|"calc"]` (keywords).
   Fallo del clasificador → `INTENT_CLASSIFY_FAILED` y el turno sigue sin
-  forzado (fallback seguro medido). Medición 2026-12-17 (5 modelos, 30 casos):
+  forzado (fallback seguro medido). Issue #24: la pasada manda **`think: false`
+  por llamada** (top-level en Ollama; los híbridos sin él devuelven `content`
+  vacío → NONE silencioso) y el contenido vacío deja rastro
+  (`INTENT_CLASSIFY_EMPTY`). Medición 2026-12-17 (5 modelos, 30 casos):
   tev1:0.8b pasa el criterio de adopción (97%, FP 0/13, FILE 9/9, 587 ms);
   criterio, trampas y tabla completa: `docs/ADAPTADORES.md`.
 - `fingerprint: { includeTools: false }` en `createRuntime` deja **fuera** los

@@ -36,6 +36,9 @@ export const STATUS_REASON = Object.freeze({
   // Issue #17: el provider abortó la generación por bucle de tokens
   // (PROVIDER_REPEAT_ABORT). El host decide el siguiente paso.
   REPEAT_ABORT: "repeat_abort",
+  // Issue #26: el budget acumulado de ejecuciones de tools del turno se
+  // agotó (limits.maxToolExecutionsPerTurn) y el turno terminó sin texto.
+  TOOL_BUDGET: "tool_budget",
 });
 
 export const ENVELOPE_LANGUAGES = Object.freeze(["es", "en", "other"]);

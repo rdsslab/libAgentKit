@@ -312,8 +312,15 @@ async function classifyIntentText({ intentProvider, text, signal }) {
       tools: [],
       signal,
       timeoutMs: INTENT_CLASSIFY_TIMEOUT_MS,
+      // Issue #24: think:false POR LLAMADA (top-level en Ollama). Un clasificador
+      // híbrido sin él gasta el presupuesto en thinking y devuelve content
+      // vacío → NONE silencioso → sin forzado (medido 2026-12-17: turnos de
+      // pedido de archivo perdidos sin señal). El razonamiento nunca aporta a
+      // un veredicto de una palabra. Providers ajenos al contrato lo ignoran.
+      think: false,
     });
-    return { intent: parseIntentLabel(response?.text ?? ""), failed: false };
+    const raw = response?.text ?? "";
+    return { intent: parseIntentLabel(raw), failed: false, empty: !raw.trim() };
   } catch (error) {
     const code = error instanceof AgentKitError ? error.code : "ERROR";
     return { intent: null, failed: true, code };
@@ -363,6 +370,7 @@ async function classifyIntentDecision({ provider, text, signal }) {
     return {
       intent: parseIntentLabel(raw),
       failed: false,
+      empty: !raw.trim(),
       confidence: Number.isFinite(answer?.confidence) ? answer.confidence : null,
       probabilities: answer?.probabilities && typeof answer.probabilities === "object" ? answer.probabilities : null,
     };
@@ -1018,17 +1026,36 @@ export class AgentSession {
     }
     const earlyWarnings = [];
     const quoted = normalizeQuoted(input.quoted);
-    // send({ requireTool }): el nombre se valida AQUÍ (fallo temprano y claro,
-    // no un turno que termina en REQUIRE_TOOL_UNMET por una errata del host).
-    let requireTool = null;
-    if (input.requireTool != null) {
+    // send({ requireTool / requireTools }): el nombre se valida AQUÍ (fallo
+    // temprano y claro, no un turno que termina en REQUIRE_TOOL_UNMET por una
+    // errata del host). Issue #25: requireTools (array) exige EN SECUENCIA —
+    // un mensaje de doble intención ("busca X y genera un archivo") quedaba a
+    // medias con un solo forzado. forcedBy/forcedIntent viajan al statusDetail:
+    // el host formatea avisos exactos sin adivinar (ni mentir sobre) qué tool
+    // faltó.
+    let forcedTools = [];
+    let forcedBy = null;
+    let forcedIntent = null;
+    if (input.requireTools != null) {
+      if (!Array.isArray(input.requireTools) || input.requireTools.length === 0) {
+        throw new AgentKitError("INPUT_INVALID", "requireTools must be a non-empty array of tool names");
+      }
+      for (const name of input.requireTools) {
+        if (typeof name !== "string" || name.length === 0 || !this.#registry.names().includes(name)) {
+          throw new AgentKitError("INPUT_INVALID", `requireTools entry "${String(name)}" is not a registered tool`);
+        }
+      }
+      forcedTools = [...input.requireTools];
+      forcedBy = "requireTool";
+    } else if (input.requireTool != null) {
       if (typeof input.requireTool !== "string" || input.requireTool.length === 0) {
         throw new AgentKitError("INPUT_INVALID", "requireTool must be a non-empty tool name");
       }
       if (!this.#registry.names().includes(input.requireTool)) {
         throw new AgentKitError("INPUT_INVALID", `requireTool "${input.requireTool}" is not a registered tool`);
       }
-      requireTool = input.requireTool;
+      forcedTools = [input.requireTool];
+      forcedBy = "requireTool";
     }
     if (input.requireToolRounds != null && (!Number.isInteger(input.requireToolRounds) || input.requireToolRounds < 1)) {
       throw new AgentKitError("INPUT_INVALID", "requireToolRounds must be an integer >= 1");
@@ -1101,17 +1128,21 @@ export class AgentSession {
       try { turnRegistry = this.#registry.subset(input.tools); }
       catch (e) { throw new AgentKitError("INPUT_INVALID", e.message); }
     }
-    if (searchIntent !== "off" && !requireTool && detectSearchIntent(text)) {
+    if (searchIntent !== "off" && forcedTools.length === 0 && detectSearchIntent(text)) {
       searchIntentDetected = turnRegistry.names().includes(searchIntentTool);
       if (searchIntentDetected && searchIntent === "force") {
-        requireTool = searchIntentTool;
+        forcedTools.push(searchIntentTool);
+        forcedBy = "searchIntent";
+        forcedIntent = "search";
       }
     }
     // Issue #23: intenciones genéricas detectadas → force de la tool mapeada.
-    // No pisa un requireTool explícito ni el force de searchIntent (ese gobierna
-    // "search" en sus modos force/ask). La tool mapeada debe estar registrada.
-    let intentForced = null;
-    if (intentsRequested && !requireTool) {
+    // No pisa un requireTool/requireTools explícito ni el force de searchIntent
+    // (ese gobierna "search" en sus modos force/ask). La tool mapeada debe
+    // estar registrada. Issue #25: se RECOLECTAN todas las intenciones
+    // detectadas (sin break en la primera) — "busca X y genera un archivo"
+    // exige las dos tools en secuencia, no una a medias.
+    if (intentsRequested && forcedTools.length === 0) {
       for (const name of intentsRequested) {
         if (name === "search" && (searchIntent === "force" || searchIntent === "ask")) continue;
         const detected = name === "file" ? detectFileIntent(text)
@@ -1120,9 +1151,9 @@ export class AgentSession {
         if (!detected) continue;
         const tool = INTENT_TOOLS[name];
         if (!turnRegistry.names().includes(tool)) continue;
-        requireTool = tool;
-        intentForced = name;
-        break;
+        if (!forcedTools.includes(tool)) forcedTools.push(tool);
+        forcedBy = forcedBy ?? "keywordIntents";
+        forcedIntent = forcedIntent ? `${forcedIntent}+${name}` : name;
       }
     }
     // Issue #23 (router en dos etapas): pasada de clasificación (pasada 1).
@@ -1143,7 +1174,7 @@ export class AgentSession {
     const intentClassifierProvider = this.#intentBackend === "chat" && !this.#intentProvider
       ? this.#providerOrAgent()
       : this.#intentProvider;
-    if (this.#intentBackend !== "off" && intentClassifierProvider && !requireTool && !intentForced && !intentsOff && !intentsRequested) {
+    if (this.#intentBackend !== "off" && intentClassifierProvider && forcedTools.length === 0 && !intentsOff && !intentsRequested) {
       const routeThisSend = intentsClassify
         || this.#intentRouting === "on"
         || (this.#intentRouting === "auto" && modelNeedsRouting(this.#providerOrAgent()));
@@ -1161,11 +1192,25 @@ export class AgentSession {
               details: { code: classification.code ?? "error" },
             });
           }
-        } else if (classification.intent && classification.intent !== "NONE") {
-          const tool = INTENT_TOOLS[classification.intent.toLowerCase()];
-          if (tool && turnRegistry.names().includes(tool)) {
-            requireTool = tool;
-            intentForced = `classify:${classification.intent.toLowerCase()}`;
+        } else {
+          // Issue #24: contenido VACÍO no es un NONE real — los clasificadores
+          // híbridos sin think:false caen aquí (el thinking se come el
+          // num_predict). El turno sigue sin forzado, pero el host sabe que la
+          // pasada no decidió por vacío.
+          if (classification.empty) {
+            earlyWarnings.push({
+              code: "INTENT_CLASSIFY_EMPTY",
+              message: "the classifier returned empty content; proceeding without forced tool (treated as NONE — hybrid classifiers need think:false)",
+              details: { backend: this.#intentBackend },
+            });
+          }
+          if (classification.intent && classification.intent !== "NONE") {
+            const tool = INTENT_TOOLS[classification.intent.toLowerCase()];
+            if (tool && turnRegistry.names().includes(tool)) {
+              forcedTools.push(tool);
+              forcedBy = "intentClassifier";
+              forcedIntent = classification.intent.toLowerCase();
+            }
           }
         }
       }
@@ -1435,23 +1480,57 @@ export class AgentSession {
     // y simulación de tool). Mismas garantías: límites, cuota de sesión,
     // señal de turno y contexto de tool. `messages` es el array MUTABLE del
     // turno: el loop acumula sobre él y lo devuelve.
-    const rerunLoop = (loopMessages) => runToolLoop({
-      provider: this.#providerOrAgent(),
-      messages: loopMessages,
-      registry: turnRegistry,
-      limits: effectiveLimits,
-      signal,
-      emit: this.#emit,
-      artifactsOut: artifacts,
-      jsonOut: jsonBlocks,
-      // Session-level tool-call quota is enforced inside the loop (Paso 3).
-      session: { toolCalls: this.#toolCallsThisSession },
-      // R-18: handlers can know which conversation is calling them (e.g. to
-      // key a per-scope cache when tool instances are shared across scopes).
-      toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
-      numCtx: this.#effectiveBudget()?.numCtx ?? null,
-      ...(requireTool ? { requireTool, requireToolRounds: input.requireToolRounds ?? ((searchIntentDetected && searchIntent === "force") || intentForced ? 2 : 1) } : {}),
-    });
+    // Issue #26: budget ACUMULADO de ejecuciones de tools por TURNO — el ref
+    // se comparte entre todos los reruns de este send(), así los reintentos de
+    // recuperación ya no multiplican maxToolCallsPerTurn (medido: 20
+    // ejecuciones con cap 8 quemando minutos de CPU sin producir texto).
+    const turnToolExecutions = { value: 0 };
+    const turnToolBudgetCap = Number.isInteger(this.#limits.maxToolExecutionsPerTurn) && this.#limits.maxToolExecutionsPerTurn > 0
+      ? this.#limits.maxToolExecutionsPerTurn
+      : null;
+    const toolBudgetHit = () => turnToolBudgetCap != null && turnToolExecutions.value >= turnToolBudgetCap;
+    // Issue #25/#26: cada rerun arranca un toolExecutions nuevo — el envelope
+    // reflejaba SOLO el último intento. Se acumulan las ejecuciones entre
+    // intentos para que el host vea todo el movimiento de tools del turno
+    // (y las fuentes emparejen mejor con sus json blocks).
+    let lastAttemptExecutions = null;
+    const rerunLoop = async (loopMessages) => {
+      const result = await runToolLoop({
+        provider: this.#providerOrAgent(),
+        messages: loopMessages,
+        registry: turnRegistry,
+        limits: effectiveLimits,
+        signal,
+        emit: this.#emit,
+        artifactsOut: artifacts,
+        jsonOut: jsonBlocks,
+        // Session-level tool-call quota is enforced inside the loop (Paso 3).
+        session: { toolCalls: this.#toolCallsThisSession },
+        // Issue #26: budget acumulado por turno (ref compartido entre reruns).
+        turnToolCalls: turnToolExecutions,
+        // R-18: handlers can know which conversation is calling them (e.g. to
+        // key a per-scope cache when tool instances are shared across scopes).
+        toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
+        numCtx: this.#effectiveBudget()?.numCtx ?? null,
+        // Issue #25: forzado SECUENCIAL de varias tools (array requireTools);
+        // requireToolRounds es el tope TOTAL de la fase de forzado — con N
+        // tools se pide al menos N rondas (+1 de margen).
+        ...(forcedTools.length > 0
+          ? {
+              requireTools: forcedTools,
+              requireToolRounds: input.requireToolRounds
+                ?? (forcedTools.length > 1
+                  ? forcedTools.length + 1
+                  : ((searchIntentDetected && searchIntent === "force") ? 2 : 1)),
+            }
+          : {}),
+      });
+      if (lastAttemptExecutions) {
+        result.toolExecutions = [...lastAttemptExecutions, ...result.toolExecutions];
+      }
+      lastAttemptExecutions = result.toolExecutions;
+      return result;
+    };
     let turn = await rerunLoop(messages);
 
     // Issue #6/#14: el modelo escribió la tool como texto en vez de llamarla.
@@ -1468,7 +1547,7 @@ export class AgentSession {
     if (simHits.length > 0 && simRetries > 0) {
       const names = new Set(simHits.map((h) => h.tool));
       let attempts = 0;
-      while (simHits.length > 0 && attempts < simRetries) {
+      while (simHits.length > 0 && attempts < simRetries && !toolBudgetHit()) {
         attempts++;
         const target = [...names][0];
         turn.messages.push({
@@ -1514,7 +1593,7 @@ export class AgentSession {
       let trigger = unreadableReason(turn);
       const initialTrigger = trigger;
       let failedWith = null;
-      while (trigger && attempts < emptyRetries) {
+      while (trigger && attempts < emptyRetries && !toolBudgetHit()) {
         attempts += 1;
         // El mensaje assistant vacío es ruido: se quita antes de la consigna.
         // El incoherente se queda — el modelo necesita ver qué escribió.
@@ -1567,7 +1646,7 @@ export class AgentSession {
       let truncation = detectCodeTruncation(turn.text);
       const reasons = truncation ? [truncation.reason] : [];
       let failedWith = null;
-      while (truncation && attempts < maxContinuations) {
+      while (truncation && attempts < maxContinuations && !toolBudgetHit()) {
         attempts += 1;
         turn.messages.push({ role: "system", text: CONTINUE_INSTRUCTION });
         const contTurn = await rerunLoop(turn.messages);
@@ -1614,7 +1693,7 @@ export class AgentSession {
       let attempts = 0;
       let deviation = languageEvidence(turn.text ?? "", languageRequest);
       let failedWith = null;
-      while (deviation.verdict === "deviation" && attempts < languageRetries) {
+      while (deviation.verdict === "deviation" && attempts < languageRetries && !toolBudgetHit()) {
         attempts += 1;
         turn.messages.push({ role: "system", text: LANGUAGE_RETRY_INSTRUCTION[languageRequest] });
         const retryTurn = await rerunLoop(turn.messages);
@@ -1693,7 +1772,7 @@ export class AgentSession {
     if (stuckRepeat && stuckRetries > 0 && (turn.outcome === "response" || turn.outcome === "rounds_exhausted")) {
       let attempts = 0;
       let failedWith = null;
-      while (stuckRepeat && attempts < stuckRetries) {
+      while (stuckRepeat && attempts < stuckRetries && !toolBudgetHit()) {
         attempts += 1;
         turn.messages.push({ role: "system", text: STUCK_RETRY_INSTRUCTION });
         const retryTurn = await rerunLoop(turn.messages);
@@ -1738,7 +1817,7 @@ export class AgentSession {
       let attempts = 0;
       let unbacked = detectUnbackedClaims(turn.text ?? "", turn.toolExecutions, turnRegistry.names());
       let failedWith = null;
-      while (unbacked.length > 0 && attempts < claimRetries) {
+      while (unbacked.length > 0 && attempts < claimRetries && !toolBudgetHit()) {
         attempts += 1;
         turn.messages.push({ role: "system", text: CLAIM_RETRY_INSTRUCTION });
         const retryTurn = await rerunLoop(turn.messages);
@@ -1771,6 +1850,16 @@ export class AgentSession {
       if (unbacked.length > 0) {
         actionClaimUnbacked = { claims: unbacked, chars: (turn.text ?? "").length };
       }
+    }
+
+    // Issue #26: el budget acumulado del turno se agotó — aviso una vez con
+    // los datos (ejecuciones usadas vs cap) para que el host decida con cifras.
+    if (toolBudgetHit()) {
+      earlyWarnings.push({
+        code: "TOOL_BUDGET_EXHAUSTED",
+        message: `turn tool-execution budget exhausted (${turnToolExecutions.value}/${turnToolBudgetCap}); recovery retries stop spending tool rounds`,
+        details: { executions: turnToolExecutions.value, cap: turnToolBudgetCap },
+      });
     }
 
     // Assemble the envelope — built once, returned and committed (D-02).
@@ -1907,6 +1996,14 @@ export class AgentSession {
     if (turn.outcome === "rounds_exhausted") {
       addWarning(envelope, "TOOL_LIMIT_ROUNDS", `tool round limit (${this.#limits.maxToolRounds}) reached; the result may be partial`);
       envelope.statusReason = STATUS_REASON.TOOL_LIMIT;
+      // Issue #26 (propuesta 2): contadores en statusDetail — el host decide
+      // con datos si reintentar o cortar (qué quedó del presupuesto del turno).
+      envelope.statusDetail = {
+        reason: STATUS_REASON.TOOL_LIMIT,
+        toolExecutionsThisTurn: turnToolExecutions.value,
+        toolExecutionsThisAttempt: turn.toolCallsThisAttempt ?? null,
+        cap: turnToolBudgetCap,
+      };
     }
     if (turn.outcome === "ask_user") {
       envelope.status = STATUS.NEEDS_INPUT;
@@ -1938,18 +2035,42 @@ export class AgentSession {
         addWarning(envelope, "EMPTY_RESPONSE", "the model returned no text for the final response");
         // K5/K8: motivo estructurado. Si se agotaron rondas de tools, el motivo
         // principal sigue siendo tool_limit (explica la causa); empty queda
-        // señalado por warning + statusReasonDetail.
-        envelope.statusReason = envelope.statusReason ?? STATUS_REASON.EMPTY;
-        envelope.statusDetail = {
-          reason: STATUS_REASON.EMPTY,
-          toolExecutions: envelope.toolExecutions?.length ?? 0,
-          outcome: turn.outcome,
-        };
+        // señalado por warning + statusReasonDetail. Issue #26: si el budget
+        // ACUMULADO de tools del turno se agotó, esa es la causa accionable —
+        // tool_budget gana a empty (el warning TOOL_LIMIT_ROUNDS, si aplica,
+        // sigue contando la historia de las rondas).
+        const budgetExhausted = toolBudgetHit();
+        envelope.statusReason = budgetExhausted
+          ? STATUS_REASON.TOOL_BUDGET
+          : (envelope.statusReason ?? STATUS_REASON.EMPTY);
+        envelope.statusDetail = budgetExhausted
+          ? {
+              reason: STATUS_REASON.TOOL_BUDGET,
+              toolExecutionsThisTurn: turnToolExecutions.value,
+              toolExecutionsThisAttempt: turn.toolCallsThisAttempt ?? null,
+              cap: turnToolBudgetCap,
+              outcome: turn.outcome,
+            }
+          : {
+              reason: STATUS_REASON.EMPTY,
+              toolExecutions: envelope.toolExecutions?.length ?? 0,
+              outcome: turn.outcome,
+            };
       }
     }
     if (!envelope.statusReason && envelope.warnings.some((w) => w.code === "REQUIRE_TOOL_UNMET")) {
       envelope.statusReason = STATUS_REASON.REQUIRE_TOOL_UNMET;
-      envelope.statusDetail = { reason: STATUS_REASON.REQUIRE_TOOL_UNMET, requireTool: requireTool ?? null };
+      // Issue #25 P2: QUÉ se forzó y POR QUÉ viaja en el envelope — el host
+      // formatea avisos exactos ("no conseguí la creación del archivo") sin
+      // parsear mensajes ni mentir sobre la tool faltante. `requireTool` se
+      // mantiene (primera tool, compat 1.18); el resto es aditivo.
+      envelope.statusDetail = {
+        reason: STATUS_REASON.REQUIRE_TOOL_UNMET,
+        requireTool: forcedTools[0] ?? null,
+        requireTools: [...forcedTools],
+        forcedBy: forcedBy ?? null,
+        intent: forcedIntent ?? null,
+      };
     }
     for (const block of jsonBlocks) {
       const sourceIds = envelope.sources

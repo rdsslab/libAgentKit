@@ -7,6 +7,14 @@
 export const DEFAULT_LIMITS = Object.freeze({
   maxToolRounds: 3,
   maxToolCallsPerTurn: 6,
+  // Issue #26: budget ACUMULADO de ejecuciones de tools por turno, a través de
+  // TODOS sus reintentos de recuperación (emptyRetries, claimRetries,
+  // languageRetries, continuations…). `maxToolCallsPerTurn` se cuenta por
+  // intento y los reintentos lo multiplicaban (medido: 20 ejecuciones con cap
+  // 8). null = ilimitado (comportamiento histórico); al agotarse, las llamadas
+  // se rechazan (TOOL_BUDGET_EXHAUSTED) y, si el turno queda sin texto, el
+  // statusReason es tool_budget.
+  maxToolExecutionsPerTurn: null,
   timeoutMs: 120_000,
   // Alineado con timeoutMs (invariante de abajo): un deadline por llamada MAYOR
   // que el del turno nunca llegaría a dispararse — el turno entero muere antes
@@ -122,6 +130,7 @@ export const ATTACHMENT_TIMEOUT = Object.freeze({
 const POSITIVE_INT_KEYS = [
   "maxToolRounds",
   "maxToolCallsPerTurn",
+  "maxToolExecutionsPerTurn",
   "timeoutMs",
   "providerTimeoutMs",
   "providerRetries",

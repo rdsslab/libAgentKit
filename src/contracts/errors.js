@@ -146,6 +146,15 @@ export const WARNING_CODES = Object.freeze([
   // falló (provider caído/timeout/error) — el turno sigue SIN forzado (el
   // fallback seguro medido es NONE). Details: { code }.
   "INTENT_CLASSIFY_FAILED",
+  // Issue #24: el clasificador devolvió contenido VACÍO — no decidió NONE,
+  // no respondió. Típico de híbridos con razonamiento sin think:false (el
+  // thinking se come el num_predict). El turno sigue sin forzado; el host
+  // sabe que la pasada no decidió por vacío. Details: { backend }.
+  "INTENT_CLASSIFY_EMPTY",
+  // Issue #26: el budget acumulado de ejecuciones de tools del turno
+  // (limits.maxToolExecutionsPerTurn) se agotó — los reintentos de
+  // recuperación dejan de gastar rondas. Details: { executions, cap }.
+  "TOOL_BUDGET_EXHAUSTED",
 ]);
 
 export class AgentKitError extends Error {
