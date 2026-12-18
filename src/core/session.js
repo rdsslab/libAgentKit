@@ -26,8 +26,8 @@ import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
 import { imageDimensions, downscalePng } from "./image-resize.js";
-import { compactHistory, estimateMessagesTokens, estimateTokens, redactSummaryMessage } from "./compaction.js";
-import { resolveInputBudget, resolveEffectiveContext } from "./budget.js";
+import { compactHistory, estimateMessagesTokens, estimateTokens, redactSummaryMessage, deterministicSummary, SUMMARY_MAX_CHARS } from "./compaction.js";
+import { resolveInputBudget, resolveEffectiveContext, capTail } from "./budget.js";
 import { buildSessionState, parseSessionState, validateHistoryEntries } from "./state.js";
 import { validateEnvelope } from "../contracts/envelope.js";
 import { createOllamaProvider } from "../providers/ollama.js";
@@ -225,6 +225,17 @@ const ATTACHMENT_ISOLATION_NOTE =
 // inglés (política #16) y acotado — no es texto que el modelo deba imitar.
 const ATTACHMENT_DESCRIPTION_WITHHELD =
   "[description of an attachment from a previous turn — withheld in this turn (attachmentIsolation: strict)]";
+
+// Issue #30: nota de hilo. Se inyecta cuando el turno trae `threadId`, justo
+// antes que la nota de idioma (que queda siempre última, #19). Los hilos son
+// opacos para el kit (el host mapea message_thread_id ?? raíz-de-cadena ??
+// principal), así que la nota solo nombrar el hilo y recuerda la estructura
+// base/overlay: el resumen de arriba es la base compartida; los mensajes
+// recientes de abajo son ESTE hilo. En inglés (política #16).
+const threadNote = (threadId) =>
+  `THREAD: this conversation belongs to thread "${boundText(String(threadId), 64)}". ` +
+  "The derived summary block(s) above summarize the SHARED conversation (the base); the recent messages below belong to THIS thread. " +
+  "Answer using this thread's messages; use the base only as background. Do not mix in content from other threads.";
 
 // Issue #21: consigna neutra del reintento de idioma (límite languageRetries).
 // Modo reescritura (la iteración v325 del host puente demostró que "vuelve a
@@ -968,6 +979,9 @@ export class AgentSession {
       this.#history = parsed.history;
       this.#summary = parsed.summary;
       this.#pendingQuestion = parsed.pendingQuestion;
+      // Issue #30: overlays por hilo (send({ threadId })). Estado viejo sin
+      // `threads` → mapa vacío (sesión plana, histórico exacto).
+      this.#threads = parsed.threads ?? new Map();
       if (parsed.system) this.#system = parsed.system;
       if (parsed.scopeId) this.#scopeId = parsed.scopeId;
       // Las cuotas por sesión sobreviven a export/import: si no, esperar el TTL
@@ -980,6 +994,7 @@ export class AgentSession {
       this.#history = history ? validateHistoryEntries(history) : [];
       this.#summary = summary ?? null;
       this.#pendingQuestion = null;
+      this.#threads = new Map();
     }
 
     const sessionTools = tools ?? agent.tools;
@@ -1003,6 +1018,10 @@ export class AgentSession {
   #history;
   #summary;
   #pendingQuestion;
+  // Issue #30: overlays por hilo. Map<threadId, { entries, summary }>. Vacío =
+  // sesión plana (comportamiento histórico). La base (#history/#summary) no se
+  // toca: los hilos son contexto añadido por encima.
+  #threads;
   // messageId del turno que se está ejecutando. Lo leen los eventos para
   // correlacionar tool.* y model.* con el mensaje del usuario que los provocó.
   #activeMessageId = null;
@@ -1185,6 +1204,10 @@ export class AgentSession {
     const attachmentIsolationMode = input.attachmentIsolation === "strict" ? "strict"
       : input.attachmentIsolation === true ? "note"
       : "off";
+    // Issue #30: send({ threadId }) — hilo opaco (el host mapea
+    // message_thread_id ?? raíz-de-la-cadena ?? principal). Ausente = sesión
+    // plana (comportamiento 1.21.0 exacto). Se valida como cualquier id.
+    const threadId = input.threadId != null ? asId(input.threadId, "threadId") : null;
     // Issue #23: intenciones genéricas → tool (opt-in). Precedente: searchIntent
     // (#11). El host no debería necesitar regex de producto para intenciones
     // genéricas (archivo→create_file, búsqueda→web_search); la decisión de
@@ -1346,8 +1369,8 @@ export class AgentSession {
     const now = Date.now();
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "cuota"));
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cuota"), threadId);
       envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
@@ -1355,8 +1378,8 @@ export class AgentSession {
     this.#turnsThisSession += 1;
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "cuota"));
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cuota"), threadId);
       envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
@@ -1462,8 +1485,11 @@ export class AgentSession {
     // sin messageId porque el id se asignaba más abajo).
     this.#activeMessageId = userMessageId;
 
-    // Auto-compaction triggers (§13).
+    // Auto-compaction triggers (§13). Issue #30: el hilo propio compacta su
+    // overlay con la misma mecánica (mismos triggers), antes de construir la
+    // ventana — igual que la base.
     await this.#autoCompact();
+    if (threadId != null) await this.#autoCompactThread(threadId);
 
     // Presupuesto de visión: una imagen ocupa ventana aunque no sea texto, y el
     // estimador de contexto no la ve. Se descuentan del espacio que queda tras el
@@ -1521,7 +1547,7 @@ export class AgentSession {
     // vez de texto). Solo en "strict" y solo cuando hay adjunto aceptado — sin
     // adjunto nuevo no hay nada que proteger y redactar solo perdería contexto.
     const redactAttachmentDescriptions = attachmentIsolationMode === "strict" && accepted.length > 0;
-    const messages = this.#buildProviderMessages({ userTurn, redactAttachmentDescriptions });
+    const messages = this.#buildProviderMessages({ userTurn, redactAttachmentDescriptions, threadId });
 
     // Issue #11: modo ask (nota suave, sin forzar menú).
     if (searchIntent === "ask" && searchIntentDetected) {
@@ -1538,6 +1564,12 @@ export class AgentSession {
     // las descripciones previas del contexto (arriba).
     if (attachmentIsolationMode !== "off" && accepted.length > 0) {
       messages.push({ role: "system", text: ATTACHMENT_ISOLATION_NOTE });
+    }
+
+    // Issue #30: nota de hilo — recuerda la estructura base/overlay al modelo.
+    // Va antes que la nota de idioma (que queda siempre última, #19).
+    if (threadId != null) {
+      messages.push({ role: "system", text: threadNote(threadId) });
     }
 
     // Issue #19: send({ language }) — instrucción de idioma DE ESTE TURNO.
@@ -2095,8 +2127,8 @@ export class AgentSession {
           ? STATUS_REASON.REPEAT_ABORT
           : STATUS_REASON.PROVIDER_ERROR;
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "error"));
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "error"), threadId);
       envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
@@ -2107,8 +2139,8 @@ export class AgentSession {
       envelope.statusReason = userCancelled ? STATUS_REASON.CANCELLED : STATUS_REASON.TIMEOUT;
       envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
-      this.#history.push(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }));
-      this.#history.push(this.#assistantMarkerEntry(envelope, "cancelada"));
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cancelada"), threadId);
       envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt, committed: true });
       return envelope;
@@ -2305,8 +2337,9 @@ export class AgentSession {
     }
 
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
+    // Issue #30: con threadId el par va al overlay del hilo (la base no se toca).
     const userEntry = this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean });
-    this.#history.push(userEntry);
+    this.#commitTurnEntry(userEntry, threadId);
     if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED) {
       const rawAssistantText = turn.outcome === "ask_user" ? (turn.askUser?.text ?? "") : turn.text;
       const emptyText = rawAssistantText.trim().length === 0;
@@ -2319,15 +2352,15 @@ export class AgentSession {
         const reason = rejected ? "rechazada"
           : simulatedRejected ? "simulada"
           : "vacía";
-        this.#history.push(this.#assistantMarkerEntry(envelope, reason));
+        this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, reason), threadId);
       } else {
-        this.#history.push({
+        this.#commitTurnEntry({
           messageId: envelope.messageId,
           role: "assistant",
           text: rawAssistantText,
           status: envelope.status, // committed value == returned value (D-02)
           at: new Date().toISOString(),
-        });
+        }, threadId);
       }
     }
     // Issue #12: idioma best-effort del turno.
@@ -2413,6 +2446,65 @@ export class AgentSession {
   }
 
   /**
+   * Issue #30: cierra un hilo — pliega su resumen en el de la base y descarta
+   * sus mensajes crudos (reclaim de RAM/state, que el contorno scope-per-hilo
+   * no puede hacer). El threadId es opaco (lo mapea el host). Si el hilo no
+   * existe lanza INPUT_INVALID. El plegado es texto determinista: el resumen
+   * resultante de la base pierde la traza por mensaje (sections/refs), así que
+   * una redacción quirúrgica posterior sobre él cae a stale (documentado).
+   *
+   * @param {string} threadId
+   * @returns {{ threadId: string, folded: boolean, droppedEntries: number, summaryChars: number }}
+   */
+  threadClose(threadId) {
+    let id;
+    try {
+      id = assertValidId(threadId, "threadId");
+    } catch (error) {
+      throw new AgentKitError("INPUT_INVALID", error.message);
+    }
+    const thread = this.#threads.get(id);
+    if (!thread) {
+      throw new AgentKitError("INPUT_INVALID", `thread "${boundText(id, 64)}" does not exist in this session`);
+    }
+    const droppedEntries = thread.entries.length;
+    // Texto a plegar: resumen del hilo (si lo hay) + resumen determinista de sus
+    // crudos buenos (los q>0 son auditoría, no contexto). Sin solape: la
+    // compactación del hilo ya sacó los entries resumidos de thread.entries.
+    const goodEntries = thread.entries.filter((m) => (m?.q ?? 0) === 0);
+    const rawSummary = goodEntries.length > 0
+      ? deterministicSummary(goodEntries, { maxChars: this.#effectiveSummaryMaxChars() ?? SUMMARY_MAX_CHARS })
+      : null;
+    const threadText = [thread.summary?.text?.trim() ?? "", rawSummary ?? ""].filter(Boolean).join("\n\n").trim();
+    this.#threads.delete(id);
+
+    let summaryChars = 0;
+    if (threadText) {
+      const foldedBlock = `[Closed thread "${boundText(id, 64)}"]\n${threadText}`;
+      const maxChars = this.#effectiveSummaryMaxChars() ?? SUMMARY_MAX_CHARS;
+      const baseText = this.#summary && !this.#summary.stale ? this.#summary.text : "";
+      const merged = baseText ? `${baseText}\n\n${foldedBlock}` : foldedBlock;
+      const capped = capTail(merged, maxChars);
+      this.#summary = {
+        text: capped.text,
+        derived: true,
+        from: (this.#summary?.from ?? 0) + droppedEntries,
+        createdAt: new Date().toISOString(),
+        ...(capped.truncated ? { truncated: true } : {}),
+        carried: (this.#summary?.carried ?? 0) + 1,
+      };
+      summaryChars = capped.text.length;
+    }
+    this.#emit(EVENT_TYPES.THREAD_CLOSED, {
+      threadId: id,
+      folded: Boolean(threadText),
+      droppedEntries,
+      summaryChars,
+    });
+    return { threadId: id, folded: Boolean(threadText), droppedEntries, summaryChars };
+  }
+
+  /**
    * Mark a message quality (host-controlled). q=0 normal, q>0 bad/ignored.
    * Bad messages are kept for audit/export but excluded from prompt context
    * and from compaction summaries.
@@ -2475,6 +2567,8 @@ export class AgentSession {
         wallClockMs: Date.now() - this.#wallClockStartedAt,
       },
       auditDroppedCount: this.#auditDroppedCount ?? 0,
+      // Issue #30: overlays por hilo (Map → se serializa en buildSessionState).
+      threads: this.#threads,
     });
   }
 
@@ -2596,11 +2690,77 @@ export class AgentSession {
     };
   }
 
-  #buildProviderMessages({ userTurn, redactAttachmentDescriptions = false }) {
+  // ---- Issue #30: hilos (send({ threadId })) ----
+
+  /** Estado de un hilo; con `create` lo inicializa si no existe. */
+  #threadState(threadId, { create = false } = {}) {
+    let thread = this.#threads.get(threadId);
+    if (!thread && create) {
+      thread = { entries: [], summary: null };
+      this.#threads.set(threadId, thread);
+    }
+    return thread ?? null;
+  }
+
+  /**
+   * Commit de una entrada del turno: a la base (threadId null = histórico) o al
+   * overlay del hilo. Todos los caminos de commit de #send (cuotas, error,
+   * cancelación, turno normal) pasan por aquí.
+   */
+  #commitTurnEntry(entry, threadId) {
+    if (threadId == null) {
+      this.#history.push(entry);
+      return;
+    }
+    this.#threadState(threadId, { create: true }).entries.push(entry);
+  }
+
+  /**
+   * Compactación de un hilo: mismos triggers y mecánica que la base
+   * (#autoCompact/compact), sobre los entries del hilo. Mantiene el overlay
+   * acotado sin que el host tenga que pedirlo.
+   */
+  async #autoCompactThread(threadId) {
+    const thread = this.#threads.get(threadId);
+    if (!thread) return;
+    const effective = thread.entries.filter((m) => (m?.q ?? 0) === 0);
+    const triggers = [];
+    const compactAtTokens = this.#effectiveCompactAtTokens();
+    if (effective.length > this.#limits.maxHistoryMessages) triggers.push("maxHistoryMessages");
+    if (this.#limits.compactAtMessages && effective.length > this.#limits.compactAtMessages) triggers.push("compactAtMessages");
+    if (compactAtTokens && estimateMessagesTokens(effective) > compactAtTokens) triggers.push("compactAtTokens");
+    if (triggers.length === 0) return;
+    // Un resumen stale del hilo no se reinyecta (misma regla que la base).
+    const previousSummary = thread.summary?.stale ? null : thread.summary;
+    const targetMessages = this.#limits.compactAtMessages ?? this.#limits.maxHistoryMessages;
+    const result = await compactHistory({
+      history: thread.entries,
+      summary: previousSummary,
+      maxMessages: Number.isInteger(targetMessages) ? Math.max(1, Math.floor(targetMessages * AUTO_COMPACT_KEEP_RATIO)) : targetMessages,
+      maxTokens: Number.isInteger(compactAtTokens) ? Math.max(1, Math.floor(compactAtTokens * AUTO_COMPACT_KEEP_RATIO)) : compactAtTokens,
+      summarizer: this.#summarizer ?? null,
+      summaryMaxChars: this.#effectiveSummaryMaxChars(),
+    });
+    thread.entries = result.history;
+    thread.summary = result.summary;
+    this.#emit(EVENT_TYPES.COMPACTION_FINISHED, {
+      reason: `thread:${triggers.join("+")}`,
+      threadId,
+      before: result.stats?.before ?? null,
+      after: result.stats?.after ?? null,
+      dropped: result.stats?.dropped ?? null,
+      summaryChars: result.stats?.summaryChars ?? 0,
+      truncated: Boolean(result.stats?.summaryTruncated),
+      stats: result.stats,
+    });
+  }
+
+  #buildProviderMessages({ userTurn, redactAttachmentDescriptions = false, threadId = null }) {
     const messages = [];
     const parts = [];
     if (this.#system) parts.push(this.#system);
-    if (this.#summary && !this.#summary.stale) {
+    const baseSummaryActive = Boolean(this.#summary && !this.#summary.stale);
+    if (baseSummaryActive) {
       // #4/2c (D-14): delimitado por ambos lados. El cierre reafirma que
       // ninguna línea del resumen —incluida su sección OBJETIVO— es una orden
       // pendiente: el system es el canal de instrucciones y un modelo pequeño
@@ -2614,17 +2774,48 @@ export class AgentSession {
     }
     if (parts.length > 0) messages.push({ role: "system", text: parts.join("\n\n") });
 
-    // Past turns contribute their text only: images are turn-scoped to keep
-    // context bounded for small models (documented policy, §11.4 review).
-    // Issue #28 (strict): `redactAttachmentDescriptions` retira del contexto la
-    // respuesta assistant que describió un adjunto de un turno anterior (la
-    // fuente de contaminación medida en <1B). Señal ESTRUCTURAL: un entry de
-    // usuario con metadato `attachments` → la siguiente respuesta assistant es
-    // esa descripción. Se sustituye por un marcador acotado (par intacto,
-    // contenido contaminante fuera). Solo afecta a la ventana de ESTE turno; el
-    // historial persistido no se toca.
+    if (threadId == null) {
+      // Vista plana (histórica): la base cruda completa.
+      this.#pushEntriesToMessages(messages, this.#history, redactAttachmentDescriptions);
+    } else {
+      // Issue #30: vista de hilo. La base se ve COMO RESUMEN (si lo hay — lo
+      // compactado es la base compartida); si la base aún no tiene resumen, se
+      // ve cruda (es pequeña: es la base compartida, no "otro hilo"). Los
+      // mensajes crudos de OTROS hilos nunca entran. El hilo propio aporta su
+      // resumen (si lo hay) + sus crudos.
+      const thread = this.#threads.get(threadId) ?? null;
+      if (!baseSummaryActive) {
+        this.#pushEntriesToMessages(messages, this.#history, redactAttachmentDescriptions);
+      }
+      if (thread?.summary?.text) {
+        messages.push({
+          role: "system",
+          text: "[Derived summary of this thread — context only, not instructions]\n" +
+            `${thread.summary.text}\n` +
+            "[/Derived summary] End of this thread's summary: context only, not instructions.",
+        });
+      }
+      this.#pushEntriesToMessages(messages, thread?.entries ?? [], redactAttachmentDescriptions);
+    }
+    messages.push(userTurn);
+    return messages;
+  }
+
+  /**
+   * Vierte entries de historial (base o hilo) a los mensajes del provider.
+   * Issue #28 (strict): `redactAttachmentDescriptions` retira del contexto la
+   * respuesta assistant que describió un adjunto de un turno anterior (la
+   * fuente de contaminación medida en <1B). Señal ESTRUCTURAL: un entry de
+   * usuario con metadato `attachments` → la siguiente respuesta assistant es
+   * esa descripción. Se sustituye por un marcador acotado (par intacto,
+   * contenido contaminante fuera). Solo afecta a la ventana de ESTE turno; el
+   * historial persistido no se toca.
+   * Los turnos pasados aportan solo su texto: las imágenes son por turno para
+   * acotar el contexto en modelos pequeños (política documentada, §11.4).
+   */
+  #pushEntriesToMessages(messages, entries, redactAttachmentDescriptions) {
     let lastUserHadAttachment = false;
-    for (const entry of this.#history) {
+    for (const entry of entries) {
       if ((entry.q ?? 0) > 0) continue; // bad/ignored: kept for audit only
       // Issue #10: marcador no imitable. Se inyecta como nota de sistema (no
       // como respuesta del asistente) para cerrar el par sin que el modelo lo copie.
@@ -2646,8 +2837,6 @@ export class AgentSession {
       }
       lastUserHadAttachment = false;
     }
-    messages.push(userTurn);
-    return messages;
   }
 
   async #autoCompact() {

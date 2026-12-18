@@ -26,6 +26,10 @@ export const EVENT_TYPES = Object.freeze({
   ARTIFACT_END: "artifact.end",
   COMPACTION_STARTED: "compaction.started",
   COMPACTION_FINISHED: "compaction.finished",
+  // Issue #30: un hilo se cerró — su resumen se plegó en el de la base y sus
+  // mensajes crudos se descartaron (reclaim de RAM/state). Payload: { threadId,
+  // folded, droppedEntries, summaryChars }.
+  THREAD_CLOSED: "thread.closed",
   PROVIDER_CHANGED: "provider.changed",
   SESSION_QUEUED: "session.queued",
   SESSION_RESET: "session.reset",

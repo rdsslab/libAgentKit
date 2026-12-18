@@ -431,6 +431,17 @@ del modelo o hacen que Ollama aborte la generación; la misma foto reducida a
   actual con datos de adjuntos MENCIONADOS en el historial (el historial nunca
   reenvía imágenes, pero sí sus descripciones en texto). Medición y diseño:
   `docs/ADAPTADORES.md`.
+- **Hilos nativos (issue #30)**: `send({ threadId })` (string opaco; ausente =
+  comportamiento histórico) da contexto POR HILO sobre una base compartida —
+  cadenas de "Responder"/topics de Telegram, Slack threads, tickets. Un turno
+  con `threadId` commitea al **overlay** de ese hilo y ve la base **como
+  resumen** + los crudos de SU hilo; los crudos de otros hilos nunca entran
+  (medido issue #28: un scope plano + notas mezclaba hilos en <1B). Varios
+  hilos paralelos por scope; `threadId` no asume ser por usuario.
+  `session.threadClose(threadId)` (o `runtime.threadClose(scopeId, threadId)`)
+  pliega el hilo en la base y libera sus crudos. El overlay compacta solo
+  (mismos triggers que la base) y `exportState`/import lo conservan. Diseño,
+  matices y límites: `docs/ADAPTADORES.md`.
 - `RESPONSE_STUCK_REPEAT`: warning cuando el texto final es idéntico
   (normalizado) a la respuesta assistant más reciente del historial — el bucle
   de respuesta atrapada llega al contrato sin que el host tenga que difear su

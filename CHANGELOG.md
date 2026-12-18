@@ -2,6 +2,58 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.23.0] — 2026-12-18
+
+Issue #30: hilos nativos — contexto por hilo sobre base de contexto compartida
+para hosts con conversaciones entrelazadas (cadenas de "Responder"/topics de
+Telegram, Slack threads, tickets de soporte).
+
+### Added
+- **`send({ threadId })`** (string opaco; ausente = comportamiento 1.21.0
+  exacto): la sesión mantiene una **base** (historial/resumen compartidos, lo
+  de siempre) + un **overlay por hilo** (`Map<threadId, { entries, summary }>`).
+  Un turno con `threadId` commitea su par user/assistant al overlay; ve la base
+  **como resumen** (si la base compactó) o cruda (si aún no — es el fondo
+  compartido), + el resumen y los crudos de SU hilo. Los crudos de OTROS hilos
+  nunca entran en la ventana. `threadId` no asume ser por usuario (un topic de
+  supergrupo lo comparten varios): lo mapea el host
+  (`message_thread_id ?? raíz-de-la-cadena ?? principal`). Varios hilos
+  paralelos por scope. Medición que lo motivó (issue #28, qwen3.5:0.8b): un
+  scope plano + notas de hilo en el prompt mezclaba hilos del mismo chat.
+- **Nota de hilo** inyectada cuando el turno trae `threadId` (antes que la nota
+  de idioma, que queda siempre última): nombra el hilo y recuerda la estructura
+  base/overlay al modelo.
+- **Compactación por hilo**: el overlay se acota solo con los mismos triggers y
+  mecánica que la base (`maxHistoryMessages`/`compactAtMessages`/
+  `compactAtTokens` vía `compactHistory`).
+- **`session.threadClose(threadId)`** y **`runtime.threadClose(scopeId,
+  threadId)`**: pliega el resumen del hilo (o un resumen determinista de sus
+  crudos) en el resumen de la base con marca `[Closed thread "<id>"]`, descarta
+  sus crudos (reclaim de RAM/state) y emite `thread.closed { threadId, folded,
+  droppedEntries, summaryChars }`. Hilo inexistente → INPUT_INVALID.
+- **Persistencia de hilos**: `exportState()` incluye `session.threads`;
+  `importState`/`new AgentSession({ state })` los restaura. Un estado viejo sin
+  `threads` se importa como sesión plana (compatibilidad total).
+- Evento **`thread.closed`** en `EVENT_TYPES`.
+
+### Notes
+- El plegado de `threadClose` es texto determinista: el resumen de la base
+  resultante pierde la traza por mensaje (sections/refs), así que una redacción
+  quirúrgica (`markMessage`) posterior sobre él cae a stale. Documentado en
+  ADAPTADORES.
+- TTL de hilos aplazado (v1 = cierre explícito); los overlays acotados por
+  compactación + el lifecycle de scopes del runtime acotan el state.
+- La comprobación de presupuesto de visión (`CONTEXT_IMAGES_OVER_BUDGET`) sigue
+  estimando sobre la base, no sobre la ventana del hilo (candidato a medición).
+
+### Pruebas
+- 16 nuevas en `tests/issue30.test.js` (compatibilidad sin threadId, commit al
+  overlay, aislamiento entre hilos, base visible como cruda/resumen, nota de
+  hilo + orden con idioma, threadClose plegado/evento/validación/forma,
+  compactación por hilo, round-trip export/import, estado viejo plano,
+  validación de threadId, runtime passthrough, hilos paralelos);
+  suite en verde (631).
+
 ## [1.22.0] — 2026-12-18
 
 Issues #28 / #29 (misma ronda de medición 2026-12-18 05:xx, qwen3.5:0.8b, bot

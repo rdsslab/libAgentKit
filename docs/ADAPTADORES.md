@@ -385,6 +385,77 @@ Matices medidos/diseño:
   solo texto) — el kit ya era correcto en eso; lo que faltaba era la señal
   en la ventana de generación.
 
+## Hilos nativos: `send({ threadId })` (issue #30)
+
+Los hosts con conversaciones entrelazadas (cadenas de "Responder" de Telegram,
+topics de foros, Slack threads, tickets de soporte) necesitan contexto POR HILO
+mientras comparten una base. El contorno scope-per-hilo o arrastra el historial
+completo (sin aislamiento real) o arranca vacío (el usuario que abre un hilo
+sobre un tema viejo se queda sin contexto), y no tiene ciclo de vida. Medido
+(issue #28, qwen3.5:0.8b): un solo scope + notas de hilo en el prompt no basta —
+el modelo contestaba con contenido de OTROS hilos del mismo chat (turno 361:
+"Has mezclado las conversaciones").
+
+**Desde 1.23.0 el kit lo da nativo** (opt-in; `threadId` ausente =
+comportamiento 1.21.0 exacto):
+
+```js
+// Base compartida (lo de siempre): turnos sin threadId.
+await session.send({ messageId: "m1", text: "recordad: el proyecto es X" });
+
+// Hilos paralelos sobre esa base — threadId es un string OPACO: el host
+// mapea `message_thread_id ?? raíz-de-la-cadena ?? principal`. El kit no
+// asume que sea por usuario (un topic de supergrupo lo comparten varios).
+await session.send({ messageId: "m2", text: "¿qué precio tenía?", threadId: "topic-42" });
+await session.send({ messageId: "m3", text: "¿y el plazo?", threadId: "chain-108" });
+
+// Ciclo de vida: pliega el hilo en la base y libera sus crudos.
+session.threadClose("topic-42");
+// o vía runtime: await runtime.threadClose(scopeId, "topic-42");
+```
+
+### Cómo funciona
+
+- **Base + overlay**: la sesión mantiene la base (historial/resumen
+  compartidos, `#history`/`#summary`, lo de siempre) + un overlay por hilo
+  (`Map<threadId, { entries, summary }>`). Un turno con `threadId` commitea su
+  par user/assistant AL overlay; la base no se toca.
+- **Ventana de un turno con hilo**: system + base **como resumen** (si la base
+  ya compactó — lo compactado ES la base compartida); si la base aún no tiene
+  resumen, entra **cruda** (es pequeña: es el fondo compartido, no "otro
+  hilo"). + resumen del hilo (si lo hay) + crudos del hilo + mensaje actual.
+  Los crudos de OTROS hilos **nunca** entran. Los turnos sin `threadId` siguen
+  viendo la base completa (compatibilidad total).
+- **Nota de hilo**: se inyecta antes que la nota de idioma (que queda siempre
+  última, #19): nombrar el hilo y recordar la estructura base/overlay.
+- **Compactación por hilo**: mismos triggers y mecánica que la base
+  (`maxHistoryMessages`/`compactAtMessages`/`compactAtTokens` vía
+  `compactHistory`), sobre los entries del hilo — el overlay se acota solo.
+- **`threadClose(threadId)`**: pliega el resumen del hilo (o un resumen
+  determinista de sus crudos) en el resumen de la base con marca
+  `[Closed thread "<id>"]`, descarta sus crudos y emite `thread.closed`.
+  Reclaim de RAM/state que el contorno scope-per-hilo no puede hacer.
+- **Persistencia**: `exportState()`/import incluyen los hilos
+  (`session.threads`); un estado viejo sin `threads` se importa como sesión
+  plana. Los hosts que persisten state no necesitan cambios.
+
+### Matices y límites (decidir a sabiendas)
+
+- **El plegado es texto determinista**: el resumen de la base resultante
+  pierde la traza por mensaje (sections/refs), así que una redacción
+  quirúrgica (`markMessage`) posterior sobre él cae a **stale** (se descarta
+  entero). Si el host necesita redacción quirúrgica sobre hilos plegados, no
+  lo pliegue.
+- **TTL de hilos: aplazado.** El issue lo menciona como alternativa a
+  `threadClose`; v1 trae solo el cierre explícito. Los overlays acotados por
+  compactación + el lifecycle de scopes del runtime acotan el state; un hilo
+  abandoned queda hasta que el host lo cierre (o muera la sesión).
+- **Presupuesto de visión**: la comprobación `CONTEXT_IMAGES_OVER_BUDGET`
+  estima sobre la base (`#history`), no sobre la ventana del hilo — en hilos
+  con muchos crudos puede subestimar. Candidato a medición.
+- **messageIds entre base e hilos**: la validación de duplicados es por
+  array; una colisión base↔hilo (improvable con `generateId`) no se detecta.
+
 ## Router de intenciones en dos etapas ("doble llamada", issue #23)
 
 Los modelos pequeños no usan sus tools de forma fiable aunque el manifest las

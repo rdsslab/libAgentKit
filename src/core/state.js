@@ -14,7 +14,22 @@ export const STATE_VERSION = 2;
 const VALID_ROLES = new Set(["user", "assistant"]);
 
 /** Build the exportable state of a session. */
-export function buildSessionState({ id, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage, scopeId = null, policyFingerprint = null, recentMessageIds = null, auditDroppedCount = 0 }) {
+export function buildSessionState({ id, system, history, summary, pendingQuestion, toolNames, limits, sessionUsage, scopeId = null, policyFingerprint = null, recentMessageIds = null, auditDroppedCount = 0, threads = null }) {
+  // Issue #30: overlays por hilo (send({ threadId })). Se serializan como un
+  // objeto { threadId: { entries, summary } } — mismo formato de entry que la
+  // base (serializeHistoryEntry), así que un estado viejo (sin `threads`) se
+  // importa sin cambios y los hosts que no usan hilos nunca lo ven.
+  const serializedThreads = {};
+  if (threads && typeof threads[Symbol.iterator] === "function") {
+    for (const [threadId, thread] of threads) {
+      serializedThreads[threadId] = {
+        entries: (thread.entries ?? []).map((entry) => serializeHistoryEntry(entry, {
+          retainBytes: limits?.retainAttachmentBytes === true,
+        })),
+        ...(thread.summary ? { summary: thread.summary } : {}),
+      };
+    }
+  }
   return {
     version: STATE_VERSION,
     kind: STATE_KIND,
@@ -34,6 +49,7 @@ export function buildSessionState({ id, system, history, summary, pendingQuestio
       ...(Array.isArray(recentMessageIds) ? { recentMessageIds: recentMessageIds.slice(-256) } : {}),
       ...(Number.isInteger(auditDroppedCount) && auditDroppedCount > 0 ? { auditDroppedCount } : {}),
       ...(policyFingerprint ? { policyFingerprint } : {}),
+      ...(Object.keys(serializedThreads).length > 0 ? { threads: serializedThreads } : {}),
     },
   };
 }
@@ -104,7 +120,30 @@ export function parseSessionState(state) {
     recentMessageIds: Array.isArray(session.recentMessageIds) ? session.recentMessageIds.filter((x) => typeof x === "string") : [],
     auditDroppedCount: Number.isInteger(session.auditDroppedCount) ? session.auditDroppedCount : 0,
     sessionUsage: parseSessionUsage(session.sessionUsage),
+    // Issue #30: overlays por hilo. Ausente/vacío = sesión plana (histórico).
+    threads: parseThreads(session.threads),
   };
+}
+
+/**
+ * Issue #30: normaliza el mapa de hilos importado. Cada hilo es
+ * { entries, summary }; los entries se validan con la misma reglas que la base
+ * (validateHistoryEntries). Un hilo malformado se descarta (no rompe el
+ * import): los overlays son optimización de contexto, no dato primario.
+ */
+function parseThreads(raw) {
+  const threads = new Map();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return threads;
+  for (const [threadId, thread] of Object.entries(raw)) {
+    if (!thread || typeof thread !== "object") continue;
+    try {
+      threads.set(threadId, {
+        entries: validateHistoryEntries(Array.isArray(thread.entries) ? thread.entries : []),
+        summary: thread.summary ?? null,
+      });
+    } catch { /* hilo malformado: se descarta */ }
+  }
+  return threads;
 }
 
 /**

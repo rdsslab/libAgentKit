@@ -441,6 +441,8 @@ export function createRuntime({
         language: input.language ?? undefined,
         // Issue #27: nota de aislamiento de adjuntos por turno (opt-in).
         attachmentIsolation: input.attachmentIsolation ?? undefined,
+        // Issue #30: hilo opaco (base compartida + overlay por hilo).
+        threadId: input.threadId ?? undefined,
         // Issue #23: intenciones genéricas → tool (opt-in).
         intents: input.intents ?? undefined,
       });
@@ -513,6 +515,23 @@ export function createRuntime({
       assertScopeId(scopeId);
       const entry = await getEntry(scopeId);
       return entry.session;
+    },
+
+    /**
+     * Issue #30: cierra un hilo del scope — pliega su resumen en el de la base
+     * y descarta sus mensajes crudos (reclaim). El threadId es opaco (lo mapea
+     * el host: message_thread_id ?? raíz-de-la-cadena ?? principal). Lanza
+     * INPUT_INVALID si el hilo no existe en la sesión del scope.
+     */
+    async threadClose(scopeId, threadId) {
+      assertScopeId(scopeId);
+      const entry = await getEntry(scopeId);
+      const result = entry.session.threadClose(threadId);
+      // Como switchModel: el cambio (hilo plegado en la base + crudos liberados)
+      // se persiste en el acto, no en el próximo send — un close seguido de
+      // eviction debe dejar el state ya reclaimado en el store.
+      await persist(scopeId, entry);
+      return result;
     },
 
     async deleteScope(scopeId) {
