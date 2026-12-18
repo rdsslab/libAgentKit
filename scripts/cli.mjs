@@ -52,6 +52,10 @@ Sesión:
   --system <texto>                       prompt de sistema
   --session-id <id>                      nombre estable de la sesión
   --log <ruta>                           ruta del log JSONL
+  --ask-user-form                        menú ask_user v2 (issue #31): el modelo
+                                         puede pedir formularios tipados; el CLI
+                                         los renderiza como opciones numeradas y
+                                         los responde con answers estructuradas
   --timeout-ms <n|auto>                  auto (por defecto): lo deriva el perfil del
                                          modelo y el host; un entero lo fija explícito
 
@@ -184,15 +188,109 @@ function defaultLogPath(provider, model) {
   return path.resolve(ROOT, "results", "cli", slugify(provider), slugify(model), `${runId}.jsonl`);
 }
 
-async function runTurn(session, { text, turn, logger, artifactsDir }) {
+async function runTurn(session, { text, turn, logger, artifactsDir, replyToMessageId = null, answers = null }) {
   const started = Date.now();
-  logger.event({ type: "turn.input", turn, messageId: `${turn}`, text });
-  const envelope = await session.send({ messageId: `cli-u${turn}`, text });
+  logger.event({ type: "turn.input", turn, messageId: `${turn}`, text, ...(answers ? { answers } : {}) });
+  // Issue #31 (bug del cableado): la reanudación de una pregunta pendiente
+  // requiere replyToMessageId — antes el CLI nunca lo enviaba y toda pregunta
+  // moría en QUESTION_EXPIRED con la siguiente entrada.
+  const envelope = await session.send({
+    messageId: `cli-u${turn}`,
+    text,
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+    ...(answers ? { answers } : {}),
+  });
   const durationMs = Date.now() - started;
   logger.event({ type: "turn.end", turn, durationMs, envelope });
   printToolUsage(envelope);
   printEnvelope(envelope, artifactsDir);
   return { envelope, durationMs };
+}
+
+// ---------------------------------------------------------------------------
+// Issue #31: formularios en el CLI — la ruta de DEGRADACIÓN del contrato
+// auto-descriptivo: el bloque question v2 se renderiza como opciones
+// numeradas y las elecciones vuelven como `answers` estructuradas (ids de
+// campo/opción, no texto difuso).
+// ---------------------------------------------------------------------------
+
+const FIELD_KIND_LABEL = {
+  single_select: "selección única",
+  multi_select: "selección múltiple",
+  text: "texto libre",
+  number: "número",
+  boolean: "sí/no",
+};
+
+function parseFieldAnswer(field, line) {
+  const findByIdOrLabel = (token) => field.options.find((o) =>
+    o.id.toLowerCase() === token || o.label.toLowerCase() === token);
+  switch (field.type) {
+    case "single_select": {
+      const byNumber = line.match(/^(\d+)$/);
+      if (byNumber) return field.options[Number(byNumber[1]) - 1]?.id;
+      return findByIdOrLabel(line.toLowerCase())?.id;
+    }
+    case "multi_select": {
+      const parts = line.split(/[,;\s]+/).filter(Boolean);
+      if (parts.length === 0) return undefined;
+      const ids = [];
+      for (const part of parts) {
+        const byNumber = part.match(/^(\d+)$/);
+        const opt = byNumber ? field.options[Number(byNumber[1]) - 1] : findByIdOrLabel(part.toLowerCase());
+        if (!opt) return undefined;
+        if (!ids.includes(opt.id)) ids.push(opt.id);
+      }
+      const maxSelect = field.constraints?.maxSelect;
+      if (Number.isInteger(maxSelect) && ids.length > maxSelect) return undefined;
+      return ids;
+    }
+    case "text":
+      return line;
+    case "number": {
+      const n = Number(line.replace(",", "."));
+      return Number.isFinite(n) ? n : undefined;
+    }
+    case "boolean": {
+      const lower = line.toLowerCase();
+      if (["s", "si", "sí", "y", "yes", "true", "1"].includes(lower)) return true;
+      if (["n", "no", "false", "0"].includes(lower)) return false;
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Recorre el formulario campo a campo; devuelve { fieldId: value } válido. */
+async function collectFormAnswers(rl, fields) {
+  const answers = {};
+  console.log(`[formulario] ${fields.length} pregunta(s) — en las opcionales, línea vacía salta`);
+  for (const field of fields) {
+    const kind = FIELD_KIND_LABEL[field.type] ?? field.type;
+    console.log(`\n${field.id} [${kind}${field.required ? ", requerida" : ", opcional"}]: ${field.label}${field.description ? ` — ${field.description}` : ""}`);
+    for (const option of field.options ?? []) {
+      console.log(`  ${option.id}: ${option.label}${option.description ? ` — ${option.description}` : ""}`);
+    }
+    for (;;) {
+      const line = (await rl.question(`> ${field.id}: `)).trim();
+      if (!line) {
+        if (field.required) {
+          console.log("  (campo requerido — responde algo)");
+          continue;
+        }
+        break; // opcional: se omite
+      }
+      const parsed = parseFieldAnswer(field, line);
+      if (parsed === undefined) {
+        console.log("  (no válido — intenta de nuevo)");
+        continue;
+      }
+      answers[field.id] = parsed;
+      break;
+    }
+  }
+  return answers;
 }
 
 async function main() {
@@ -208,6 +306,7 @@ async function main() {
       system: { type: "string", default: "You are a helpful, honest, and precise assistant. Follow these rules:\n1. If you need current or external information not in your knowledge, use available tools (such as web_search and fetch_page) and always cite the source URL.\n2. When you use a tool, wait for its result, then respond with the information obtained clearly and completely.\n3. Do not invent data or cite sources you have not consulted. If you don't know something, say you don't know.\n4. When generating code or files, provide complete code ready to use.\n5. Respond in the same language as the user.\n" },
       "session-id": { type: "string" },
       log: { type: "string" },
+      "ask-user-form": { type: "boolean", default: false },
       ask: { type: "string" },
       script: { type: "string" },
       "timeout-ms": { type: "string", default: "auto" },
@@ -333,7 +432,14 @@ async function main() {
     config: { provider: values.provider, model: values.model, version: pkg.version, tools: toolNames, limits, system: values.system, node: process.version, profile: profileInfo, options: effectiveOptions },
   });
 
-  const agent = createAgent({ provider, tools, limits, onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }) });
+  const agent = createAgent({
+    provider,
+    tools,
+    limits,
+    // Issue #31: menú ask_user v2 (formularios tipados) opt-in vía flag.
+    askUserForm: values["ask-user-form"] === true,
+    onEvent: (event) => logger.event({ ...event, type: `ev.${event.type}` }),
+  });
   const session = agent.createSession({
     id: values["session-id"] ?? `cli-${crypto.randomBytes(4).toString("hex")}`,
     system: values.system,
@@ -345,48 +451,97 @@ async function main() {
 
   const turns = [];
   let turn = 0;
-  const askAndPrint = async (text) => {
+  const askAndPrint = async (text, extra = {}) => {
     turn += 1;
-    const { envelope, durationMs } = await runTurn(session, { text, turn, logger, artifactsDir });
+    const { envelope, durationMs } = await runTurn(session, { text, turn, logger, artifactsDir, ...extra });
     turns.push({ envelope, durationMs });
-    if (envelope.status === "needs_input") {
-      const pending = session.pendingQuestion();
-      if (pending) console.log(`[agentkit] pregunta pendiente — responde normalmente para continuar (${pending.messageId.slice(0, 18)}…)`);
-    }
     return envelope;
   };
 
+  // Issue #31: un needs_input deja la pregunta pendiente; la entrada
+  // siguiente la reanuda (v1: replyToMessageId; v2: el formulario se
+  // colecta interactivamente y se envía con answers). El hint incluye
+  // "pregunta pendiente" (lo assertiona tests/cli.test.js).
+  const surfacePending = (envelope) => {
+    if (envelope.status !== "needs_input") return;
+    const pending = session.pendingQuestion();
+    if (!pending) return;
+    if (pending.form) {
+      console.log(`[agentkit] pregunta pendiente — el formulario se colectará a continuación (questionId ${pending.questionId.slice(0, 18)}…)`);
+    } else {
+      console.log(`[agentkit] pregunta pendiente — tu próxima entrada la responde (questionId ${pending.questionId.slice(0, 18)}…)`);
+    }
+  };
+
   if (values.ask) {
-    await askAndPrint(values.ask);
+    // Un-shot: sin interacción — se muestra la pregunta/formulario
+    // renderizado y el host decide cómo reanudar (replyToMessageId).
+    const envelope = await askAndPrint(values.ask);
+    if (envelope.status === "needs_input" && session.pendingQuestion()) {
+      const pending = session.pendingQuestion();
+      const block = envelope.content.find((b) => b.type === "question");
+      console.log(`[agentkit] pregunta pendiente — reanuda respondiendo al questionId "${pending.questionId}"${pending.form ? " con answers estructuradas (send({ answers }))" : ""}:`);
+      if (block) console.log(block.text);
+    }
     return;
   }
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: "\nyou> " });
+  // Issue #31: id de la pregunta v1 pendiente (la siguiente entrada la
+  // reanuda vía replyToMessageId). Los formularios v2 no viven aquí: se
+  // colectan en el momento (pendingQuestion().form).
+  let pendingReplyId = null;
   rl.prompt();
   for (;;) {
-    let line;
     try {
-      line = await rl.question("");
-    } catch {
-      break; // Ctrl+C / EOF
-    }
-    const input = line.trim();
-    if (!input) { rl.prompt(); continue; }
-    if (input === "/exit" || input === "/quit") break;
-    if (input === "/tools") {
-      console.log(session.capabilities() ? `tools registradas: ${toolNames.join(", ") || "ninguna"}` : "");
-      console.log(`capacidades: ${JSON.stringify(session.capabilities())}`);
-      rl.prompt();
-      continue;
-    }
-    if (input === "/history") {
-      const state = session.exportState();
-      console.log(state.session.history.map((entry) => `${entry.role === "user" ? "you" : "assistant"}: ${entry.text.slice(0, 120)}`).join("\n"));
-      rl.prompt();
-      continue;
-    }
-    try {
-      await askAndPrint(input);
+      // Formulario pendiente: se colecta interactivamente antes de leer
+      // conversación (la entrada del usuario son las respuestas del form).
+      const pending = session.pendingQuestion();
+      if (pending?.form) {
+        surfacePending({ status: "needs_input" });
+        let answers;
+        try {
+          answers = await collectFormAnswers(rl, pending.form.fields);
+        } catch {
+          break; // Ctrl+C / EOF colectando: sale igual que la entrada de chat
+        }
+        const envelope = await askAndPrint("", { replyToMessageId: pending.questionId, answers });
+        pendingReplyId = null;
+        surfacePending(envelope);
+        if (envelope.status === "needs_input" && !session.pendingQuestion()?.form) {
+          pendingReplyId = session.pendingQuestion()?.questionId ?? null;
+        }
+        rl.prompt();
+        continue;
+      }
+      let line;
+      try {
+        line = await rl.question("");
+      } catch {
+        break; // Ctrl+C / EOF
+      }
+      const input = line.trim();
+      if (!input) { rl.prompt(); continue; }
+      if (input === "/exit" || input === "/quit") break;
+      if (input === "/tools") {
+        console.log(session.capabilities() ? `tools registradas: ${toolNames.join(", ") || "ninguna"}` : "");
+        console.log(`capacidades: ${JSON.stringify(session.capabilities())}`);
+        rl.prompt();
+        continue;
+      }
+      if (input === "/history") {
+        const state = session.exportState();
+        console.log(state.session.history.map((entry) => `${entry.role === "user" ? "you" : "assistant"}: ${entry.text.slice(0, 120)}`).join("\n"));
+        rl.prompt();
+        continue;
+      }
+      const extra = pendingReplyId ? { replyToMessageId: pendingReplyId } : {};
+      pendingReplyId = null;
+      const envelope = await askAndPrint(input, extra);
+      if (envelope.status === "needs_input" && session.pendingQuestion() && !session.pendingQuestion().form) {
+        pendingReplyId = session.pendingQuestion().questionId;
+      }
+      surfacePending(envelope);
     } catch (error) {
       const code = error instanceof AgentKitError ? error.code : "ERROR";
       console.error(`✖ ${code}: ${String(error?.message ?? error).slice(0, 300)}`);

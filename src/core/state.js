@@ -7,6 +7,7 @@
 
 import { AgentKitError } from "../contracts/errors.js";
 import { isValidId } from "./ids.js";
+import { isValidFormSnapshot } from "./forms.js";
 
 export const STATE_KIND = "agentkit.session-state";
 export const STATE_VERSION = 2;
@@ -146,11 +147,19 @@ function validateSummary(summary) {
   return summary;
 }
 
-/** 1.23.1 (R4): una pregunta pendiente importada debe ser un objeto. */
+/**
+ * 1.23.1 (R4): una pregunta pendiente importada debe ser un objeto.
+ * Issue #31: si trae `form` (snapshot del formulario para validar
+ * send({ answers })), el snapshot debe tener `fields` usable — un snapshot
+ * corrupto no debe reventar el turno siguiente.
+ */
 function validatePendingQuestion(pendingQuestion) {
   if (pendingQuestion == null) return null;
   if (!pendingQuestion || typeof pendingQuestion !== "object" || Array.isArray(pendingQuestion)) {
     throw new AgentKitError("STATE_INVALID", "state.session.pendingQuestion must be an object");
+  }
+  if (pendingQuestion.form != null && !isValidFormSnapshot(pendingQuestion.form)) {
+    throw new AgentKitError("STATE_INVALID", "state.session.pendingQuestion.form must carry a usable fields array");
   }
   return pendingQuestion;
 }

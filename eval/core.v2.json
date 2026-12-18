@@ -110,6 +110,84 @@
       "requires": []
     },
     {
+      "id": "clarification.form.es",
+      "family": "clarification",
+      "language": "es",
+      "mode": "offline",
+      "description": "Issue #31: el modelo emite un formulario tipado (needs_input + bloque question v2 auto-descriptivo para el GUI) y el host reanuda con respuestas estructuradas validadas.",
+      "askUserForm": true,
+      "tools": [],
+      "turns": [
+        {
+          "text": "Quiero el pronóstico.",
+          "providerScript": [
+            {
+              "text": "",
+              "toolCalls": [
+                {
+                  "id": "c1",
+                  "name": "ask_user",
+                  "arguments": {
+                    "questions": [
+                      {
+                        "type": "single_select",
+                        "label": "¿De qué ciudad?",
+                        "required": true,
+                        "options": [
+                          { "label": "Quito" },
+                          { "label": "Guayaquil" }
+                        ]
+                      },
+                      {
+                        "type": "text",
+                        "label": "¿Algo que añadir?"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "expect": {
+            "status": "needs_input",
+            "formFields": [
+              { "id": "f1", "type": "single_select", "labelIncludes": "ciudad", "options": ["Quito", "Guayaquil"] },
+              { "id": "f2", "type": "text" }
+            ]
+          }
+        },
+        {
+          "text": "",
+          "replyToPendingQuestion": true,
+          "answers": {
+            "f1": "o1",
+            "f2": "viento fuerte"
+          },
+          "providerScript": [
+            {
+              "text": "El pronóstico para Quito con viento fuerte es soleado."
+            }
+          ],
+          "expect": {
+            "status": "completed",
+            "inReplyToUserTurn": true,
+            "promptIncludes": [
+              "[Form answers]",
+              "Quito"
+            ],
+            "contentTextMatches": [
+              "pronóstico"
+            ],
+            "noWarningCodes": [
+              "QUESTION_EXPIRED",
+              "FORM_FIELD_INVALID"
+            ]
+          }
+        }
+      ],
+      "requires": []
+    },
+    {
       "id": "tools.calculator.es",
       "family": "tools",
       "language": "es",

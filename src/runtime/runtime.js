@@ -445,6 +445,8 @@ export function createRuntime({
         threadId: input.threadId ?? undefined,
         // Issue #23: intenciones genéricas → tool (opt-in).
         intents: input.intents ?? undefined,
+        // Issue #31: respuestas estructuradas a un formulario pendiente.
+        answers: input.answers ?? undefined,
       });
       rememberEnvelope(entry, messageId, envelope);
     } finally {

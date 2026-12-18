@@ -28,6 +28,8 @@ export const KIT_CAPABILITIES = Object.freeze({
   hostPrefix: true,             // D-15: send({ hostPrefix }) (andamiaje efímero)
   confirmHook: true,            // D-16: send({ confirm }) (validación pre-commit)
   askUserResume: true,          // D-03: replyToMessageId reanuda la pregunta pendiente
+  userForms: true,              // #31: bloques question v2 auto-descriptivos + send({ answers }) validado
+  askUserFormMenu: true,        // #31: createAgent({ askUserForm }) → menú ask_user con `questions` (opt-in)
   quotedContext: true,          // cita efímera send({ quoted })
   // --- Señales de calidad y recuperación de turno (issue #15; opt-in) ---
   garbledText: true,            // K6: limits.garbledText "warn" → RESPONSE_GARBLED

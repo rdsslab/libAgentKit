@@ -12,7 +12,7 @@ El núcleo de `libAgentKit` es agnóstico de canal. Cada adaptador traduce un ca
 | Identidad del hablante | no | `actorId` | solo trazabilidad/hooks |
 | Mensaje citado | no | `quoted: {text, from?, at?}` | sin contexto citado |
 | Adjuntos | no | `attachments: [{name,mimeType,bytes}]` | turno solo texto |
-| Preguntas/opciones | no | renderizar bloque `question` | degradar a texto numerado |
+| Preguntas/opciones | no | renderizar bloque `question` (v1 texto+opciones; v2 formulario tipado — ver «Formularios estructurados») | degradar a texto numerado |
 | Artefactos | no | manejar `artifact` inline/chunked | descargar por protocolo de chunks |
 | Eventos en vivo | no | `onEvent` | ignorar |
 
@@ -78,7 +78,8 @@ y el máximo del modelo suele ser mucho mayor: **configura `num_ctx` o `context.
    `messageId` del envelope que lo contiene — se aceptan los dos) pasándolo como `replyToMessageId` en el siguiente
    `send()`. Es el único mecanismo de reanudación: sin él la sesión emite `QUESTION_EXPIRED`, cierra la pregunta y
    trata la respuesta como un mensaje nuevo. `QUESTION_EXPIRED` no es un fallo: es «el usuario contestó a otra cosa»,
-   y el adaptador debe seguir el turno con normalidad.
+   y el adaptador debe seguir el turno con normalidad. Si el bloque trae `formVersion: 2` (formulario tipado), la
+   respuesta estructurada viaja como `answers: { f1: "o1", … }` — ver «Formularios estructurados al usuario».
 6. Si `envelope.error.recoverable=true`, ofrecer reintento/backoff. Ojo: `SESSION_BUSY` y `RATE_LIMITED` **se lanzan**
    como excepción antes de producirse un envelope (ver paso 7), así que hay que capturarlas alrededor de `send()`.
 7. Revisar `envelope.warnings` y `envelope.status` para warnings conocidos:
@@ -455,6 +456,102 @@ session.threadClose("topic-42");
   con muchos crudos puede subestimar. Candidato a medición.
 - **messageIds entre base e hilos**: la validación de duplicados es por
   array; una colisión base↔hilo (improvable con `generateId`) no se detecta.
+
+## Formularios estructurados al usuario (issue #31)
+
+Cuando el modelo necesita datos del usuario puede pedirlos con `ask_user`
+(D-03). Desde 1.24.0 el `question` block tiene una **forma v2 auto-descriptiva**
+para formularios con varias preguntas tipadas: el GUI que se esté usando sabe
+con solo el JSON cómo mostrar la pregunta y cómo armar sus controles, sin
+parsear texto.
+
+### El bloque v2
+
+```json
+{
+  "type": "question",
+  "questionId": "question-…",
+  "text": "[Form — 2 questions]\nf1 [single_select, required]: ¿De qué ciudad?\n  o1: Quito\n  o2: Guayaquil\nf2 [text, optional]: ¿Algo que añadir?",
+  "options": null,
+  "freeText": true,
+  "formVersion": 2,
+  "fields": [
+    { "id": "f1", "type": "single_select", "label": "¿De qué ciudad?", "required": true,
+      "options": [ { "id": "o1", "label": "Quito" }, { "id": "o2", "label": "Guayaquil" } ] },
+    { "id": "f2", "type": "text", "label": "¿Algo que añadir?", "required": false }
+  ],
+  "resumeState": { "questionId": "question-…", "scopeId": "…" }
+}
+```
+
+- `fields[]`: `id` (`f1…fN`, los asigna el kit en orden — el host responde con
+  esos ids), `type` (`single_select` | `multi_select` | `text` | `number` |
+  `boolean`), `label`, `description?`, `required`, `options?` (`id` `o1…oM` +
+  `label` + `description?`, solo en selects) y `constraints?` (`minLength`/
+  `maxLength`/`pattern` en text; `min`/`max` en number; `maxSelect` en
+  multi_select). Cotas: ≤8 campos, ≤10 opciones, label ≤200, descripción ≤300,
+  payload ≤4000 chars.
+- `text` es el render determinista del formulario (la ruta de degradación: un
+  GUI que solo sabe texto muestra opciones numeradas).
+- Un bloque sin `formVersion`/`fields` es **v1** (texto + `options` planas):
+  el comportamiento histórico, byte-idéntico.
+
+### Activar el menú v2 del modelo
+
+`createAgent({ askUserForm: true })` registra el `ask_user` integrado con el
+parámetro `questions` (formulario tipado). **Opt-in a propósito**: sin la flag
+el menú queda byte-idéntico al histórico (precedente H8: los menús complejos
+rompen a los modelos ≤2B — medir en el banco del host antes de adoptarlo). Las
+tools propias emiten v2 sin la flag: `ctx.askUser({ questions: […] })` (la
+validación ocurre al levantar la señal; malformado → error legible por el
+modelo, reintatable).
+
+### Responder: `send({ answers })`
+
+```js
+const r = await runtime.send({
+  scopeId, messageId,
+  text: "",                                  // opcional: texto acompañante
+  replyToMessageId: questionId,              // el questionId del bloque
+  answers: { f1: "o1", f2: "viento fuerte" }, // id de campo → id de opción / valor tipado
+});
+```
+
+- El kit valida contra el snapshot del formulario pendiente: requeridos
+  presentes, ids de opción existentes, tipos y constraints. `answers` sin
+  formulario pendiente (o sin `replyToMessageId` que apunte) → INPUT_INVALID.
+- **Inválido/incompleto** → el formulario se re-emite (nuevo `questionId`,
+  warning `FORM_FIELD_INVALID`, **sin commit a historial** — el intento fallido
+  no ensucia el contexto del modelo). Tope: `limits.formRetries` (default 2).
+- **Tope agotado** → aceptación tolerante (lo válido se renderiza; lo
+  inválido/faltante se marca) + `FORM_FIELD_INVALID { lenient: true }`. El
+  usuario nunca queda atrapado.
+- **Texto crudo sin `answers`** → fallback inmediato aceptado + warning
+  `FORM_RAW_ANSWER` (si el usuario prefiere teclear en vez de seleccionar, se
+  respeta).
+- Válido → el turno se reanuda: el modelo ve `[Form answers]` con los valores
+  renderizados (labels, no ids) y el par user/assistant se commitea como
+  siempre. El formulario queda también en el historial (render determinista).
+
+### Mapeo de renderizado por canal
+
+El contrato es JSON serializable; el mapeo es solo de presentación:
+
+- **Telegram**: inline keyboard (un mensaje por campo o teclados secuenciales
+  con `callback_data` acotado); texto libre = responder tecleando.
+- **Slack**: Block Kit (`section` + `input` por campo).
+- **TUI/CLI** (estilo opencode): lista seleccionable + entrada libre. El CLI
+  del kit lo hace dogfooding: `agentkit --ask-user-form` renderiza el
+  formulario numerado y lo responde con `answers`.
+- **Web**: JSON → formulario (cada `type` es un control estándar).
+- **Degradación**: `block.text` (opciones numeradas) — cualquier canal.
+
+### Ciclo de vida
+
+Una pregunta/formulario pendiente por scope (invariante histórica). Sin
+respuesta → `QUESTION_EXPIRED` (como siempre). El snapshot del formulario
+pendiente sobrevive a `exportState`/import (se valida al importar). Compatible
+con hilos (`send({ threadId })`).
 
 ## Router de intenciones en dos etapas ("doble llamada", issue #23)
 

@@ -100,6 +100,30 @@ export const CHECKS = {
     if (!question) return "no question block";
     return question.text === expected ? null : `question "${question.text}" != "${expected}"`;
   },
+  // Issue #31: forma del bloque question v2 (formulario auto-descriptivo).
+  // expected: [{ id?, type?, labelIncludes?, options? [labels] }] — se
+  // comprueban los campos indicados, en orden.
+  formFields(envelope, expected) {
+    const question = envelope.content.find((b) => b.type === "question");
+    if (!question) return "no question block";
+    if (!Array.isArray(question.fields)) return "no form fields in the question block (v2)";
+    if (question.formVersion !== 2) return `formVersion ${question.formVersion} != 2`;
+    if (question.fields.length !== expected.length) return `form has ${question.fields.length} fields, expected ${expected.length}`;
+    for (let i = 0; i < expected.length; i += 1) {
+      const want = expected[i];
+      const got = question.fields[i];
+      if (want.id && got.id !== want.id) return `field ${i + 1} id "${got.id}" != "${want.id}"`;
+      if (want.type && got.type !== want.type) return `field ${i + 1} type "${got.type}" != "${want.type}"`;
+      if (want.labelIncludes && !String(got.label).includes(want.labelIncludes)) return `field ${i + 1} label "${got.label}" does not include "${want.labelIncludes}"`;
+      if (want.options) {
+        const labels = (got.options ?? []).map((o) => o.label);
+        for (const opt of want.options) {
+          if (!labels.includes(opt)) return `field ${i + 1} options ${JSON.stringify(labels)} missing "${opt}"`;
+        }
+      }
+    }
+    return null;
+  },
   inReplyToUserTurn(envelope, expected, context) {
     if (!expected) return null;
     // §11.1: the assistant references the user message that triggered it.

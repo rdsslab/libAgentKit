@@ -2,6 +2,92 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.24.0] — 2026-12-18
+
+Issue #31: **formularios estructurados al usuario**. El bloque `question` gana
+una forma v2 auto-descriptiva — el GUI que se esté usando sabe con solo el JSON
+cómo mostrar la pregunta y cómo armar sus controles (campos tipados, opciones
+con ids estables) sin parsear texto— y las respuestas vuelven estructuradas:
+`send({ answers })` validado contra el formulario pendiente, con re-emisión
+acotada y fallback para que el usuario nunca queda atrapado.
+
+### Added
+- **Bloque `question` v2** (`formVersion: 2` + `fields[]`): campos con `id`
+  (`f1…fN` los asigna el kit en orden), `type` (`single_select` |
+  `multi_select` | `text` | `number` | `boolean`), `label`, `description?`,
+  `required`, `options?` (`o1…oM` + label + description) y `constraints?`
+  (`minLength`/`maxLength`/`pattern` · `min`/`max` · `maxSelect`). Cotas como
+  constantes congeladas (`src/core/forms.js`): ≤8 campos, ≤10 opciones, label
+  ≤200, descripción ≤300, payload ≤4000 chars. Un bloque sin `fields` es v1
+  byte-idéntico al histórico. `validateBlock` valida la forma v2 con el mismo
+  rigor que el resto del envelope.
+- **`createAgent({ askUserForm: true })`** (opt-in, default `false` → menú
+  byte-idéntico): el `ask_user` integrado gana el parámetro `questions`
+  (formulario tipado). El riesgo medido para ≤2B (precedente H8) no se activa
+  por default; medir en el banco del host antes de adoptar. Las tools propias
+  emiten v2 SIN la flag: `ctx.askUser({ questions: […] })` valida al levantar
+  la señal (malformado → error legible por el modelo, reintatable).
+- **`send({ answers: { f1: "o1", … } })`** con validación contra el snapshot
+  del formulario pendiente (requeridos, ids de opción, tipos, constraints).
+  `answers` sin formulario pendiente o sin `replyToMessageId` → INPUT_INVALID.
+  Válido → el turno se reanuda y el modelo ve `[Form answers]` renderizado
+  (labels, no ids); el par se commitea como siempre.
+- **Re-emisión acotada** (`limits.formRetries`, default 2, cap 5, 0 = sin
+  re-emisión): respuestas inválidas re-emiten el formulario (nuevo
+  `questionId`, warning `FORM_FIELD_INVALID`, **sin commit** — el intento
+  fallido no ensucia el contexto del modelo). Tope agotado → aceptación
+  tolerante (`FORM_FIELD_INVALID { lenient: true }`): lo válido se renderiza,
+  lo inválido se marca. El usuario nunca queda atrapado.
+- **Fallback de texto crudo**: responder un formulario con texto (sin
+  `answers`) se acepta de inmediato con warning `FORM_RAW_ANSWER`.
+- **Nuevo módulo `src/core/forms.js`** (puro): normalización con ids del kit,
+  validación de los cinco tipos, renders deterministas y acotados, chequeo de
+  snapshot para import.
+- **CLI**: `--ask-user-form` activa el menú v2; el modo interactivo renderiza
+  el formulario como opciones numeradas (la ruta de degradación del contrato),
+  colecta las respuestas y las envía como `answers` estructuradas. El modo
+  un-shot surfacea el formulario renderizado + el `questionId` a responder.
+- **Eval**: caso `clarification.form.es` (core.v2, scripted): formulario v2
+  end-to-end (bloque auto-descriptivo + respuestas estructuradas). Perillas
+  nuevas del runner: `askUserForm` por caso y `answers` por turno; evaluador
+  `formFields`.
+- **Capacidades declaradas**: `userForms` y `askUserFormMenu` en
+  `KIT_CAPABILITIES`.
+- **Docs**: «Formularios estructurados al usuario» en ADAPTADORES.md (contrato
+  v2, activación, reanudación, mapeo de renderizado por canal — Telegram,
+  Slack, TUI, web— y ciclo de vida).
+
+### Fixed
+- **El CLI no reanudaba preguntas**: nunca enviaba `replyToMessageId`, así que
+  toda pregunta por CLI moría en `QUESTION_EXPIRED` con la entrada siguiente.
+  La reanudación v1 ahora funciona (y la v2 usa el colectador de formularios).
+
+### Changed
+- **Estado**: `pendingQuestion` puede llevar `form: { fields, attempts }`
+  (snapshot del formulario pendiente). Sobrevive a `exportState`/import; un
+  snapshot corrupto al importar → STATE_INVALID (mismo rigor que el historial).
+- **Runtime**: `send({ answers })` viaja passthrough del runtime a la sesión.
+
+### Notes
+- El formulario también se commitea al historial como texto renderizado
+  (determinista): el historial futuro muestra QUÉ se preguntó completo.
+- Compatible con hilos (`send({ threadId })`), cuotas de sesión y el ciclo de
+  vida `QUESTION_EXPIRED` (una pregunta/formulario pendiente por scope).
+- La aceptación tolerante y el fallback crudo garantizan progreso: ningún
+  estado del formulario deja al usuario sin salida.
+
+### Pruebas
+- 21 nuevas en `tests/forms.test.js` (bloque v2 auto-descriptivo, commit
+  renderizado, reanudación con `[Form answers]`, re-emisión sin commit,
+  reintentos acotados + tolerante, `formRetries: 0`, fallback crudo,
+  INPUT_INVALID sin pendiente/reply, caducidad intacta, compat v1 byte-idéntica,
+  tools propias con `ctx.askUser`, errors legibles por el modelo,
+  export/import + snapshot corrupto, hilos, runtime passthrough,
+  validateBlock v2, núcleo puro de forms.js, capacidades) + 1 nueva en
+  `tests/cli.test.js` (one-shot con formulario v2). Suite en verde (669).
+- `auditoria/auditoria-nucleo.mjs`: 29/29. Eval offline core.v2: 20 pass
+  (19 históricos + el caso de formulario) · 0 fail.
+
 ## [1.23.1] — 2026-12-18
 
 Ronda de auditoría completa del núcleo, las tools y el runtime: 6 bugs

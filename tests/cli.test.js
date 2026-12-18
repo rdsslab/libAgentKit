@@ -82,6 +82,38 @@ test("cli one-shot: needs_input is surfaced with the pending question", () => {
   assert.match(output, /pregunta pendiente/);
 });
 
+test("cli one-shot: --ask-user-form surfacea el formulario v2 numerado (issue #31)", () => {
+  const work = tempDir();
+  const scriptPath = path.join(work, "steps.json");
+  fs.writeFileSync(scriptPath, JSON.stringify([
+    {
+      text: "",
+      toolCalls: [{
+        id: "c1",
+        name: "ask_user",
+        arguments: {
+          questions: [
+            { type: "single_select", label: "¿De qué ciudad?", required: true, options: [{ label: "Quito" }, { label: "Guayaquil" }] },
+            { type: "text", label: "¿Algo que añadir?" },
+          ],
+        },
+      }],
+    },
+  ]));
+  const output = execFileSync("node", [
+    CLI, "--provider", "scripted", "--script", scriptPath, "--tools", "calculator",
+    "--ask-user-form", "--ask", "pronóstico", "--log", path.join(work, "s.jsonl"), "--model", "scripted-v1",
+  ], { encoding: "utf8", timeout: 60_000, cwd: ROOT });
+  assert.match(output, /status: needs_input/);
+  // El bloque v2 se renderiza numerado (ruta de degradación del contrato).
+  assert.match(output, /\[Form — 2 questions\]/);
+  assert.match(output, /f1 \[single_select, required\]: ¿De qué ciudad\?/);
+  assert.match(output, /o1: Quito/);
+  // El hint señala la reanudación con answers estructuradas.
+  assert.match(output, /pregunta pendiente/);
+  assert.match(output, /answers estructuradas/);
+});
+
 test("cli artifacts: inline artifact bytes are saved to disk (the CLI is the consumer)", () => {
   const work = tempDir();
   const scriptPath = path.join(work, "steps.json");

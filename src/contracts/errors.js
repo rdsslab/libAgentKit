@@ -162,6 +162,15 @@ export const WARNING_CODES = Object.freeze([
   // mismo prefijo), no juicio de contenido. Details: { blocks, example }.
   // Opt-in via limits.repeatInAnswer:"warn"|"reject".
   "REPEAT_IN_ANSWER",
+  // Issue #31: las respuestas estructuradas (send({ answers })) no casan con
+  // el formulario pendiente → el formulario se re-emite (sin commit). Con
+  // `lenient: true` cuando se aceptan tras agotar limits.formRetries (el
+  // usuario nunca queda atrapado). Details: { fields, attempts, lenient? }.
+  "FORM_FIELD_INVALID",
+  // Issue #31: texto crudo (sin `answers`) aceptado como respuesta de un
+  // formulario pendiente (fallback inmediato — el usuario prefirió teclear en
+  // vez de seleccionar). Details: { fieldCount }.
+  "FORM_RAW_ANSWER",
 ]);
 
 export class AgentKitError extends Error {

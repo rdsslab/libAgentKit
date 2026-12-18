@@ -10,6 +10,7 @@
 import Ajv from "ajv";
 import { AgentKitError, boundText } from "../contracts/errors.js";
 import { capHeadTail } from "./budget.js";
+import { normalizeFormQuestions } from "./forms.js";
 
 const ajv = new Ajv({ strict: false });
 
@@ -304,6 +305,37 @@ export class AskUserSignal extends Error {
   }
 }
 
+/**
+ * Issue #31: levanta la señal de ask_user validando la forma. Se usa desde
+ * ctx.askUser (cualquier tool) y desde el handler de la tool integrada — el
+ * punto de levantamiento es donde el error debe ser LEGIBLE POR EL MODELO
+ * (Error normal → ok:false → el modelo corrige y reintenta), no un TypeError
+ * crudo a mitad del turno.
+ *
+ *   raiseAskUser({ text, options })          → señal v1 (histórica)
+ *   raiseAskUser({ questions: […] })         → señal v2 ({ fields } normalizados,
+ *                                              ids asignados por el kit)
+ *
+ * text/options y questions son excluyentes (mezclarlos es error del modelo).
+ */
+export function raiseAskUser(args) {
+  const empty = !args || typeof args !== "object" || (args.text == null && args.questions == null);
+  if (empty) {
+    throw new Error("ask_user: provide text/options (single question) or questions (form)");
+  }
+  if (args && typeof args === "object" && args.questions != null) {
+    if (args.text != null || args.options != null) {
+      throw new Error("ask_user: use either text/options (single question) or questions (form), not both");
+    }
+    const normalized = normalizeFormQuestions(args.questions);
+    if (!normalized.ok) {
+      throw new Error(`ask_user: invalid questions — ${normalized.errors.slice(0, 3).join("; ")}`);
+    }
+    throw new AskUserSignal({ fields: normalized.fields });
+  }
+  throw new AskUserSignal(args);
+}
+
 const BYTE_TRUNCATION_MARKER = "\n...[truncated]...\n";
 
 /** Recorta por bytes UTF-8 sin partir un carácter multibyte. */
@@ -332,10 +364,13 @@ function truncateToBytes(text, maxBytes, marker = BYTE_TRUNCATION_MARKER) {
 export async function runToolExecution(tool, args, ctx, limits, { turnTimeoutMs = null } = {}) {
   // `ctx.askUser` disponible para CUALQUIER tool: pausa el turno y devuelve
   // `needs_input`. Es azúcar sobre AskUserSignal para no obligar a importar la
-  // clase en cada tool que necesite un dato.
+  // clase en cada tool que necesite un dato. Issue #31: pasa por raiseAskUser
+  // — las tools propias pueden emitir formularios v2
+  // (ctx.askUser({ questions: […] })) con la misma validación que la tool
+  // integrada: malformado → error legible por el modelo, reintatable.
   const withAskUser = ctx?.askUser
     ? ctx
-    : { ...(ctx ?? {}), askUser: (args2) => { throw new AskUserSignal(args2); } };
+    : { ...(ctx ?? {}), askUser: (args2) => { raiseAskUser(args2); } };
   const effective = Math.min(tool.timeoutMs ?? Number.POSITIVE_INFINITY, turnTimeoutMs ?? Number.POSITIVE_INFINITY);
   const hasCeiling = Number.isFinite(effective);
   const attempt = () => {

@@ -7,6 +7,7 @@
  */
 
 import { isKnownCode } from "./errors.js";
+import { validateFormFieldsShape } from "../core/forms.js";
 
 export const ENVELOPE_VERSION = 2;
 
@@ -109,15 +110,24 @@ export function addArtifactBlock(envelope, descriptor) {
   envelope.content.push(artifactBlock(descriptor));
 }
 
-export function addQuestionBlock(envelope, { questionId, text, options = null, freeText = true, resumeState = null }) {
-  envelope.content.push({
+export function addQuestionBlock(envelope, { questionId, text, options = null, freeText = true, resumeState = null, fields = null }) {
+  const block = {
     type: "question",
     questionId,
     text: String(text),
     options,
     freeText: Boolean(freeText),
     ...(resumeState ? { resumeState } : {}),
-  });
+  };
+  // Issue #31: formulario v2 — el bloque es AUTO-DESCRITIVO: cualquier GUI
+  // sabe con solo este JSON cómo mostrar la pregunta y armar sus controles
+  // (campos tipados + opciones con ids estables asignados por el kit).
+  // Un bloque sin `fields` es v1 byte-idéntico al histórico.
+  if (fields != null) {
+    block.formVersion = 2;
+    block.fields = fields;
+  }
+  envelope.content.push(block);
 }
 
 /** Build the content block for an artifact descriptor (inline or chunked). */
@@ -212,6 +222,14 @@ function validateBlock(block) {
     case "question":
       if (typeof block.questionId !== "string" || typeof block.text !== "string") {
         throw new TypeError("question blocks require questionId and text");
+      }
+      // Issue #31: formulario v2. `fields` y `formVersion` son atómicos:
+      // fields presente ⇔ formVersion === 2 (y la forma se valida entera).
+      if (block.fields !== undefined || block.formVersion !== undefined) {
+        if (block.formVersion !== 2) {
+          throw new TypeError("question blocks with fields require formVersion: 2");
+        }
+        validateFormFieldsShape(block.fields);
       }
       break;
     default:

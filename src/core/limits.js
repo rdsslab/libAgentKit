@@ -109,6 +109,11 @@ export const DEFAULT_LIMITS = Object.freeze({
   // resolveLimits: claimRetries sin detección es config fantasma, lección H17).
   // 0 = solo señal. Tope: 5.
   claimRetries: 0,
+  // Issue #31: re-emisiones de un formulario pendiente cuando las respuestas
+  // estructuradas (send({ answers })) no casan con él. 0 = sin re-emisión (la
+  // primera respuesta inválida se acepta en modo tolerante). Misma familia que
+  // emptyRetries/stuckRetries; tope duro 5 en el código de la sesión.
+  formRetries: 2,
   // Issue #29: bucle generativo DENTRO de la respuesta final — findStuckRepeat
   // solo compara contra el historial y no ve cuando la propia respuesta
   // autoprolifera bloques casi idénticos (medido 2026-12-18, qwen3.5:0.8b:
@@ -168,6 +173,7 @@ const POSITIVE_INT_KEYS = [
   "languageRetries",
   "stuckRetries",
   "claimRetries",
+  "formRetries",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -178,7 +184,7 @@ function assertPositiveIntOrNull(key, value) {
   // emptyRetries/continuations accept 0: it is their default (feature off).
   // attachmentImageMaxEdge accepts 0: disabled (send the image as-is).
   // languageRetries/stuckRetries/claimRetries accept 0: signal-only
-  // (historical behavior).
+  // (historical behavior). formRetries accepts 0: no re-issued form.
   const zeroAcceptable = new Set([
     "providerRetries",
     "minResponseTextChars",
@@ -189,6 +195,7 @@ function assertPositiveIntOrNull(key, value) {
     "languageRetries",
     "stuckRetries",
     "claimRetries",
+    "formRetries",
   ]);
   const minimum = zeroAcceptable.has(key) ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {

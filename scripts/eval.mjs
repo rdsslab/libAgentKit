@@ -390,6 +390,8 @@ async function runCase(casen, { createProvider, model }) {
     provider,
     tools,
     permissions: casen.permissions ?? null,
+    // Issue #31: menú ask_user v2 (formularios tipados) para casos que lo pidan.
+    askUserForm: casen.askUserForm === true,
   });
   const session = agent.createSession({
     id: `eval-${casen.id}`,
@@ -450,6 +452,8 @@ async function runCase(casen, { createProvider, model }) {
     const input = { messageId: turnMessageId, text, attachments };
     if (turn.replyToPendingQuestion && context.pendingMessageId) input.replyToMessageId = context.pendingMessageId;
     if (turn.quoted) input.quoted = turn.quoted;
+    // Issue #31: respuestas estructuradas a un formulario pendiente.
+    if (turn.answers) input.answers = turn.answers;
     context.turnMessageId = turnMessageId;
 
     const controller = new AbortController();

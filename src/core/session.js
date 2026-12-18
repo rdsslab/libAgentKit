@@ -23,6 +23,7 @@ import { generateId, assertValidId } from "./ids.js";
 import { resolveLimits, mergeLimits, ATTACHMENT_TIMEOUT } from "./limits.js";
 import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
+import { normalizeFormQuestions, validateFormAnswers, renderForm, renderFormAnswers } from "./forms.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
 import { imageDimensions, downscalePng } from "./image-resize.js";
@@ -34,10 +35,13 @@ import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
 
-export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentBackend = undefined, intentRouting = "auto" } = {}) {
+export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, askUserForm = false, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentBackend = undefined, intentRouting = "auto" } = {}) {
   assertProvider(provider);
   if (!["auto", "on", "off"].includes(intentRouting)) {
     throw new TypeError('intentRouting must be "auto", "on" or "off"');
+  }
+  if (typeof askUserForm !== "boolean") {
+    throw new TypeError('askUserForm must be a boolean');
   }
   // Issue #23 (router): el provider clasificador admite instancia O config
   // ({ provider: "ollama", model, ... }) — se resuelve una vez, aquí. Las
@@ -77,7 +81,7 @@ export function createAgent({ provider, tools = [], limits = {}, system = null, 
       // createSession({ system }) sigue ganando; el estado importado gana a
       // todos (lo aplica el constructor).
       const withDefault = system != null && !("system" in options) ? { ...options, system } : options;
-      return new AgentSession({ agent: { provider, tools, limits, clarification, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentBackend: resolvedIntentBackend, intentRouting }, ...withDefault });
+      return new AgentSession({ agent: { provider, tools, limits, clarification, askUserForm, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentBackend: resolvedIntentBackend, intentRouting }, ...withDefault });
     },
   };
 }
@@ -765,6 +769,20 @@ function assertProvider(provider) {
   }
 }
 
+/**
+ * Issue #31: normaliza (defensivamente) las `fields` de una señal ask_user.
+ * El camino normal ya viene normalizado de raiseAskUser; un AskUserSignal
+ * lanzado a mano por el host puede traer cualquier cosa — aquí el error es
+ * INPUT_INVALID ruidoso (bug de host), no degradación silenciosa.
+ */
+function requireFormFields(rawFields) {
+  const normalized = normalizeFormQuestions(rawFields);
+  if (!normalized.ok) {
+    throw new AgentKitError("INPUT_INVALID", `ask_user form is invalid: ${normalized.errors.slice(0, 3).join("; ")}`);
+  }
+  return normalized.fields;
+}
+
 // Issue #15 K-A/K-C: consignas neutras para los reintentos de recuperación.
 // Van en inglés como el resto de los nudges al modelo del kit (loop.js):
 // no depende del idioma del usuario ni aporta heurística de contenido.
@@ -1005,7 +1023,11 @@ export class AgentSession {
     // KIT_CAPABILITIES.stateImportExport) sin tools reventaba con el spread
     // de `undefined`; createAgent ya defaulteaba a [] y aquí faltaba.
     const sessionTools = tools ?? agent.tools ?? [];
-    const allTools = agent.clarification === false ? sessionTools : [...sessionTools, createAskUserTool()];
+    // Issue #31: `askUserForm: true` registra el ask_user con el menú v2
+    // (parámetro `questions` para formularios tipados). Default false → menú
+    // byte-idéntico al histórico (precedente H8: los menús complejos rompen
+    // a los modelos ≤2B; la flag es opt-in y se mide en el banco del host).
+    const allTools = agent.clarification === false ? sessionTools : [...sessionTools, createAskUserTool({ form: agent.askUserForm === true })];
     const effectivePermissions = permissions ?? agent.permissions ?? null;
     this.#registry = createToolRegistry(allTools, {
       allowed: allowedTools,
@@ -1144,7 +1166,9 @@ export class AgentSession {
     const hostPrefixClean = hostPrefix.trim();
     // Legacy control field: used only to resume a pending ask_user question.
     const replyToMessageId = input.replyToMessageId ? asId(input.replyToMessageId, "replyToMessageId") : null;
-    if (text.length === 0 && !(Array.isArray(input.attachments) && input.attachments.length > 0)) {
+    // Issue #31: `answers` (respuestas estructuradas a un formulario pendiente)
+    // es contenido suficiente por sí solo — un turno puede no llevar texto.
+    if (text.length === 0 && !(Array.isArray(input.attachments) && input.attachments.length > 0) && input.answers == null) {
       throw new AgentKitError("INPUT_INVALID", "send requires text or attachments");
     }
     const earlyWarnings = [];
@@ -1347,6 +1371,48 @@ export class AgentSession {
       });
     }
 
+    // Issue #31: respuestas estructuradas a un formulario pendiente
+    // (send({ answers })). La validación vive AQUÍ — antes de la clasificación
+    // de intención, la cuota y el ciclo de vida de la pregunta: una respuesta
+    // inválida es validación de input, no un turno (no consume cuota, no llama
+    // al clasificador, no commitea nada). `committedText` es lo que viaja al
+    // modelo y se commitea (texto del host + respuestas renderizadas).
+    let committedText = text;
+    if (input.answers != null) {
+      const answers = input.answers;
+      if (typeof answers !== "object" || Array.isArray(answers)) {
+        throw new AgentKitError("INPUT_INVALID", "answers must be an object mapping field ids to values");
+      }
+      const pending = this.#pendingQuestion;
+      if (!pending?.form) {
+        throw new AgentKitError("INPUT_INVALID", "answers require a pending form (send without answers to converse normally)");
+      }
+      if (replyToMessageId == null || (replyToMessageId !== pending.messageId && replyToMessageId !== pending.questionId)) {
+        throw new AgentKitError("INPUT_INVALID", "answers must reply to the pending question (replyToMessageId)");
+      }
+      const validation = validateFormAnswers(pending.form.fields, answers);
+      if (!validation.ok && this.#formRetries() > pending.form.attempts) {
+        // Inválido → re-emisión del formulario SIN commit (el intento fallido
+        // no es un turno de conversación; commitear un marcador inyectaría
+        // ruido «no produjo respuesta» en el contexto del modelo).
+        return this.#repromptForm({ form: pending.form, validation, userMessageId, text, startedAt });
+      }
+      if (!validation.ok) {
+        // Tope agotado → aceptación tolerante: se reanuda con lo que llegó
+        // válido (lo inválido/faltante se marca en el render). El usuario
+        // nunca queda atrapado.
+        earlyWarnings.push({
+          code: "FORM_FIELD_INVALID",
+          message: `the structured answers do not match the pending form; accepting the best effort after ${pending.form.attempts} re-issue(s)`,
+          details: { lenient: true, attempts: pending.form.attempts, fields: validation.errors.slice(0, 8).map((e) => boundText(e, 120)) },
+        });
+        committedText = [text, renderFormAnswers(pending.form.fields, answers)].filter(Boolean).join("\n\n");
+      } else {
+        committedText = [text, renderFormAnswers(pending.form.fields, validation.normalized)].filter(Boolean).join("\n\n");
+      }
+      this.#pendingQuestion = null; // resumed
+    }
+
     if (searchIntent !== "off" && forcedTools.length === 0 && detectSearchIntent(text)) {
       searchIntentDetected = turnRegistry.names().includes(searchIntentTool);
       if (searchIntentDetected && searchIntent === "force") {
@@ -1459,18 +1525,18 @@ export class AgentSession {
     const now = Date.now();
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
-      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text: committedText, accepted: [], hostPrefix: hostPrefixClean }), threadId);
       this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "quota"), threadId);
-      envelope.language = detectLanguage(text || "");
+      envelope.language = detectLanguage(committedText || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
     this.#turnsThisSession += 1;
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
-      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text: committedText, accepted: [], hostPrefix: hostPrefixClean }), threadId);
       this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "quota"), threadId);
-      envelope.language = detectLanguage(text || "");
+      envelope.language = detectLanguage(committedText || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -1486,6 +1552,18 @@ export class AgentSession {
       // lo contiene. Antes solo valía el segundo: responder al `questionId`
       // publicado caducaba la pregunta.
       if (replyToMessageId === this.#pendingQuestion.messageId || replyToMessageId === this.#pendingQuestion.questionId) {
+        // Issue #31: texto crudo (sin `answers`) a un formulario pendiente es
+        // fallback inmediato — si el usuario prefiere teclear en vez de
+        // seleccionar, se respeta y el host sabe que la respuesta no fue
+        // estructurada. (Las respuestas `answers` válidas ya vaciaron el
+        // pendiente antes de este punto.)
+        if (this.#pendingQuestion.form) {
+          earlyWarnings.push({
+            code: "FORM_RAW_ANSWER",
+            message: "the pending form was answered with raw text instead of structured answers",
+            details: { fieldCount: this.#pendingQuestion.form.fields?.length ?? 0 },
+          });
+        }
         this.#pendingQuestion = null; // resumed
       } else {
         earlyWarnings.push({ code: "QUESTION_EXPIRED", message: "a pending question was not answered by this message and is now closed" });
@@ -1527,7 +1605,7 @@ export class AgentSession {
       const budget = this.#effectiveBudget();
       const perImage = this.#limits.visionTokensPerImage;
       if (budget && Number.isInteger(perImage) && perImage > 0) {
-        const used = estimateMessagesTokens(this.#history) + estimateTokens(text || "[attachment without text]");
+        const used = estimateMessagesTokens(this.#history) + estimateTokens(committedText || "[attachment without text]");
         const remaining = Math.max(0, budget.usable - used);
         const maxImages = Math.floor(remaining / perImage);
         if (accepted.length > maxImages) {
@@ -1563,7 +1641,9 @@ export class AgentSession {
     this.#emit(EVENT_TYPES.TURN_STARTED, { messageId: userMessageId });
 
     // Build provider messages.
-    const modelText = `${hostPrefixClean ? `${hostPrefixClean}\n\n---\n\n` : ""}${formatQuotedForModel(quoted)}${text || "[attachment without text]"}`;
+    // Issue #31: `committedText` incluye las respuestas de formulario
+    // renderizadas ([Form answers] …) cuando el turno las trae.
+    const modelText = `${hostPrefixClean ? `${hostPrefixClean}\n\n---\n\n` : ""}${formatQuotedForModel(quoted)}${committedText || "[attachment without text]"}`;
     const userTurn = {
       role: "user",
       text: modelText,
@@ -2154,9 +2234,9 @@ export class AgentSession {
           ? STATUS_REASON.REPEAT_ABORT
           : STATUS_REASON.PROVIDER_ERROR;
       envelope.statusDetail = { reason: envelope.statusReason, code: code ?? null };
-      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text: committedText, accepted, hostPrefix: hostPrefixClean }), threadId);
       this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "error"), threadId);
-      envelope.language = detectLanguage(text || "");
+      envelope.language = detectLanguage(committedText || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -2166,9 +2246,9 @@ export class AgentSession {
       envelope.statusReason = userCancelled ? STATUS_REASON.CANCELLED : STATUS_REASON.TIMEOUT;
       envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
-      this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }), threadId);
+      this.#commitTurnEntry(this.#userEntry({ userMessageId, text: committedText, accepted, hostPrefix: hostPrefixClean }), threadId);
       this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cancelled"), threadId);
-      envelope.language = detectLanguage(text || "");
+      envelope.language = detectLanguage(committedText || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
@@ -2188,17 +2268,38 @@ export class AgentSession {
         cap: turnToolBudgetCap,
       };
     }
+    // Issue #31: texto commiteado del turno ask_user (v1: la pregunta; v2: el
+    // formulario renderizado — el historial futuro muestra QUÉ se preguntó).
+    let askUserCommitText = null;
     if (turn.outcome === "ask_user") {
       envelope.status = STATUS.NEEDS_INPUT;
       const questionId = generateId("question");
+      const ask = turn.askUser ?? {};
+      // Las `fields` llegan normalizadas desde el punto de levantamiento de la
+      // señal (raiseAskUser); un AskUserSignal crudo puede saltarse eso →
+      // re-normalización defensiva. Basura de un host propio es INPUT_INVALID
+      // ruidoso (bug de host), no degradación silenciosa.
+      const formFields = ask.fields != null ? requireFormFields(ask.fields) : null;
+      const questionText = formFields
+        ? renderForm(formFields)
+        : (ask.text ?? "I need more information to continue.");
       addQuestionBlock(envelope, {
         questionId,
-        text: turn.askUser?.text ?? "I need more information to continue.",
-        options: turn.askUser?.options ?? null,
+        text: questionText,
+        options: formFields ? null : (ask.options ?? null),
         freeText: true,
         resumeState: { questionId, scopeId: this.#scopeId },
+        ...(formFields ? { fields: formFields } : {}),
       });
-      this.#pendingQuestion = { questionId, messageId: envelope.messageId, resumeState: { questionId } };
+      this.#pendingQuestion = {
+        questionId,
+        messageId: envelope.messageId,
+        resumeState: { questionId },
+        // Issue #31: snapshot del formulario para validar send({ answers }) —
+        // sobrevive a export/import (parseSessionState lo valida).
+        ...(formFields ? { form: { fields: formFields, attempts: 0 } } : {}),
+      };
+      askUserCommitText = formFields ? questionText : (ask.text ?? "");
       this.#emit(EVENT_TYPES.QUESTION_ASKED, { questionId });
     } else {
       // Un texto de solo espacios se ve en blanco igual que "" y antes se
@@ -2365,10 +2466,12 @@ export class AgentSession {
 
     // Commit: user + assistant entries; the assistant entry holds the envelope itself.
     // Issue #30: con threadId el par va al overlay del hilo (la base no se toca).
-    const userEntry = this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean });
+    // Issue #31: `committedText` incluye las respuestas de formulario cuando
+    // el turno las trae; el turno ask_user commitea su pregunta renderizada.
+    const userEntry = this.#userEntry({ userMessageId, text: committedText, accepted, hostPrefix: hostPrefixClean });
     this.#commitTurnEntry(userEntry, threadId);
     if (envelope.status !== STATUS.CANCELLED && envelope.status !== STATUS.FAILED) {
-      const rawAssistantText = turn.outcome === "ask_user" ? (turn.askUser?.text ?? "") : turn.text;
+      const rawAssistantText = turn.outcome === "ask_user" ? (askUserCommitText ?? "") : turn.text;
       const emptyText = rawAssistantText.trim().length === 0;
       // Issue #7/#8/#10: cerrar siempre el par. Si la respuesta se rechazó,
       // simuló o quedó vacía, se commitea una entrada con text:"" + noResponse
@@ -2392,9 +2495,11 @@ export class AgentSession {
         }, threadId);
       }
     }
-    // Issue #12: idioma best-effort del turno.
-    const langSource = turn.outcome === "ask_user" ? (turn.askUser?.text ?? turn.text ?? "") : (turn.text ?? "");
-    envelope.language = detectLanguage(langSource || text || "");
+    // Issue #12: idioma best-effort del turno (se detecta sobre la respuesta
+    // final del asistente; fallback al texto del usuario). Issue #31: en
+    // ask_user v2 la respuesta commiteada es el formulario renderizado.
+    const langSource = turn.outcome === "ask_user" ? (askUserCommitText || turn.text || "") : (turn.text ?? "");
+    envelope.language = detectLanguage(langSource || committedText || "");
     this.#finishTurn({ envelope, startedAt });
     return envelope;
   }
@@ -2744,6 +2849,53 @@ export class AgentSession {
       maxToolResultChars: this.#effectiveMaxToolResultChars() ?? this.#limits.maxToolResultChars ?? null,
       maxTurnToolChars: this.#effectiveMaxTurnToolChars() ?? this.#limits.maxTurnToolChars ?? null,
     });
+  }
+
+  /** Issue #31: tope efectivo de re-emisiones de formulario (familia retries: cap 5). */
+  #formRetries() {
+    return Math.max(0, Math.min(5, Number(this.#limits.formRetries ?? 2)));
+  }
+
+  /**
+   * Issue #31: re-emite un formulario pendiente cuyas respuestas estructuradas
+   * no casaron. Envelope needs_input nuevo (nuevo questionId) con el warning
+   * FORM_FIELD_INVALID; el estado pendiente conserva el snapshot de campos e
+   * incrementa `attempts`. NO commitea: el intento inválido no es un turno de
+   * conversación (commitear un marcador inyectaría ruido en el contexto del
+   * modelo en turnos futuros).
+   */
+  #repromptForm({ form, validation, userMessageId, text, startedAt }) {
+    const questionId = generateId("question");
+    const envelope = createEnvelope({
+      status: STATUS.NEEDS_INPUT,
+      scopeId: this.#scopeId,
+      messageId: generateId("assistant"),
+      inReplyTo: userMessageId,
+    });
+    addQuestionBlock(envelope, {
+      questionId,
+      text: renderForm(form.fields),
+      fields: form.fields,
+      freeText: true,
+      resumeState: { questionId, scopeId: this.#scopeId },
+    });
+    addWarning(
+      envelope,
+      "FORM_FIELD_INVALID",
+      `the structured answers do not match the pending form; the form is re-issued (${validation.errors.length} field error(s))`,
+      { fields: validation.errors.slice(0, 8).map((e) => boundText(e, 120)), attempts: form.attempts + 1 },
+    );
+    this.#pendingQuestion = {
+      questionId,
+      messageId: envelope.messageId,
+      resumeState: { questionId },
+      form: { fields: form.fields, attempts: form.attempts + 1 },
+    };
+    this.#activeMessageId = userMessageId;
+    this.#emit(EVENT_TYPES.QUESTION_ASKED, { questionId });
+    envelope.language = detectLanguage(text || "");
+    this.#finishTurn({ envelope, startedAt });
+    return envelope;
   }
 
   /** Envelope FAILED for a session-level quota breach (Paso 3). */
