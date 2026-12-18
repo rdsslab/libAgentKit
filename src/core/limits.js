@@ -109,6 +109,16 @@ export const DEFAULT_LIMITS = Object.freeze({
   // resolveLimits: claimRetries sin detección es config fantasma, lección H17).
   // 0 = solo señal. Tope: 5.
   claimRetries: 0,
+  // Issue #29: bucle generativo DENTRO de la respuesta final — findStuckRepeat
+  // solo compara contra el historial y no ve cuando la propia respuesta
+  // autoprolifera bloques casi idénticos (medido 2026-12-18, qwen3.5:0.8b:
+  // 5 ítems "N. Otro estudiante - Vestimenta idéntica…" en un solo turno).
+  // Detección estructural (bloques normalizados con el mismo prefijo).
+  // "off" = comportamiento histórico; "warn" añade REPEAT_IN_ANSWER;
+  // "reject" además descarta la respuesta (rejected + rejectReason
+  // "repeat_in_answer" + marcador noResponse, mismo camino que
+  // garbledText:"reject").
+  repeatInAnswer: "off",
   // Issue #17: tope de resolución (lado mayor, px) para adjuntos de imagen.
   // Medido con lfm3-omni:2b en CPU: ≥2 MP degenera el texto o aborta el
   // provider; ≤0.9 MP (720×1280) funciona. 0 = desactivado (comportamiento
@@ -267,6 +277,12 @@ export function resolveLimits(overrides = {}) {
       throw new TypeError('limits.actionClaims must be "off" or "warn"');
     }
     resolved.actionClaims = overrides.actionClaims;
+  }
+  if ("repeatInAnswer" in overrides) {
+    if (!["off", "warn", "reject"].includes(overrides.repeatInAnswer)) {
+      throw new TypeError('limits.repeatInAnswer must be "off", "warn" or "reject"');
+    }
+    resolved.repeatInAnswer = overrides.repeatInAnswer;
   }
   // Issue #23: invariante anti config fantasma (lección H17) — claimRetries
   // sin detección no haría nada visible: los reintentos actúan sobre la

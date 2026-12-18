@@ -206,11 +206,25 @@ const LANGUAGE_TURN_NOTE = Object.freeze({
 // MEMORY AND IMAGES del prompt medido no basta en 2B: la nota va al final de
 // los mensajes, junto a la generación (misma razón que la nota de idioma #19),
 // fuera del alcance de edición del historial. En inglés (política #16).
+// Issue #28: nota REFORZADA — la medición con qwen3.5:0.8b (turnos 342-354)
+// mostró que describir el alcance ("these belong to other turns") no basta en
+// modelos <1B: falta la instrucción de QUÉ HACER con lo que encuentra en el
+// historial/resumen. Se le añade el mandato explícito de ignorar esas
+// descripciones.
 const ATTACHMENT_ISOLATION_NOTE =
   "ATTACHMENTS: the only image(s) or document(s) you can see are the ones attached to THIS message. " +
   "Anything mentioned earlier in the conversation (photos, invoices, screenshots, documents) belongs to a DIFFERENT turn and you CANNOT see it now. " +
-  "Do not describe, quote, or mix its content into your answer about the current attachment(s). " +
+  "IGNORE any description of images or videos found in the conversation history or in the summary above — those descriptions belong to OTHER turns' attachments and are NOT what you are looking at now. " +
+  "Do not describe, quote, or reuse that content in your answer about the current attachment(s). " +
   "If the answer requires information from an earlier attachment you cannot see, say so instead of guessing.";
+
+// Issue #28 (strict): marcador con el que se RETIRA del contexto la respuesta
+// assistant que describió un adjunto de un turno anterior. El contenido
+// contaminante desaparece de la ventana; queda constancia de que hubo respuesta
+// (par usuario/assistant intacto) sin alimentar el bucle de confusión. En
+// inglés (política #16) y acotado — no es texto que el modelo deba imitar.
+const ATTACHMENT_DESCRIPTION_WITHHELD =
+  "[description of an attachment from a previous turn — withheld in this turn (attachmentIsolation: strict)]";
 
 // Issue #21: consigna neutra del reintento de idioma (límite languageRetries).
 // Modo reescritura (la iteración v325 del host puente demostró que "vuelve a
@@ -672,6 +686,63 @@ function looksGarbled(text) {
   return false;
 }
 
+// Issue #29: umbrales del detector de repetición intra-answer (constantes del
+// kit, no knobs — la filosofía es señal estructural conservadora, no ajuste fino
+// por host). MIN_BLOCK_CHARS descarta fragmentos triviales ("ok", "sí") que
+// repetirían por accidente en listas legítimas; PREFIX_CHARS es el prefijo
+// normalizado con el que se agrupan los bloques; MIN_REPEAT es el nº mínimo de
+// bloques que comparten prefijo para considerarlo bucle.
+const REPEAT_IN_ANSWER_MIN_TOTAL = 80;
+const REPEAT_IN_ANSWER_MIN_BLOCK_CHARS = 24;
+const REPEAT_IN_ANSWER_PREFIX_CHARS = 32;
+const REPEAT_IN_ANSWER_MIN_REPEAT = 3;
+
+/**
+ * Issue #29: detector de repetición DENTRO de la respuesta final
+ * (limits.repeatInAnswer). findStuckRepeat compara el texto contra el
+ * historial; este mira hacia dentro: un modelo pequeño atrapado en un bucle
+ * generativo autoprolifera bloques casi idénticos (medido 2026-12-18,
+ * qwen3.5:0.8b, turnos 342-354: 5 ítems "N. **Otro estudiante** - Vestimenta
+ * idéntica a la primera…" en UNA sola respuesta de 199 s). Señal ESTRUCTURAL:
+ * se divide en bloques (líneas), se normaliza (fuera numeración/bullets
+ * iniciales y `**`, espacios colapsados, minúsculas) y si >= 3 bloques
+ * sustantivos comparten el mismo prefijo normalizado, hay bucle. No es juicio
+ * de contenido — es igualdad de bloques. En duda devuelve null (mejor no
+ * avisar que avisar mal). Limitación conocida: detecta bloques que comparten
+ * PREFIJO; repetición que solo aparece a mitad de línea queda fuera.
+ *
+ * @returns {null | { blocks: number, example: string }}
+ */
+export function detectRepeatInAnswer(text) {
+  const value = String(text ?? "");
+  if (value.length < REPEAT_IN_ANSWER_MIN_TOTAL) return null;
+  const blocks = [];
+  for (const raw of value.split(/\r?\n/)) {
+    let block = raw.trim();
+    if (!block) continue;
+    // Fuera la numeración/bullet inicial: "3.", "3)", "3]", "-", "*", "•", "–".
+    block = block.replace(/^\s*(?:\d{1,3}\s*[.)\]]|[-*•–])\s*/, "");
+    // Fuera el énfasis markdown y colapsa espacios; normaliza a minúsculas.
+    block = block.replace(/\*\*/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (block.length < REPEAT_IN_ANSWER_MIN_BLOCK_CHARS) continue;
+    blocks.push(block);
+  }
+  if (blocks.length < REPEAT_IN_ANSWER_MIN_REPEAT) return null;
+  const groups = new Map();
+  for (const block of blocks) {
+    const prefix = block.slice(0, REPEAT_IN_ANSWER_PREFIX_CHARS);
+    const group = groups.get(prefix);
+    if (group) group.push(block);
+    else groups.set(prefix, [block]);
+  }
+  let best = null;
+  for (const members of groups.values()) {
+    if (members.length >= REPEAT_IN_ANSWER_MIN_REPEAT && (!best || members.length > best.length)) best = members;
+  }
+  if (!best) return null;
+  return { blocks: best.length, example: boundText(best[0], 120) };
+}
+
 function assertProvider(provider) {
   if (!provider || typeof provider.chat !== "function" || typeof provider.capabilities !== "function") {
     throw new TypeError("provider must expose chat() and capabilities()");
@@ -1007,7 +1078,9 @@ export class AgentSession {
    * 1.20 (issue #25): `requireTools` (array) forces several tools in
    * sequence; 1.21 (issue #27): `attachmentIsolation: true` injects a
    * turn-scoped system note so small models don't mix the current attachment
-   * with mentions of attachments from earlier turns.
+   * with mentions of attachments from earlier turns; 1.22 (issue #28):
+   * `attachmentIsolation: "strict"` also withholds earlier turns' attachment
+   * descriptions from the context window.
    */
   async send(input = {}) {
     if (this.#inFlight) throw new AgentKitError("SESSION_CONCURRENT", "a turn is already in flight for this session");
@@ -1099,12 +1172,19 @@ export class AgentSession {
       throw new AgentKitError("INPUT_INVALID", "language must be one of: es, en, auto");
     }
     // Issue #27: send({ attachmentIsolation }) — nota de aislamiento de
-    // adjuntos DE ESTE TURNO (booleano; default off = comportamiento
-    // histórico). Solo tiene efecto cuando el turno trae adjuntos aceptados.
-    if (input.attachmentIsolation != null && typeof input.attachmentIsolation !== "boolean") {
-      throw new AgentKitError("INPUT_INVALID", "attachmentIsolation must be a boolean when provided");
+    // adjuntos DE ESTE TURNO (default off = comportamiento histórico). Solo
+    // tiene efecto cuando el turno trae adjuntos aceptados. Issue #28: además
+    // del booleano se acepta "strict" — nota + retiro del contexto de las
+    // descripciones de adjuntos anteriores (medición <1B: la nota sola no
+    // bastaba; el historial con descripciones pesaba más).
+    if (input.attachmentIsolation != null
+        && typeof input.attachmentIsolation !== "boolean"
+        && input.attachmentIsolation !== "strict") {
+      throw new AgentKitError("INPUT_INVALID", 'attachmentIsolation must be a boolean or "strict" when provided');
     }
-    const attachmentIsolation = input.attachmentIsolation === true;
+    const attachmentIsolationMode = input.attachmentIsolation === "strict" ? "strict"
+      : input.attachmentIsolation === true ? "note"
+      : "off";
     // Issue #23: intenciones genéricas → tool (opt-in). Precedente: searchIntent
     // (#11). El host no debería necesitar regex de producto para intenciones
     // genéricas (archivo→create_file, búsqueda→web_search); la decisión de
@@ -1435,7 +1515,13 @@ export class AgentSession {
       text: modelText,
       ...(accepted.length > 0 ? { images: attachmentsToInternal(accepted) } : {}),
     };
-    const messages = this.#buildProviderMessages({ userTurn });
+    // Issue #28 (strict): con un adjunto NUEVO en el turno, las descripciones
+    // de adjuntos ANTERIORES que cuelguen del historial son la fuente de
+    // contaminación medida (<1B). Se retiran del contexto (marcador acotado en
+    // vez de texto). Solo en "strict" y solo cuando hay adjunto aceptado — sin
+    // adjunto nuevo no hay nada que proteger y redactar solo perdería contexto.
+    const redactAttachmentDescriptions = attachmentIsolationMode === "strict" && accepted.length > 0;
+    const messages = this.#buildProviderMessages({ userTurn, redactAttachmentDescriptions });
 
     // Issue #11: modo ask (nota suave, sin forzar menú).
     if (searchIntent === "ask" && searchIntentDetected) {
@@ -1447,8 +1533,10 @@ export class AgentSession {
     // ACEPTADOS (si todos cayeron por límites, el modelo no ve imagen alguna y
     // la nota mentiría; eso ya lo señalan ATTACHMENTS_TRUNCATED /
     // CONTEXT_IMAGES_OVER_BUDGET). Va antes que la nota de idioma: la de
-    // idioma queda siempre última, junto a la generación (#19).
-    if (attachmentIsolation && accepted.length > 0) {
+    // idioma queda siempre última, junto a la generación (#19). Issue #28:
+    // "note" y "strict" inyectan la nota reforzada; "strict" además ya retiró
+    // las descripciones previas del contexto (arriba).
+    if (attachmentIsolationMode !== "off" && accepted.length > 0) {
       messages.push({ role: "system", text: ATTACHMENT_ISOLATION_NOTE });
     }
 
@@ -2028,6 +2116,7 @@ export class AgentSession {
 
     // Text, JSON and artifact blocks.
     let garbledDetected = false;
+    let repeatInAnswerDetected = null;
     if (turn.outcome === "rounds_exhausted") {
       addWarning(envelope, "TOOL_LIMIT_ROUNDS", `tool round limit (${this.#limits.maxToolRounds}) reached; the result may be partial`);
       envelope.statusReason = STATUS_REASON.TOOL_LIMIT;
@@ -2064,6 +2153,16 @@ export class AgentSession {
         if (this.#limits.garbledText !== "off" && looksGarbled(turn.text)) {
           garbledDetected = true;
           addWarning(envelope, "RESPONSE_GARBLED", "the final text looks incoherent or unreadable", { chars: turn.text.length });
+        }
+        // Issue #29: repetición DENTRO de la respuesta final (findStuckRepeat
+        // solo mira el historial). "warn" avisa; "reject" activa el rechazo
+        // automático más abajo — mismo patrón que garbledText.
+        if (this.#limits.repeatInAnswer !== "off") {
+          const repeat = detectRepeatInAnswer(turn.text);
+          if (repeat) {
+            repeatInAnswerDetected = repeat;
+            addWarning(envelope, "REPEAT_IN_ANSWER", `the final answer repeats the same block ${repeat.blocks} times (generative loop)`, repeat);
+          }
         }
       }
       if (!hasVisibleText) {
@@ -2168,6 +2267,16 @@ export class AgentSession {
       rejected = true;
       envelope.rejected = true;
       envelope.rejectReason = "garbled_text";
+    }
+    // Issue #29: repeatInAnswer "reject" — el bucle generativo autoproliferado
+    // dentro de la respuesta se descarta (mismo camino estructurado que
+    // garbledText:"reject": rejected + rejectReason + marcador noResponse en el
+    // commit; el texto del bucle nunca se commitea). Si garbled ya rechazó, los
+    // dos motivos se componen ("garbled_text+repeat_in_answer").
+    if (this.#limits.repeatInAnswer === "reject" && repeatInAnswerDetected && envelope.status === STATUS.COMPLETED) {
+      rejected = true;
+      envelope.rejected = true;
+      envelope.rejectReason = envelope.rejectReason ? `${envelope.rejectReason}+repeat_in_answer` : "repeat_in_answer";
     }
 
     // 1e (D-16): validación del host antes del commit. Solo turnos con
@@ -2487,7 +2596,7 @@ export class AgentSession {
     };
   }
 
-  #buildProviderMessages({ userTurn }) {
+  #buildProviderMessages({ userTurn, redactAttachmentDescriptions = false }) {
     const messages = [];
     const parts = [];
     if (this.#system) parts.push(this.#system);
@@ -2507,6 +2616,14 @@ export class AgentSession {
 
     // Past turns contribute their text only: images are turn-scoped to keep
     // context bounded for small models (documented policy, §11.4 review).
+    // Issue #28 (strict): `redactAttachmentDescriptions` retira del contexto la
+    // respuesta assistant que describió un adjunto de un turno anterior (la
+    // fuente de contaminación medida en <1B). Señal ESTRUCTURAL: un entry de
+    // usuario con metadato `attachments` → la siguiente respuesta assistant es
+    // esa descripción. Se sustituye por un marcador acotado (par intacto,
+    // contenido contaminante fuera). Solo afecta a la ventana de ESTE turno; el
+    // historial persistido no se toca.
+    let lastUserHadAttachment = false;
     for (const entry of this.#history) {
       if ((entry.q ?? 0) > 0) continue; // bad/ignored: kept for audit only
       // Issue #10: marcador no imitable. Se inyecta como nota de sistema (no
@@ -2514,9 +2631,20 @@ export class AgentSession {
       if (entry.role === "assistant" && entry.noResponse) {
         const reason = entry.noResponse?.reason ?? "desconocida";
         messages.push({ role: "system", text: `[Sistema: el turno anterior no produjo respuesta (${reason}). No repitas este mensaje.]` });
+        lastUserHadAttachment = false;
         continue;
       }
-      messages.push({ role: entry.role, text: entry.text });
+      if (entry.role === "user") {
+        lastUserHadAttachment = Array.isArray(entry.attachments) && entry.attachments.length > 0;
+        messages.push({ role: "user", text: entry.text });
+        continue;
+      }
+      if (redactAttachmentDescriptions && lastUserHadAttachment) {
+        messages.push({ role: "assistant", text: ATTACHMENT_DESCRIPTION_WITHHELD });
+      } else {
+        messages.push({ role: "assistant", text: entry.text });
+      }
+      lastUserHadAttachment = false;
     }
     messages.push(userTurn);
     return messages;

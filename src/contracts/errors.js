@@ -155,6 +155,13 @@ export const WARNING_CODES = Object.freeze([
   // (limits.maxToolExecutionsPerTurn) se agotó — los reintentos de
   // recuperación dejan de gastar rondas. Details: { executions, cap }.
   "TOOL_BUDGET_EXHAUSTED",
+  // Issue #29: la respuesta final REPITE bloques casi idénticos entre sí
+  // (bucla generativa intra-answer, p.ej. una lista numerada que se
+  // autoprolifera). findStuckRepeat solo compara contra el historial; esto
+  // mira dentro del texto. Señal ESTRUCTURAL (bloques normalizados con el
+  // mismo prefijo), no juicio de contenido. Details: { blocks, example }.
+  // Opt-in via limits.repeatInAnswer:"warn"|"reject".
+  "REPEAT_IN_ANSWER",
 ]);
 
 export class AgentKitError extends Error {

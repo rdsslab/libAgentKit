@@ -2,6 +2,59 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.22.0] — 2026-12-18
+
+Issues #28 / #29 (misma ronda de medición 2026-12-18 05:xx, qwen3.5:0.8b, bot
+puente OpenFusionAPI): el aislamiento de adjuntos llega a modelos <1B y se
+detecta el bucle generativo intra-answer.
+
+### Added
+- **`limits.repeatInAnswer: "off" | "warn" | "reject"`** (issue #29, default
+  `"off"` = histórico): detecta bucles generativos **dentro de la respuesta
+  final** — `findStuckRepeat` solo compara contra el historial y no ve cuando
+  la propia respuesta autoprolifera bloques casi idénticos (medido: 5 ítems
+  "N. Otro estudiante - Vestimenta idéntica…" en un turno de 199 s). Detector
+  estructural `detectRepeatInAnswer`: divide en bloques (líneas), normaliza
+  (fuera numeración/bullets y `**`, espacios colapsados, minúsculas) y si ≥3
+  bloques sustantivos (≥24 chars) comparten prefijo normalizado (32 chars),
+  hay bucle. `"warn"` añade `REPEAT_IN_ANSWER { blocks, example }` y entrega;
+  `"reject"` además descarta la respuesta (`rejected` + `rejectReason
+  "repeat_in_answer"` + marcador `noResponse`, mismo camino estructurado que
+  `garbledText:"reject"`). Complemento natural de `stuckRetries`.
+- **`send({ attachmentIsolation: "strict" })`** (issue #28): además de la nota
+  de aislamiento, **retira del contexto de la ventana** la respuesta assistant
+  que describió un adjunto de un turno anterior. Señal **estructural** (un
+  entry de historial con metadato `attachments` → la siguiente respuesta
+  assistant es esa descripción → se sustituye por un marcador acotado), sin
+  heurística de texto. Solo afecta a la ventana del turno con adjunto nuevo; el
+  historial persistido no se toca. Medición <1B (turnos 342-354): la nota sola
+  no bastaba — el modelo seguía enumerando "uniforme verde oscuro" de la foto
+  de dos turnos antes al describir un video nuevo.
+
+### Changed
+- **Nota de `attachmentIsolation` reforzada** (issue #28): además de describir
+  el alcance, ahora manda explícitamente *"IGNORE any description of images or
+  videos found in the conversation history or in the summary — those belong to
+  OTHER turns' attachments"*. Aplica a `true` y a `"strict"` (la medición
+  mostró que describir el alcance no basta en <1B: falta instruir qué hacer con
+  lo que el modelo encuentra en el historial).
+- `attachmentIsolation` acepta `true | false | "strict"` (antes solo booleano).
+  `true` conserva el comportamiento 1.21.0 (nota), ahora reforzada.
+
+### Notes
+- El "stale de menciones de adjuntos" sobre texto libre y sobre el resumen
+  derivado SIGUE sin implementarse (decisión documentada en ADAPTADORES): la
+  contaminación de texto puro no tiene metadato detectable y descartar el
+  resumen entero perdería contexto. La nota reforzada cubre esa residua; el
+  retiro estructural cubre la fuente dominante medida.
+
+### Pruebas
+- 13 nuevas en `tests/issues28-29.test.js` (detector de unidad, warn/reject/off
+  de repeatInAnswer, falso positivo de lista legítima, validación; nota
+  reforzada, retiro estructural de strict, note-mode sin retiro, strict sin
+  adjunto nuevo sin efecto, historial persistido intacto, validación);
+  suite en verde (615).
+
 ## [1.21.0] — 2026-12-17
 
 Issue #27: aislamiento de adjuntos por turno — los modelos pequeños ya no

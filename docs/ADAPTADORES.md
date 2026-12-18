@@ -297,7 +297,7 @@ Detalles del contrato (capacidad `kitCapabilities().switchModelLimitsRefit`):
   `overrides` es el generador estándar; el perfil deriva timeouts alineados y,
   para tiny/small con visión en CPU, `attachmentImageMaxEdge: 1280`.
 
-## Aislamiento de adjuntos por turno (issue #27)
+## Aislamiento de adjuntos por turno (issues #27 y #28)
 
 **Medición 2026-12-18 01:31-02:03 (bot puente OpenFusionAPI, lfm3-omni:2b):**
 el historial de la sesión arrastra **menciones en texto plano** de adjuntos de
@@ -316,23 +316,46 @@ en este turno" de "las imágenes que el historial menciona":
 La sección MEMORY AND IMAGES del prompt medido ("images belong to the current
 turn") no basta en 2B: el modelo obedece la forma pero mezcla el contenido.
 
-**El kit lo cubre desde 1.21.0 con `send({ attachmentIsolation: true })`**
-(opt-in; default off = comportamiento histórico): cuando el turno trae
-adjuntos **aceptados**, se inyecta al final de los mensajes una nota de
-sistema — "la única imagen que puedes ver es la adjunta a ESTE mensaje; lo
-mencionado antes pertenece a OTRO turno" — junto a la generación (misma
-razón que la nota de idioma #19: el system prompt global se pierde en
+**Medición 2026-12-18 05:xx (misma ronda, qwen3.5:0.8b con la nota activa,
+issue #28):** la nota sola **no basta en modelos <1B**. Turnos 342-347 (foto de
+un aula + "enumera las personas") → respuesta con estudiantes en "uniforme
+verde oscuro"; turnos 348-354 (VIDEO nuevo + "describe el video") → la
+respuesta describe el video PERO sigue enumerando "vestimenta idéntica
+(uniforme verde oscuro)" — contenido de la foto de dos turnos antes. El
+usuario lo confirmó (turno 361: "Has mezclado las conversaciones"). Diagnóstico:
+el texto del historial con las descripciones anteriores **pesa más que la nota
+de sistema** en un <1B.
+
+**El kit lo cubre con `send({ attachmentIsolation })`** (opt-in; default off =
+comportamiento histórico). Cuando el turno trae adjuntos **aceptados**, se
+inyecta al final de los mensajes una nota de sistema junto a la generación
+(misma razón que la nota de idioma #19: el system prompt global se pierde en
 contextos largos) y fuera del alcance de edición del historial. Convive con la
 nota de idioma (esta última siempre última) y sobrevive a los reintentos de
 recuperación. El bot puente (v346+) ya lo hacía por su cuenta con `hostPrefix`;
-el knob lo estandariza para todos los hosts.
+el knob lo estandariza para todos los hosts. Dos modos:
+
+- **`true`** (nota): la nota de aislamiento. Desde 1.22.0 está **reforzada**
+  (issue #28): además de describir el alcance, manda explícitamente
+  *"IGNORE any description of images or videos found in the conversation
+  history or in the summary — those belong to OTHER turns' attachments"*.
+- **`"strict"`** (nota + retiro estructural, 1.22.0): además de la nota,
+  **retira del contexto de la ventana** la respuesta assistant que describió un
+  adjunto de un turno anterior. Señal **estructural** (no heurística de texto):
+  un entry de historial con metadato `attachments` → la siguiente respuesta
+  assistant es esa descripción → se sustituye por un marcador acotado
+  *"[description of an attachment from a previous turn — withheld in this
+  turn]"*. El par usuario/assistant queda intacto; el contenido contaminante
+  sale de la ventana. **Solo afecta a la ventana de ESTE turno** — el historial
+  persistido no se toca (sigue disponible para el host y para turnos futuros
+  sin adjunto nuevo).
 
 ```js
 await session.send({
   messageId: "m-9",
   text: "guarda todos los datos en un archivo json",
   attachments: [photo],
-  attachmentIsolation: true,   // nota de aislamiento en este turno
+  attachmentIsolation: "strict",  // nota reforzada + retiro de descripciones previas
 });
 ```
 
@@ -341,17 +364,23 @@ Matices medidos/diseño:
 - **Solo con adjuntos aceptados**: si el gate de capacidades (D-07) u otros
   límites dejaron el turno sin imagen, la nota mentiría — eso ya lo señalan
   `CAPABILITY_UNSUPPORTED` / `ATTACHMENTS_TRUNCATED` /
-  `CONTEXT_IMAGES_OVER_BUDGET`.
-- **No se implementó el "stale de menciones de adjuntos"** (propuesta 2 del
-  issue) tal cual, por evidencia: la contaminación medida entra por **texto**
-  (el turno 309 era voice SIN imagen — no hay metadato de adjunto que
-  detectar), así que la detección sería heurística sobre texto libre; y
-  descartar el resumen derivado entero (`#summary.stale`) por la llegada de
-  una imagen perdería todo el contexto previo de sesiones largas. La nota en
-  la ventana de generación ataca el fallo medido (mezcla al describir) sin
-  costo de contexto. Si la medición futura muestra filtración VÍA RESUMEN
-  (el summary describiendo la factura y la nota sin efecto), el stale
-  selectivo del resumen será el siguiente paso con datos.
+  `CONTEXT_IMAGES_OVER_BUDGET`. Por eso el retiro de `"strict"` tampoco actúa
+  sin adjunto nuevo (sin adjunto que proteger, redactar solo perdería contexto).
+- **Trade-off de `"strict"`**: una respuesta vieja que describía un adjunto
+  puede traer además contenido útil no visual; al retirarse, ese matiz se
+  pierde en la ventana del turno con adjunto. El issue lo acepta ("perdería
+  exactitud de turnos viejos pero el turno actual manda"). El host que necesite
+  el detalle completo tiene el historial persistido intacto.
+- **Lo que sigue sin implementarse (y por qué)**: el "stale de menciones de
+  adjuntos" sobre **texto libre** y sobre el **resumen derivado**. La
+  contaminación de texto puro (turno 309: voice SIN imagen — ningún metadato
+  que detectar) solo sería detectable con heurística sobre texto frágil, y
+  descartar el resumen entero (`#summary.stale`) por la llegada de una imagen
+  perdería todo el contexto previo. La nota reforzada cubre esa residua (manda
+  ignorar descripciones del resumen); el retiro estructural cubre la fuente
+  dominante medida (la respuesta del propio modelo). Si una medición futura
+  muestra filtración VÍA RESUMEN con la nota activa, el stale selectivo del
+  resumen será el siguiente paso, con datos.
 - Las imágenes **nunca se reenvían entre turnos** (política §11.4: pasado =
   solo texto) — el kit ya era correcto en eso; lo que faltaba era la señal
   en la ventana de generación.

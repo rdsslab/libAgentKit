@@ -276,6 +276,18 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
 - `limits.garbledText: "warn"` (K6, default `"off"`) añade `RESPONSE_GARBLED`
   cuando el texto final es inequívocamente ininteligible (forma, no idioma).
   El host-puente decide si entrega o no ese texto.
+- **Bucle intra-answer (issue #29)**: `limits.repeatInAnswer: "warn" | "reject"`
+  (default `"off"`) detecta cuando la propia respuesta final **repite bloques
+  casi idénticos** (bucle generativo, p. ej. una lista numerada que se
+  autoprolifera — medido con qwen3.5:0.8b: 5 ítems "N. Otro estudiante -
+  Vestimenta idéntica…" en un turno de 199 s). `findStuckRepeat` solo compara
+  contra el historial; esto mira dentro del texto: divide en bloques, normaliza
+  (fuera numeración/bullets y `**`, espacios colapsados, minúsculas) y si ≥3
+  bloques sustantivos comparten prefijo normalizado, señala
+  `REPEAT_IN_ANSWER { blocks, example }`. Señal estructural, no juicio de
+  contenido. `"reject"` además descarta la respuesta (`rejected` +
+  `rejectReason:"repeat_in_answer"` + marcador `noResponse`, mismo camino que
+  `garbledText:"reject"`). Complemento natural de `stuckRetries`.
 - Si el modelo escribe una tool como código/texto en vez de llamarla (issue #6),
   el kit emite `TOOL_SIMULATED_IN_TEXT`, reintenta 1 vez y **no commitea** la
   respuesta simulada (evita contaminar historial/resumen). Si persiste, entrega
@@ -406,14 +418,19 @@ del modelo o hacen que Ollama aborte la generación; la misma foto reducida a
   (medido: 8 fotogramas galimatían, 5 fotogramas del mismo turno OK). El tope
   `maxAttachmentsPerMessage` evita el truncado, no la degeneration — la guía
   para hosts es pedir/reunir ≤6 imágenes por turno cuando el modelo sea ≤3B.
-- **Aislamiento de adjuntos por turno (issue #27)**: `send({
-  attachmentIsolation: true })` (opt-in; default off) inyecta al final de los
-  mensajes una nota de sistema — "la única imagen que puedes ver es la
-  adjunta a ESTE mensaje; lo mencionado antes es de OTRO turno" — cuando el
-  turno trae adjuntos aceptados. Medido con lfm3-omni:2b (turnos 314/318):
-  sin la nota, el modelo describe la imagen actual con datos de adjuntos
-  MENCIONADOS en el historial (el historial nunca reenvía imágenes, pero sí
-  sus descripciones en texto). Medición y diseño: `docs/ADAPTADORES.md`.
+- **Aislamiento de adjuntos por turno (issues #27/#28)**: `send({
+  attachmentIsolation: true | "strict" })` (opt-in; default off). `true`
+  inyecta al final de los mensajes una nota de sistema reforzada — "la única
+  imagen que puedes ver es la adjunta a ESTE mensaje; IGNORA cualquier
+  descripción de imágenes del historial o el resumen, son de OTRO turno" —
+  cuando el turno trae adjuntos aceptados. `"strict"` (issue #28, medición
+  <1B: la nota sola no bastaba) **además retira del contexto** la respuesta que
+  describió un adjunto de un turno anterior (marcador acotado; el historial
+  persistido no se toca). Medido con lfm3-omni:2b (turnos 314/318) y
+  qwen3.5:0.8b (turnos 342-354): sin aislamiento, el modelo describe la imagen
+  actual con datos de adjuntos MENCIONADOS en el historial (el historial nunca
+  reenvía imágenes, pero sí sus descripciones en texto). Medición y diseño:
+  `docs/ADAPTADORES.md`.
 - `RESPONSE_STUCK_REPEAT`: warning cuando el texto final es idéntico
   (normalizado) a la respuesta assistant más reciente del historial — el bucle
   de respuesta atrapada llega al contrato sin que el host tenga que difear su
