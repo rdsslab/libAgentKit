@@ -223,7 +223,7 @@
           "text": "Esa frase no es correcta, revísala.",
           "quoted": { "text": "Los volcanes emiten magma.", "from": "agente" },
           "providerScript": [{ "text": "Corrijo: el magma es roca fundida." }],
-          "expect": { "status": "completed", "promptIncludes": ["[Mensaje citado de agente]", "Los volcanes emiten magma."], "contentTextMatches": ["Corrijo"] }
+          "expect": { "status": "completed", "promptIncludes": ["[Quoted message from agente]", "Los volcanes emiten magma."], "contentTextMatches": ["Corrijo"] }
         }
       ]
     },

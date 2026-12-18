@@ -100,8 +100,6 @@ function textOfResult(result) {
  *   permission resource (default "mcp").
  * @param {number} [options.maxTools] registration ceiling (default 32): extra
  *   tools are skipped and reported in warnings.
- * @param {boolean} [options.instructionsInDescription] append the server's
- *   `instructions` field to… nothing by default; reserved for future use.
  * @returns {Promise<{tools: object[], warnings: string[], serverInfo: object|null,
  *   close: () => Promise<void>}>}
  *   The host spreads `tools` into `createAgent({ tools: [...] })` and calls

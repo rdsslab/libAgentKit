@@ -86,14 +86,23 @@ export function defineTool(spec) {
  * ("git status *" matches "git status" and "git status --short").
  */
 export function matchesResourcePattern(pattern, value) {
+  const compiled = compileResourcePattern(pattern);
+  return compiled(String(value ?? ""));
+}
+
+/**
+ * Compila un patrón de recurso a su RegExp anclada (^...$ con flag s).
+ * 1.23.1 (opt): el registro precompila una vez por regla — decide() se llama
+ * por cada tool call y antes reconstruía la regex en cada llamada.
+ */
+function compileResourcePattern(pattern) {
   const p = String(pattern ?? "");
-  const v = String(value ?? "");
   const escape = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const body = [...p].map((c) => (c === "*" ? ".*" : c === "?" ? "." : escape(c))).join("");
   const base = p.endsWith(" *") ? p.slice(0, -2) : null;
-  if (new RegExp(`^${body}$`, "s").test(v)) return true;
-  if (base !== null && v === base) return true;
-  return false;
+  const re = new RegExp(`^${body}$`, "s");
+  // El match completo ORa el match exacto contra la base sin trailing " *".
+  return (value) => re.test(value) || (base !== null && value === base);
 }
 
 /**
@@ -143,7 +152,8 @@ export function createToolRegistry(tools = [], { allowed = null, rules = null, d
     if (!PERMISSION_EFFECTS.includes(effect)) {
       throw new TypeError(`rules[${index}].effect must be one of ${PERMISSION_EFFECTS.join(", ")}`);
     }
-    return { tool, resource, effect };
+    // 1.23.1 (opt): la regex del recurso se compila UNA vez por regla.
+    return { tool, resource, effect, matches: compileResourcePattern(resource) };
   });
   if (!PERMISSION_EFFECTS.includes(defaultEffect)) {
     throw new TypeError(`defaultEffect must be one of ${PERMISSION_EFFECTS.join(", ")}`);
@@ -177,7 +187,7 @@ export function createToolRegistry(tools = [], { allowed = null, rules = null, d
     let matched = null;
     for (const rule of permissionRules) {
       if (rule.tool !== "*" && rule.tool !== tool.name) continue;
-      if (!matchesResourcePattern(rule.resource, resource)) continue;
+      if (!rule.matches(resource)) continue;
       matched = rule; // last match wins
     }
     const effect = matched?.effect ?? defaultEffect;
@@ -294,7 +304,6 @@ export class AskUserSignal extends Error {
   }
 }
 
-const TRUNCATION_MARKER = "…[result truncated by limit]";
 const BYTE_TRUNCATION_MARKER = "\n...[truncated]...\n";
 
 /** Recorta por bytes UTF-8 sin partir un carácter multibyte. */

@@ -80,6 +80,9 @@ export function attachmentsToInternal(accepted) {
   return accepted.map((attachment) => ({
     mimeType: attachment.mimeType,
     name: attachment.name,
-    dataBase64: Buffer.from(attachment.bytes).toString("base64"),
+    // 1.23.1 (opt): si los bytes ya son un Buffer (el camino normal — vienen
+    // de normalizeAttachment) se serializan sin copia intermedia; hasta 40 MB
+    // por adjunto no merecen un Buffer.from de más por turno.
+    dataBase64: (Buffer.isBuffer(attachment.bytes) ? attachment.bytes : Buffer.from(attachment.bytes)).toString("base64"),
   }));
 }

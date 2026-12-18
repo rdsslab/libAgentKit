@@ -537,7 +537,7 @@
           "expect": {
             "status": "completed",
             "promptIncludes": [
-              "[Mensaje citado de agente]",
+              "[Quoted message from agente]",
               "Los volcanes emiten magma."
             ],
             "contentTextMatches": [

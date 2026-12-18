@@ -113,8 +113,11 @@ export function parseSessionState(state) {
     scopeId: typeof session.scopeId === "string" ? session.scopeId : session.id,
     system: typeof session.system === "string" ? session.system : null,
     history,
-    summary: session.summary ?? null,
-    pendingQuestion: session.pendingQuestion ?? null,
+    // 1.23.1 (R4): el historial se validaba entrada por entrada, pero el
+    // resumen pasaba tal cual: un `summary.text` no string se inyectaba en el
+    // system prompt como "undefined". Mismo rigor que el historial.
+    summary: validateSummary(session.summary),
+    pendingQuestion: validatePendingQuestion(session.pendingQuestion),
     toolNames: Array.isArray(session.toolNames) ? session.toolNames : [],
     policyFingerprint: typeof session.policyFingerprint === "string" ? session.policyFingerprint : null,
     recentMessageIds: Array.isArray(session.recentMessageIds) ? session.recentMessageIds.filter((x) => typeof x === "string") : [],
@@ -123,6 +126,33 @@ export function parseSessionState(state) {
     // Issue #30: overlays por hilo. Ausente/vacío = sesión plana (histórico).
     threads: parseThreads(session.threads),
   };
+}
+
+/**
+ * 1.23.1 (R4): el resumen importado debe ser un objeto con `text: string` —
+ * es lo único que el kit exige (se inyecta en el system prompt). Campos
+ * extra se toleran (summarizers propios del host). Un `text` que no sea
+ * string haría que el prompt llevara "undefined": se rechaza con el mismo
+ * rigor que el historial.
+ */
+function validateSummary(summary) {
+  if (summary == null) return null;
+  if (!summary || typeof summary !== "object" || Array.isArray(summary)) {
+    throw new AgentKitError("STATE_INVALID", "state.session.summary must be an object");
+  }
+  if (typeof summary.text !== "string") {
+    throw new AgentKitError("STATE_INVALID", "state.session.summary.text must be a string");
+  }
+  return summary;
+}
+
+/** 1.23.1 (R4): una pregunta pendiente importada debe ser un objeto. */
+function validatePendingQuestion(pendingQuestion) {
+  if (pendingQuestion == null) return null;
+  if (!pendingQuestion || typeof pendingQuestion !== "object" || Array.isArray(pendingQuestion)) {
+    throw new AgentKitError("STATE_INVALID", "state.session.pendingQuestion must be an object");
+  }
+  return pendingQuestion;
 }
 
 /**
@@ -139,7 +169,9 @@ function parseThreads(raw) {
     try {
       threads.set(threadId, {
         entries: validateHistoryEntries(Array.isArray(thread.entries) ? thread.entries : []),
-        summary: thread.summary ?? null,
+        // 1.23.1 (R4): misma validación que el resumen de la base; un hilo con
+        // resumen malformado se descarta completo (regla ya documentada).
+        summary: validateSummary(thread.summary),
       });
     } catch { /* hilo malformado: se descarta */ }
   }

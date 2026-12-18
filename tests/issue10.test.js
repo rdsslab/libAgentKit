@@ -26,7 +26,7 @@ test("issue10: el marcador no se commitea como texto assistant imitable (se inye
   assert.equal(assistants.some((m) => m.text === ""), false);
   // El cierre llega como nota de sistema, no como respuesta del modelo.
   const systems = lastCall.messages.filter((m) => m.role === "system");
-  assert.ok(systems.some((m) => m.text.includes("no produjo respuesta") && m.text.includes("error")));
+  assert.ok(systems.some((m) => m.text.includes("produced no response") && m.text.includes("error")));
 });
 
 test("issue10: marker entry round-trips por export/import y conserva noResponse (no el texto)", async () => {
@@ -52,5 +52,5 @@ test("issue10: marker entry round-trips por export/import y conserva noResponse 
   await session2.send({ messageId: "u2", text: "sigue" });
   const lastCall = provider.calls.at(-1);
   assert.equal(lastCall.messages.filter((m) => m.role === "assistant").some((m) => m.text.includes("[sin respuesta")), false);
-  assert.ok(lastCall.messages.some((m) => m.role === "system" && m.text.includes("no produjo respuesta")));
+  assert.ok(lastCall.messages.some((m) => m.role === "system" && m.text.includes("produced no response")));
 });

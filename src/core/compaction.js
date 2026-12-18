@@ -318,7 +318,15 @@ export async function compactHistory({ history, summary = null, maxMessages = nu
 
   let cut = Math.max(0, good.length - Math.max(1, Math.min(countLimit, good.length)));
   // Grow the cut until the estimated tokens of the retained good tail fit.
-  while (cut < good.length && estimateMessagesTokens(good.slice(cut)) > tokenLimit) {
+  // 1.23.1 (opt): sumas de sufijo precomputadas — el bucle re-estimaba TODA
+  // la cola en cada iteración (O(n²) en caracteres); ahora cada paso resta
+  // una entrada (O(n) total). estimateMessagesTokens suma estimateTokens
+  // por mensaje, así que la suma de prefijos es exactamente equivalente.
+  const suffixTokens = new Float64Array(good.length + 1);
+  for (let i = good.length - 1; i >= 0; i -= 1) {
+    suffixTokens[i] = suffixTokens[i + 1] + estimateTokens(good[i]?.text ?? good[i]?.content ?? "");
+  }
+  while (cut < good.length && suffixTokens[cut] > tokenLimit) {
     cut += 1;
   }
   // Never drop everything: always keep at least the last good message.

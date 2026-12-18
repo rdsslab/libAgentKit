@@ -524,11 +524,14 @@ export function detectUnbackedClaims(text, toolExecutions = [], registeredToolNa
 function buildTurnSources(executions = [], jsonBlocks = []) {
   const pending = jsonBlocks.slice();
   const sources = [];
-  let index = 0;
   for (const execution of Array.isArray(executions) ? executions : []) {
     if (!execution || typeof execution.tool !== "string") continue;
+    // 1.23.1: el id del fallback se numera con las fuentes YA emitidas
+    // (sources.length), no con el nº de ejecución: una ejecución sin fuente
+    // emparejada insertaba un id duplicado (p. ej. dos "s2") y el mapeo
+    // sourceIds de los bloques json podía asociar la fuente incorrecta.
     const base = {
-      id: `s${index + 1}`,
+      id: `s${sources.length + 1}`,
       tool: execution.tool,
       callId: execution.callId ?? null,
       round: execution.round ?? null,
@@ -560,7 +563,6 @@ function buildTurnSources(executions = [], jsonBlocks = []) {
       emitted = true;
     }
     if (!emitted) sources.push(base);
-    index += 1;
   }
   // Bloques json sin ejecución asociada (tools que no registran ejecución).
   for (const block of pending) {
@@ -907,8 +909,9 @@ function normalizeQuoted(quoted) {
 
 function formatQuotedForModel(quoted) {
   if (!quoted) return "";
-  const who = quoted.from ? ` de ${quoted.from}` : "";
-  return `[Mensaje citado${who}]\n${quoted.text}\n[/Mensaje citado]\n\n`;
+  // 1.23.1: inglés (política #16 — todo lo que ve el modelo va en inglés).
+  const who = quoted.from ? ` from ${quoted.from}` : "";
+  return `[Quoted message${who}]\n${quoted.text}\n[/Quoted message]\n\n`;
 }
 
 export class AgentSession {
@@ -997,7 +1000,11 @@ export class AgentSession {
       this.#threads = new Map();
     }
 
-    const sessionTools = tools ?? agent.tools;
+    // 1.23.1: default defensivo — la construcción directa
+    // `new AgentSession({ agent: { provider }, state })` (API declarada en
+    // KIT_CAPABILITIES.stateImportExport) sin tools reventaba con el spread
+    // de `undefined`; createAgent ya defaulteaba a [] y aquí faltaba.
+    const sessionTools = tools ?? agent.tools ?? [];
     const allTools = agent.clarification === false ? sessionTools : [...sessionTools, createAskUserTool()];
     const effectivePermissions = permissions ?? agent.permissions ?? null;
     this.#registry = createToolRegistry(allTools, {
@@ -1113,6 +1120,11 @@ export class AgentSession {
 
   async #send(input) {
     const startedAt = Date.now();
+    // 1.23.1 (R2): el presupuesto se recalcula por turno. Se resetea AL ENTRAR
+    // (además del reset de #finishTurn) para que un turno que lanza a mitad —
+    // p. ej. INPUT_INVALID en timeoutMs o ATTACHMENTS_OVERFLOW — no deje su
+    // budget cacheado heredado por el turno siguiente.
+    this.#turnBudget = null;
     const asId = (value, label) => {
       try {
         return assertValidId(value, label);
@@ -1247,7 +1259,6 @@ export class AgentSession {
       ? input.searchIntentTool
       : "web_search";
     let searchIntentDetected = false;
-    let searchIntentInjected = false;
     // Issue #13: subset de tools por turno (ej. solo fetch_page cuando hay enlace).
     let turnRegistry = this.#registry;
     if (input.tools != null) {
@@ -1257,6 +1268,85 @@ export class AgentSession {
       try { turnRegistry = this.#registry.subset(input.tools); }
       catch (e) { throw new AgentKitError("INPUT_INVALID", e.message); }
     }
+
+    // First-turn capability detection (Ollama) — lazily, once.
+    // 1.23.1: se ejecuta ANTES del gate de adjuntos (que consume
+    // capabilities()) y de la clasificación de intención (que consulta
+    // modelInfo() vía modelNeedsRouting): el primer turno ve las capacidades
+    // reales del provider, no las declaradas.
+    if (!this.#capabilitiesRefreshed) {
+      this.#capabilitiesRefreshed = true;
+      const provider = this.#providerOrAgent();
+      if (typeof provider.refreshCapabilities === "function") {
+        try { await provider.refreshCapabilities({ signal: input.signal ?? undefined }); } catch { /* stays unknown */ }
+      }
+    }
+
+    // Attachments: tope por mensaje → normalize → gate by capabilities (D-07).
+    // El tope va ANTES de normalizar el resto: cada adjunto se decodifica a un
+    // Buffer en memoria, así que sin tope un mensaje con 50 imágenes materializa
+    // 50 × bytes antes de que nadie decida nada.
+    // 1.23.1 (R7): este bloque se valida ANTES de cualquier efecto secundario
+    // del turno (clasificación de intención, cuota de sesión, cierre de la
+    // pregunta pendiente): un input inválido (ATTACHMENTS_OVERFLOW en modo
+    // "reject") no consume cuota ni cierra preguntas.
+    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
+    // K3/K7: modo "reject" — decidir ANTES de normalizar/gastar el turno.
+    if (this.#limits.attachmentOverflow === "reject" &&
+        rawAttachments.length > this.#limits.maxAttachmentsPerMessage) {
+      throw new AgentKitError("ATTACHMENTS_OVERFLOW",
+        `message has ${rawAttachments.length} attachment(s); limit is ${this.#limits.maxAttachmentsPerMessage}`,
+        { details: { dropped: rawAttachments.length - this.#limits.maxAttachmentsPerMessage, reason: "maxAttachmentsPerMessage", maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage } });
+    }
+    const normalized = [];
+    let attachmentsBytes = 0;
+    let droppedAttachments = 0;
+    let dropReason = null;
+    for (const raw of rawAttachments) {
+      if (normalized.length >= this.#limits.maxAttachmentsPerMessage) {
+        // El modo "reject" ya se comprobó antes de normalizar (arriba).
+        droppedAttachments = rawAttachments.length - normalized.length;
+        dropReason = "maxAttachmentsPerMessage";
+        break;
+      }
+      const attachment = normalizeAttachment(raw, this.#limits);
+      if (attachmentsBytes + attachment.sizeBytes > this.#limits.maxAttachmentBytesPerMessage) {
+        droppedAttachments = rawAttachments.length - normalized.length;
+        dropReason = "maxAttachmentBytesPerMessage";
+        if (this.#limits.attachmentOverflow === "reject") {
+          throw new AgentKitError("ATTACHMENTS_OVERFLOW",
+            `message attachments exceed ${this.#limits.maxAttachmentBytesPerMessage} bytes; limit is per message`,
+            { details: { reason: dropReason, maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage, kept: normalized.length } });
+        }
+        break;
+      }
+      attachmentsBytes += attachment.sizeBytes;
+      normalized.push(attachment);
+    }
+    let { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
+    earlyWarnings.push(...gateWarnings);
+    if (droppedAttachments > 0) {
+      // H4 del bot: el host necesita saber QUÉ cayó y contra qué límite para
+      // recortar y reintentar sin disparar a ciegas (p. ej. fotogramas de
+      // vídeo). Los nombres viajan acotados; `reason` dice qué límite mandó.
+      const droppedNames = rawAttachments.slice(normalized.length)
+        .map((raw) => (raw && typeof raw.name === "string" ? raw.name : null))
+        .filter(Boolean)
+        .slice(0, 10);
+      earlyWarnings.push({
+        code: "ATTACHMENTS_TRUNCATED",
+        message: `${droppedAttachments} attachment(s) were dropped: the message exceeds the per-message attachment limits`,
+        details: {
+          dropped: droppedAttachments,
+          kept: normalized.length,
+          reason: dropReason,
+          maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage,
+          maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage,
+          ...(droppedNames.length > 0 ? { droppedNames } : {}),
+        },
+      });
+    }
+
     if (searchIntent !== "off" && forcedTools.length === 0 && detectSearchIntent(text)) {
       searchIntentDetected = turnRegistry.names().includes(searchIntentTool);
       if (searchIntentDetected && searchIntent === "force") {
@@ -1370,7 +1460,7 @@ export class AgentSession {
     if (this.#limits.maxWallClockMsPerSession != null && now - this.#wallClockStartedAt > this.#limits.maxWallClockMsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_WALLCLOCK", `session wall-clock quota (${this.#limits.maxWallClockMsPerSession} ms) exhausted`);
       this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }), threadId);
-      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cuota"), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "quota"), threadId);
       envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
@@ -1379,20 +1469,15 @@ export class AgentSession {
     if (this.#limits.maxTurnsPerSession != null && this.#turnsThisSession > this.#limits.maxTurnsPerSession) {
       const envelope = this.#buildSessionLimitEnvelope(userMessageId, "SESSION_LIMIT_TURNS", `session turn quota (${this.#limits.maxTurnsPerSession}) exhausted`);
       this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted: [], hostPrefix: hostPrefixClean }), threadId);
-      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cuota"), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "quota"), threadId);
       envelope.language = detectLanguage(text || "");
       this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
 
-    // First-turn capability detection (Ollama) — lazily, once.
-    if (!this.#capabilitiesRefreshed) {
-      this.#capabilitiesRefreshed = true;
-      const provider = this.#providerOrAgent();
-      if (typeof provider.refreshCapabilities === "function") {
-        try { await provider.refreshCapabilities({ signal: input.signal ?? undefined }); } catch { /* stays unknown */ }
-      }
-    }
+    // (La detección lazy de capacidades del primer turno se ejecuta ANTES del
+    // gate de adjuntos — ver el bloque más arriba en #send: el gate necesita
+    // las capacidades reales del provider, no las declaradas.)
 
     // Pending question lifecycle (D-03): resume only via explicit reply to question.
     if (this.#pendingQuestion) {
@@ -1408,66 +1493,8 @@ export class AgentSession {
       }
     }
 
-    // Attachments: tope por mensaje → normalize → gate by capabilities (D-07).
-    // El tope va ANTES de normalizar el resto: cada adjunto se decodifica a un
-    // Buffer en memoria, así que sin tope un mensaje con 50 imágenes materializa
-    // 50 × bytes antes de que nadie decida nada.
-    const rawAttachments = Array.isArray(input.attachments) ? input.attachments : [];
-    // K3/K7: modo "reject" — decidir ANTES de normalizar/gastar el turno.
-    if (this.#limits.attachmentOverflow === "reject" &&
-        rawAttachments.length > this.#limits.maxAttachmentsPerMessage) {
-      throw new AgentKitError("ATTACHMENTS_OVERFLOW",
-        `message has ${rawAttachments.length} attachment(s); limit is ${this.#limits.maxAttachmentsPerMessage}`,
-        { details: { dropped: rawAttachments.length - this.#limits.maxAttachmentsPerMessage, reason: "maxAttachmentsPerMessage", maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage } });
-    }
-    const normalized = [];
-    let attachmentsBytes = 0;
-    let droppedAttachments = 0;
-    let dropReason = null;
-    for (const raw of rawAttachments) {
-      if (normalized.length >= this.#limits.maxAttachmentsPerMessage) {
-        // El modo "reject" ya se comprobó antes de normalizar (arriba).
-        droppedAttachments = rawAttachments.length - normalized.length;
-        dropReason = "maxAttachmentsPerMessage";
-        break;
-      }
-      const attachment = normalizeAttachment(raw, this.#limits);
-      if (attachmentsBytes + attachment.sizeBytes > this.#limits.maxAttachmentBytesPerMessage) {
-        droppedAttachments = rawAttachments.length - normalized.length;
-        dropReason = "maxAttachmentBytesPerMessage";
-        if (this.#limits.attachmentOverflow === "reject") {
-          throw new AgentKitError("ATTACHMENTS_OVERFLOW",
-            `message attachments exceed ${this.#limits.maxAttachmentBytesPerMessage} bytes; limit is per message`,
-            { details: { reason: dropReason, maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage, kept: normalized.length } });
-        }
-        break;
-      }
-      attachmentsBytes += attachment.sizeBytes;
-      normalized.push(attachment);
-    }
-    let { accepted, warnings: gateWarnings } = gateAttachments(normalized, this.capabilities());
-    earlyWarnings.push(...gateWarnings);
-    if (droppedAttachments > 0) {
-      // H4 del bot: el host necesita saber QUÉ cayó y contra qué límite para
-      // recortar y reintentar sin disparar a ciegas (p. ej. fotogramas de
-      // vídeo). Los nombres viajan acotados; `reason` dice qué límite mandó.
-      const droppedNames = rawAttachments.slice(normalized.length)
-        .map((raw) => (raw && typeof raw.name === "string" ? raw.name : null))
-        .filter(Boolean)
-        .slice(0, 10);
-      earlyWarnings.push({
-        code: "ATTACHMENTS_TRUNCATED",
-        message: `${droppedAttachments} attachment(s) were dropped: the message exceeds the per-message attachment limits`,
-        details: {
-          dropped: droppedAttachments,
-          kept: normalized.length,
-          reason: dropReason,
-          maxAttachmentsPerMessage: this.#limits.maxAttachmentsPerMessage,
-          maxAttachmentBytesPerMessage: this.#limits.maxAttachmentBytesPerMessage,
-          ...(droppedNames.length > 0 ? { droppedNames } : {}),
-        },
-      });
-    }
+    // (Los adjuntos se normalizan y validan ANTES que cualquier efecto
+    // secundario del turno — ver el bloque movido más arriba en #send.)
 
     // Presupuesto de contexto (§13): si no se conoce la ventana efectiva, la
     // compactación por tokens no puede dispararse y todo lo que pase del límite
@@ -1531,7 +1558,8 @@ export class AgentSession {
       earlyWarnings.push(...capped.warnings);
     }
 
-    this.#activeMessageId = userMessageId;
+    // #activeMessageId ya se fijó antes de compactar (los eventos de
+    // compactación llevan el messageId del turno); aquí solo se emite.
     this.#emit(EVENT_TYPES.TURN_STARTED, { messageId: userMessageId });
 
     // Build provider messages.
@@ -1552,7 +1580,6 @@ export class AgentSession {
     // Issue #11: modo ask (nota suave, sin forzar menú).
     if (searchIntent === "ask" && searchIntentDetected) {
       messages.push({ role: "system", text: `The user is asking for current/external information. If appropriate, call the "${searchIntentTool}" tool before answering.` });
-      searchIntentInjected = true;
     }
 
     // Issue #27: aislamiento de adjuntos — solo cuando el turno trae adjuntos
@@ -2130,7 +2157,7 @@ export class AgentSession {
       this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }), threadId);
       this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "error"), threadId);
       envelope.language = detectLanguage(text || "");
-      this.#finishTurn({ envelope, startedAt, committed: true });
+      this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
     if (turn.outcome === "cancelled") {
@@ -2140,9 +2167,9 @@ export class AgentSession {
       envelope.statusDetail = { reason: envelope.statusReason, userCancelled };
       addWarning(envelope, "TURN_TIMEOUT", "the turn was cancelled (abort signal or turn timeout)", { userCancelled });
       this.#commitTurnEntry(this.#userEntry({ userMessageId, text, accepted, hostPrefix: hostPrefixClean }), threadId);
-      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cancelada"), threadId);
+      this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, "cancelled"), threadId);
       envelope.language = detectLanguage(text || "");
-      this.#finishTurn({ envelope, startedAt, committed: true });
+      this.#finishTurn({ envelope, startedAt });
       return envelope;
     }
 
@@ -2349,9 +2376,11 @@ export class AgentSession {
       // vea una pregunta "colgada" ni copie el marcador como respuesta.
       const useMarker = rejected || simulatedRejected || (turn.outcome !== "ask_user" && emptyText);
       if (useMarker) {
-        const reason = rejected ? "rechazada"
-          : simulatedRejected ? "simulada"
-          : "vacía";
+        // 1.23.1: motivos en inglés (política #16 — la nota de sistema que el
+        // modelo lee se genera con este motivo).
+        const reason = rejected ? "rejected"
+          : simulatedRejected ? "simulated"
+          : "empty";
         this.#commitTurnEntry(this.#assistantMarkerEntry(envelope, reason), threadId);
       } else {
         this.#commitTurnEntry({
@@ -2366,7 +2395,7 @@ export class AgentSession {
     // Issue #12: idioma best-effort del turno.
     const langSource = turn.outcome === "ask_user" ? (turn.askUser?.text ?? turn.text ?? "") : (turn.text ?? "");
     envelope.language = detectLanguage(langSource || text || "");
-    this.#finishTurn({ envelope, startedAt, committed: true });
+    this.#finishTurn({ envelope, startedAt });
     return envelope;
   }
 
@@ -2509,6 +2538,11 @@ export class AgentSession {
    * Bad messages are kept for audit/export but excluded from prompt context
    * and from compaction summaries.
    *
+   * Threads (1.23.1): messages living in a thread overlay (send({ threadId }))
+   * are markable too — the q flag is set on the thread entry and, if the
+   * message was already compacted into the THREAD's summary, that summary is
+   * redacted with the same surgical/stale mechanics as the base one.
+   *
    * Redaction (1a): if the message was already compacted into a structured
    * summary, the default is SURGICAL — its CRONOLOGÍA line and its CLAVES are
    * removed from the summary and the rest of the context stays intact. The
@@ -2521,33 +2555,86 @@ export class AgentSession {
     const id = assertValidId(messageId, "messageId");
     const quality = Number.isInteger(q) && q >= 0 && q <= 255 ? q : null;
     if (quality === null) throw new AgentKitError("INPUT_INVALID", "q must be an integer in 0..255");
+
+    // 1. Entrada del historial base.
     const entry = this.#history.find((e) => e.messageId === id);
-    if (!entry) {
-      if (this.#summary && quality > 0 && !this.#summary.stale) {
-        if (!staleSummary) {
-          const result = redactSummaryMessage(this.#summary, id);
-          if (result.redacted) {
-            // Si la redacción disolvió todo el contenido (era el único mensaje
-            // resumido), el resumen simplemente deja de existir.
-            this.#summary = result.summary.text?.trim() ? result.summary : null;
-            this.#summaryTruncated = this.#summary ? Boolean(this.#summary.truncated) : false;
-            this.#summaryRedaction = { mode: "surgical", removed: result.removed };
-            this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "surgical", removed: result.removed });
-            return true;
-          }
-          // Resumen estructurado pero sin traza del id: no estaba en él.
-          if (Array.isArray(this.#summary.refs)) return false;
-        }
-        this.#summary = { ...this.#summary, stale: true, redactionRequestedAt: new Date().toISOString() };
-        this.#summaryTruncated = false;
-        this.#summaryRedaction = { mode: "stale" };
-        this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "stale" });
+    if (entry) {
+      if (quality === 0) delete entry.q; else entry.q = quality;
+      if (quality > 0) this.#enforceAuditCap();
+      return true;
+    }
+
+    // 2. Entradas de los overlays de hilo (1.23.1): antes los hilos eran
+    //    invisibles para markMessage — un mensaje de hilo no se podía marcar
+    //    (ni redactar de su resumen) y devolvía false en silencio.
+    for (const [threadId, thread] of this.#threads) {
+      const threadEntry = (thread.entries ?? []).find((e) => e.messageId === id);
+      if (threadEntry) {
+        if (quality === 0) delete threadEntry.q; else threadEntry.q = quality;
+        if (quality > 0) this.#enforceThreadAuditCap(thread, threadId);
         return true;
       }
-      return false;
     }
-    if (quality === 0) delete entry.q; else entry.q = quality;
-    if (quality > 0) this.#enforceAuditCap();
+
+    // 3. El mensaje no está en ninguna entrada: si dejó traza en algún
+    //    resumen (base primero, luego hilos), redactarla.
+    if (this.#redactBaseSummaryForMessage(id, quality, staleSummary)) return true;
+    for (const [threadId, thread] of this.#threads) {
+      if (this.#redactThreadSummaryForMessage(thread, threadId, id, quality, staleSummary)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Redacción de la traza de un mensaje ya compactado en el resumen BASE
+   * (quirúrgica si hay refs, stale si no las hay o se fuerza). Devuelve true
+   * si algo cambió. Extraído de markMessage (1.23.1) para compartir la
+   * mecánica con los resúmenes de hilo.
+   */
+  #redactBaseSummaryForMessage(id, quality, staleSummary) {
+    if (!this.#summary || quality <= 0 || this.#summary.stale) return false;
+    if (!staleSummary) {
+      const result = redactSummaryMessage(this.#summary, id);
+      if (result.redacted) {
+        // Si la redacción disolvió todo el contenido (era el único mensaje
+        // resumido), el resumen simplemente deja de existir.
+        this.#summary = result.summary.text?.trim() ? result.summary : null;
+        this.#summaryTruncated = this.#summary ? Boolean(this.#summary.truncated) : false;
+        this.#summaryRedaction = { mode: "surgical", removed: result.removed };
+        this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "surgical", removed: result.removed });
+        return true;
+      }
+      // Resumen estructurado pero sin traza del id: no estaba en él.
+      if (Array.isArray(this.#summary.refs)) return false;
+    }
+    this.#summary = { ...this.#summary, stale: true, redactionRequestedAt: new Date().toISOString() };
+    this.#summaryTruncated = false;
+    this.#summaryRedaction = { mode: "stale" };
+    this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "stale" });
+    return true;
+  }
+
+  /**
+   * Equivalente de #redactBaseSummaryForMessage para el resumen de un HILO
+   * (1.23.1). La señal viaja en el evento WARNING con `threadId`; también se
+   * marca #summaryRedaction para que el próximo turno avise en el envelope
+   * (misma visibilidad que la redacción de la base).
+   */
+  #redactThreadSummaryForMessage(thread, threadId, id, quality, staleSummary) {
+    if (!thread.summary || quality <= 0 || thread.summary.stale) return false;
+    if (!staleSummary) {
+      const result = redactSummaryMessage(thread.summary, id);
+      if (result.redacted) {
+        thread.summary = result.summary.text?.trim() ? result.summary : null;
+        this.#summaryRedaction = { mode: "surgical", removed: result.removed };
+        this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "surgical", removed: result.removed, threadId });
+        return true;
+      }
+      if (Array.isArray(thread.summary.refs)) return false;
+    }
+    thread.summary = { ...thread.summary, stale: true, redactionRequestedAt: new Date().toISOString() };
+    this.#summaryRedaction = { mode: "stale" };
+    this.#emit(EVENT_TYPES.WARNING, { code: "SUMMARY_REDACTED", mode: "stale", threadId });
     return true;
   }
 
@@ -2612,20 +2699,41 @@ export class AgentSession {
     return this.#effectiveBudget()?.maxTurnToolChars ?? null;
   }
 
-  #enforceAuditCap() {
+  /**
+   * Cota de auditoría (maxAuditMessages) sobre un array de entradas: las más
+   * antiguas con q>0 que exceden la cota se descartan. Extraído (1.23.1) para
+   * compartirlo entre la base y los overlays de hilo.
+   */
+  #auditOverflow(entries) {
     const max = this.#limits.maxAuditMessages;
-    if (!Number.isInteger(max) || max <= 0) return;
+    if (!Number.isInteger(max) || max <= 0) return { kept: entries, excess: 0 };
     const badIndexes = [];
-    for (let i = 0; i < this.#history.length; i += 1) {
-      if ((this.#history[i]?.q ?? 0) > 0) badIndexes.push(i);
+    for (let i = 0; i < entries.length; i += 1) {
+      if ((entries[i]?.q ?? 0) > 0) badIndexes.push(i);
     }
     const excess = badIndexes.length - max;
-    if (excess <= 0) return;
+    if (excess <= 0) return { kept: entries, excess: 0 };
     const toDrop = new Set(badIndexes.slice(0, excess));
-    this.#history = this.#history.filter((_, i) => !toDrop.has(i));
+    return { kept: entries.filter((_, i) => !toDrop.has(i)), excess };
+  }
+
+  #enforceAuditCap() {
+    const { kept, excess } = this.#auditOverflow(this.#history);
+    if (excess <= 0) return;
+    this.#history = kept;
     this.#auditDroppedCount += excess;
     this.#auditTruncatedThisTurn += excess;
     this.#emit(EVENT_TYPES.WARNING, { code: "AUDIT_TRUNCATED", count: excess });
+  }
+
+  /** Cota de auditoría de un hilo (1.23.1/R8): la base la aplicaba, los hilos no. */
+  #enforceThreadAuditCap(thread, threadId) {
+    const { kept, excess } = this.#auditOverflow(thread.entries);
+    if (excess <= 0) return;
+    thread.entries = kept;
+    this.#auditDroppedCount += excess;
+    this.#auditTruncatedThisTurn += excess;
+    this.#emit(EVENT_TYPES.WARNING, { code: "AUDIT_TRUNCATED", count: excess, threadId });
   }
 
   #effectiveLimitsForTurn() {
@@ -2679,7 +2787,7 @@ export class AgentSession {
   // Issue #7/#8/#10: cierra el par pregunta/respuesta sin commitear texto
   // imitable. El texto vacío evita que el modelo lo reproduzca como respuesta
   // (issue #10); `noResponse` permite al builder de contexto cerrar el par.
-  #assistantMarkerEntry(envelope, reason = "desconocida") {
+  #assistantMarkerEntry(envelope, reason = "unknown") {
     return {
       messageId: envelope.messageId,
       role: "assistant",
@@ -2743,6 +2851,9 @@ export class AgentSession {
     });
     thread.entries = result.history;
     thread.summary = result.summary;
+    // 1.23.1/R8: la compactación del hilo conserva las entradas q>0 (auditoría)
+    // sin cota — la misma cota que la base (maxAuditMessages) se aplica aquí.
+    this.#enforceThreadAuditCap(thread, threadId);
     this.#emit(EVENT_TYPES.COMPACTION_FINISHED, {
       reason: `thread:${triggers.join("+")}`,
       threadId,
@@ -2820,8 +2931,9 @@ export class AgentSession {
       // Issue #10: marcador no imitable. Se inyecta como nota de sistema (no
       // como respuesta del asistente) para cerrar el par sin que el modelo lo copie.
       if (entry.role === "assistant" && entry.noResponse) {
-        const reason = entry.noResponse?.reason ?? "desconocida";
-        messages.push({ role: "system", text: `[Sistema: el turno anterior no produjo respuesta (${reason}). No repitas este mensaje.]` });
+        const reason = entry.noResponse?.reason ?? "unknown";
+        // 1.23.1: inglés (política #16 — esta nota la lee el modelo).
+        messages.push({ role: "system", text: `[System: the previous turn produced no response (${reason}). Do not repeat this message.]` });
         lastUserHadAttachment = false;
         continue;
       }
@@ -2947,14 +3059,6 @@ export class AgentSession {
   }
 
   #finishTurn({ envelope, startedAt }) {
-    // Contrato: el runtime no devuelve envelopes que no valide. Si un bug interno
-    // produce uno mal formado, salta aquí y no en el adaptador.
-    try {
-      validateEnvelope(envelope);
-    } catch (error) {
-      throw new AgentKitError("ENVELOPE_INVALID", boundText(error?.message ?? "invalid envelope", 300));
-    }
-
     this.#turnBudget = null; // el presupuesto se recalcula por turno
     this.#emit(EVENT_TYPES.TURN_COMPLETED, {
       scopeId: envelope.scopeId,
@@ -2986,6 +3090,16 @@ export class AgentSession {
     }
     if (this.#summary?.stale && !envelope.warnings.some((w) => w.code === "SUMMARY_STALE_NOT_INJECTED")) {
       addWarning(envelope, "SUMMARY_STALE_NOT_INJECTED", "a derived summary was marked stale after redaction and was not injected into context");
+    }
+
+    // Contrato: el runtime no devuelve envelopes que no valide. Si un bug interno
+    // produce uno mal formado, salta aquí y no en el adaptador. Se valida AL FINAL
+    // (1.23.1): los warnings de resumen se añaden justo antes, y el envelope
+    // devuelto/commiteado debe ser exactamente el validado.
+    try {
+      validateEnvelope(envelope);
+    } catch (error) {
+      throw new AgentKitError("ENVELOPE_INVALID", boundText(error?.message ?? "invalid envelope", 300));
     }
   }
 }

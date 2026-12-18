@@ -2,6 +2,139 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.23.1] — 2026-12-18
+
+Ronda de auditoría completa del núcleo, las tools y el runtime: 6 bugs
+confirmados (reproducidos con test), 8 arreglos de robustez, limpieza de código
+muerto y optimizaciones. Sin cambios de API pública; hay 4 cambios de
+comportamiento visibles para el host (ver «Changed» below).
+
+### Fixed
+- **`envelope.sources` con ids duplicados** (bug 1): `buildTurnSources`
+  numeraba la fuente mínima de una ejecución sin resultados con el contador de
+  EJECUCIONES en vez de el de fuentes emitidas — una ejecución intermedia sin
+  bloque json insertaba un id repetido (p. ej. dos `s2`) y el mapeo `sourceIds`
+  de los bloques json podía asociar la fuente incorrecta. Ahora los ids son
+  `s1..sN` secuenciales y únicos.
+- **Lote paralelo de tools con ids duplicados** (bug 2): dos llamadas a la
+  MISMA tool en una respuesta comparten el id de respaldo del provider
+  (`ollama-<nombre>`); el `Map` de resultados claveado por `callId` hacía que
+  el segundo pisara al primero — el modelo recibía el mismo resultado dos veces
+  y el de la primera llamada se perdía en silencio (reproducido). Doble fix:
+  los resultados del lote se guardan POR POSICIÓN, y el id de respaldo de
+  Ollama incluye el índice (`ollama-<nombre>-<i>`).
+- **Desbalance de ids tool_call/assistant** (bug 3): el mensaje assistant se
+  commiteaba con `call.id` crudo (null con providers que no emiten ids) mientras
+  los mensajes tool llevaban un id generado — el siguiente request llevaba
+  `tool_calls[].id: null` + `tool_call_id` huérfano y el servidor no podía
+  correlacionar el par. Los callId se resuelven una vez, antes del mensaje
+  assistant, y son los mismos en ambos sitios.
+- **`web_search` caía con entidades HTML fuera de rango** (bug 4): un snippet
+  con `&#x110000;` (o similar) lanzaba `RangeError` en `decodeEntities` y
+  tumbaba la búsqueda entera como `TOOL_EXECUTION_ERROR`. Ahora se validan los
+  codepoints (mismo criterio que `web-fetch`).
+- **`fetch_page`: la cache ignoraba el `prompt`** (bug 5): la clave era
+  `url::maxChars`, pero el texto cacheado son pasajes SELECCIONADOS para un
+  prompt (y `answer`, su resumen): una segunda llamada a la misma URL con otro
+  prompt recibía en silencio lo del prompt anterior hasta expirar la TTL. El
+  prompt forma parte de la clave.
+- **`markMessage` era ciego a los hilos** (bug 6): los mensajes de los overlays
+  de hilo (issue #30) no se podían marcar ni redactar — devolvía `false` en
+  silencio. Ahora marca la entrada del hilo y, si el mensaje ya estaba
+  compactado en el resumen del hilo, lo redacta con la misma mecánica
+  quirúrgica/stale que la base (el evento `SUMMARY_REDACTED` lleva `threadId` y
+  el turno siguiente avisa en el envelope).
+
+### Changed (visibles para el host)
+- **R7 — validación de adjuntos antes que efectos secundarios**: el bloque de
+  normalización/gate de adjuntos (que lanza `ATTACHMENTS_OVERFLOW` en modo
+  `reject`) se ejecuta ANTES de la clasificación de intención, la cuota de
+  sesión y el cierre de la pregunta pendiente. Un input inválido ya no consume
+  cuota ni cierra preguntas. Efecto colateral: los warnings de adjuntos pueden
+  aparecer antes que los de clasificación en `envelope.warnings`.
+- **Strings que ve el modelo, en inglés (política #16)**: la nota de citación
+  (`[Quoted message from X]…[/Quoted message]`, antes `[Mensaje citado]`), la
+  nota de marcador `noResponse` (`[System: the previous turn produced no
+  response (…)]`) y los motivos (`quota`, `error`, `cancelled`, `rejected`,
+  `simulated`, `empty`, `unknown`; antes en español). Los hosts que hicieran
+  match de los strings en español deben actualizarse; `noResponse.reason` es
+  ahora inglés.
+- **Detección lazy de capacidades antes del gate de adjuntos y la
+  clasificación**: el primer turno refresca capacidades ANTES de gatear
+  adjuntos (el gate necesita las reales, no las declaradas) y de
+  `modelNeedsRouting` — efecto colateral deseado: el primer turno de un modelo
+  >3B ya puede omitir la pasada de clasificación (antes siempre la hacía por
+  no tener `modelInfo` aún).
+- **`parseSessionState` valida `summary` y `pendingQuestion`** (R4): antes se
+  inyectaban tal cual — un `summary.text` no string llegaba al prompt como
+  `undefined`. Ahora `STATE_INVALID` con mensaje claro (mismo rigor que el
+  historial). Un hilo con resumen malformado se descarta (regla ya documentada).
+
+### Fixed (robustez)
+- **R2 — `#turnBudget` heredado**: solo `#finishTurn` lo reseteaba; un turno que
+  lanzaba a mitad (p. ej. `timeoutMs` inválido) dejaba su budget cacheado para
+  el siguiente. Se resetea también al entrar en `#send`.
+- **R3 — carrera de profundidad en el runtime**: con `hooks.onTurnStart`
+  configurado, el check de `maxDepthPerScope` y el incremento quedaban separados
+  por el await del hook — dos envíos concurrentes podían exceder la
+  profundidad. El incremento es antes del await (con reversión si el hook
+  rechaza).
+- **R5 — `run_command` mataba solo al hijo directo**: con nietos heredando el
+  pipe de stdout, el `close` nunca llegaba y la promesa colgaba más allá del
+  timeout. El child nace en grupo de procesos propio (POSIX) y el timeout/abort
+  mata el grupo (`kill(-pid)`, con fallback al kill directo en Windows).
+- **R6 — `runProgram` con `args: []`**: el `reduce` de una operación vacía
+  lanzaba el TypeError crudo de JS; ahora cada op declara su nº mínimo de
+  argumentos y el error es legible para el modelo.
+- **R8 — cota de auditoría en hilos**: `maxAuditMessages` solo aplicaba a la
+  base; las entradas q>0 de un hilo crecían sin cota. Se aplica también en la
+  compactación por hilo y al marcar entradas de hilo.
+- **`#finishTurn` validaba el envelope ANTES de añadir los warnings de
+  resumen** (R1): el envelope devuelto/commiteado llevaba warnings sin validar.
+  La validación es al final.
+- **`sleep()` del loop** acumulaba listeners de abort en la señal del turno si
+  el timer ganaba; ahora se retiran.
+- **`new AgentSession({ agent: { provider }, state })`** (construcción directa,
+  API declarada en `KIT_CAPABILITIES.stateImportExport`) reventaba con el
+  spread de `agent.tools` undefined; default `[]`.
+
+### Removed (código muerto)
+- `searchIntentInjected` (asignada, nunca leída), `TRUNCATION_MARKER`
+  (constante sin uso), parámetro `committed` de `#finishTurn` (pasado en 3
+  sitios, nunca leído), asignación duplicada de `#activeMessageId`, rama `[`/`]`
+  del parser de la calculator (el tokenizer no emite corchetes), reexport
+  `getJson` de ollama.js (nadie lo importaba desde allí), `AbortController`
+  nunca abortado y parámetro `logger` sin usar en el CLI, doc de la opción
+  `instructionsInDescription` (no implementada) en el bridge MCP.
+- `parseParameterSizeB` estaba DUPLICADA (idéntica) en `capabilities.js` y
+  `model-profile.js`: la implementación vive en `model-profile.js` (antes las
+  dos copias podían divergir); `capabilities.js` la reexporta para no romper
+  importaciones profundas.
+
+### Optimized
+- **`compactHistory`**: el bucle que crece el corte re-estimaba TODA la cola en
+  cada iteración (O(n²) en caracteres); ahora suma de sufijo precomputada
+  (O(n)). Equivalencia exacta (los tests de compactación/presupuesto en verde).
+- **`downscalePng`**: un acumulador reutilizado en vez de un `Float64Array` por
+  píxel de salida (millones de asignaciones en una fuente de 12 MP).
+- **`detectOllamaCapabilities`**: `/api/tags` y `/api/show` van en paralelo
+  (orden de aplicación conservado: la precedencia de fuentes no cambia).
+- **Patrones de permisos**: la regex de cada regla se compila una vez al
+  registrar (antes se reconstruía por cada `decide()`, es decir por cada tool
+  call).
+- **`attachmentsToInternal`**: sin copia intermedia de Buffer cuando los bytes
+  ya lo son (camino normal): hasta 40 MB por adjunto sin `Buffer.from` extra.
+
+### Pruebas
+- 16 nuevas en `tests/bugfix-1.23.1.test.js` (una por bug/arreglo, cada una
+  falla sobre el código previo al fix — incluidos el lote paralelo con ids
+  duplicados, el group-kill real de `run_command` con `/bin/sh` y la carrera de
+  profundidad con `onTurnStart` asíncrono); suite en verde (647).
+- `auditoria/auditoria-nucleo.mjs`: 29/29 en verde.
+- Tests actualizados por la migración de strings al inglés (issue5/6/7/8/10,
+  core.compaction) y por el formato de citación (corpus `quoted.context` de
+  core.v1/core.v2).
+
 ## [1.23.0] — 2026-12-18
 
 Issue #30: hilos nativos — contexto por hilo sobre base de contexto compartida

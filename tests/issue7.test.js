@@ -40,7 +40,7 @@ test("issue7: turno vacío (rounds agotadas, sin texto) no deja la pregunta colg
   assert.equal(historyAfterR1.filter((m) => m.role === "assistant").length, 1);
   const assistant1 = historyAfterR1.find((m) => m.role === "assistant");
   assert.equal(assistant1.text, "");
-  assert.deepEqual(assistant1.noResponse, { reason: "vacía" });
+  assert.deepEqual(assistant1.noResponse, { reason: "empty" });
 
   // Turno 2: el modelo debe ver el cierre como nota de sistema, no un assistant vacío colgado.
   const r2 = await session.send({ messageId: "u2", text: "Busca cual es la última falla de seguridad crítica encontrada en gnu/debian" });
@@ -50,7 +50,7 @@ test("issue7: turno vacío (rounds agotadas, sin texto) no deja la pregunta colg
   const assistantMsgs = lastCall.messages.filter((m) => m.role === "assistant");
   assert.equal(assistantMsgs.some((m) => m.text === ""), false, "no debe haber assistant vacío colgado");
   const systemMsgs = lastCall.messages.filter((m) => m.role === "system");
-  assert.ok(systemMsgs.some((m) => m.text.includes("no produjo respuesta") && m.text.includes("vacía")), "cierre visible como nota de sistema");
+  assert.ok(systemMsgs.some((m) => m.text.includes("produced no response") && m.text.includes("empty")), "cierre visible como nota de sistema");
   assert.equal(assistantMsgs.some((m) => m.text.includes("sin respuesta")), false, "no debe aparecer marcador imitable en rol assistant");
 });
 
@@ -71,13 +71,13 @@ test("issue7: respuesta vacía sin tools también cierra el par con marcador", a
   const history = session.exportState().session.history;
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant"]);
   assert.equal(history[1].text, "");
-  assert.deepEqual(history[1].noResponse, { reason: "vacía" });
+  assert.deepEqual(history[1].noResponse, { reason: "empty" });
 
   await session.send({ messageId: "u2", text: "otra cosa" });
   const lastCall = provider.calls.at(-1);
   const assistantMsgs = lastCall.messages.filter((m) => m.role === "assistant");
   assert.equal(assistantMsgs.some((m) => m.text === ""), false);
-  assert.ok(lastCall.messages.some((m) => m.role === "system" && m.text.includes("vacía")));
+  assert.ok(lastCall.messages.some((m) => m.role === "system" && m.text.includes("empty")));
 });
 
 test("issue7: respuesta de solo espacios también usa marcador (no cuelga)", async () => {
@@ -93,5 +93,5 @@ test("issue7: respuesta de solo espacios también usa marcador (no cuelga)", asy
   assert.ok(r1.warnings.some((w) => w.code === "EMPTY_RESPONSE"));
   const history = session.exportState().session.history;
   assert.equal(history[1].text, "");
-  assert.deepEqual(history[1].noResponse, { reason: "vacía" });
+  assert.deepEqual(history[1].noResponse, { reason: "empty" });
 });

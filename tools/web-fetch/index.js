@@ -269,7 +269,12 @@ export function createFetchPageTool({
       }
       const prompt = typeof args?.prompt === "string" ? args.prompt.trim().slice(0, 500) : "";
       const maxChars = Math.max(500, Math.min(HARD_MAX_CHARS, Number(args?.maxChars) || defaultMaxChars));
-      const cacheKey = `${rawUrl}::${maxChars}`;
+      // 1.23.1 (bug 5): el prompt forma parte de la clave — el texto cacheado
+      // son pasajes SELECCIONADOS para un prompt (y `answer`, su resumen):
+      // sin él, una segunda llamada a la misma URL con otro prompt recibía
+      // en silencio los pasajes/respuesta del prompt anterior hasta expirar
+      // la TTL.
+      const cacheKey = `${rawUrl}::${maxChars}::${prompt}`;
 
       const cached = pageCache.get(cacheKey);
       if (cached) return { ...cached, cached: true, prompt: prompt || null };

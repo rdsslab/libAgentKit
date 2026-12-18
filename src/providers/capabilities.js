@@ -7,7 +7,11 @@
  * repo: a static table lies; the endpoint data exists and is generic.
  */
 
-import { suggestLimits } from "./model-profile.js";
+import { suggestLimits, parseParameterSizeB } from "./model-profile.js";
+
+// 1.23.1: la implementación vive en model-profile.js (antes había dos copias
+// idénticas). Se reexporta aquí para no romper importaciones profundas.
+export { parseParameterSizeB };
 
 export const CAPABILITY_TTL_MS = 60_000;
 
@@ -81,60 +85,48 @@ export async function detectOllamaCapabilities({ baseUrl, model, fetchImpl = fet
   const detected = { vision: "unknown", toolCalling: "unknown", contextWindow: null };
   const modelInfo = { parameterSize: null, parameterSizeB: null, family: null, contextLength: null };
   const base = String(baseUrl).replace(/\/+$/, "");
-  try {
-    const response = await fetchImpl(`${base}/api/tags`, {
-      method: "GET",
-      signal: withTimeout(signal, timeoutMs),
-    });
-    if (response.ok) {
-      const body = await response.json();
-      const entry = (body?.models ?? []).find((m) => m.name === model || m.name === `${model}:latest` || m.model === model);
-      if (entry && Array.isArray(entry.capabilities)) {
-        detected.vision = entry.capabilities.includes("vision") ? "supported" : "unsupported";
-        detected.toolCalling = entry.capabilities.includes("tools") ? "supported" : "unsupported";
-      }
-      if (entry?.details?.parameter_size) modelInfo.parameterSize = String(entry.details.parameter_size);
-      if (entry?.details?.family) modelInfo.family = String(entry.details.family);
+  // 1.23.1 (opt): las dos sondas son independientes → van en paralelo. El
+  // orden de APLICACIÓN se conserva (tags primero, show rellena huecos) para
+  // que la precedencia de fuentes sea idéntica a la versión secuencial.
+  const fetchJson = async (url, init) => {
+    try {
+      const response = await fetchImpl(url, init);
+      return response.ok ? await response.json() : null;
+    } catch {
+      // endpoint unavailable → unknown (never assumed)
+      return null;
     }
-  } catch {
-    // endpoint unavailable → unknown (never assumed)
-  }
-  try {
-    const show = await fetchImpl(`${base}/api/show`, {
+  };
+  const [tagsBody, showInfo] = await Promise.all([
+    fetchJson(`${base}/api/tags`, { method: "GET", signal: withTimeout(signal, timeoutMs) }),
+    fetchJson(`${base}/api/show`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model }),
       signal: withTimeout(signal, timeoutMs),
-    });
-    if (show.ok) {
-      const info = await show.json();
-      const contextLength = Object.entries(info?.model_info ?? {}).find(([key]) => key.endsWith(".context_length"));
-      if (contextLength) {
-        detected.contextWindow = contextLength[1];
-        modelInfo.contextLength = contextLength[1];
-      }
-      // /api/show may also expose details in some Ollama versions
-      if (!modelInfo.parameterSize && info?.details?.parameter_size) modelInfo.parameterSize = String(info.details.parameter_size);
-      if (!modelInfo.family && info?.details?.family) modelInfo.family = String(info.details.family);
+    }),
+  ]);
+  if (tagsBody) {
+    const entry = (tagsBody?.models ?? []).find((m) => m.name === model || m.name === `${model}:latest` || m.model === model);
+    if (entry && Array.isArray(entry.capabilities)) {
+      detected.vision = entry.capabilities.includes("vision") ? "supported" : "unsupported";
+      detected.toolCalling = entry.capabilities.includes("tools") ? "supported" : "unsupported";
     }
-  } catch {
-    // context window / metadata stays unknown
+    if (entry?.details?.parameter_size) modelInfo.parameterSize = String(entry.details.parameter_size);
+    if (entry?.details?.family) modelInfo.family = String(entry.details.family);
+  }
+  if (showInfo) {
+    const contextLength = Object.entries(showInfo?.model_info ?? {}).find(([key]) => key.endsWith(".context_length"));
+    if (contextLength) {
+      detected.contextWindow = contextLength[1];
+      modelInfo.contextLength = contextLength[1];
+    }
+    // /api/show may also expose details in some Ollama versions
+    if (!modelInfo.parameterSize && showInfo?.details?.parameter_size) modelInfo.parameterSize = String(showInfo.details.parameter_size);
+    if (!modelInfo.family && showInfo?.details?.family) modelInfo.family = String(showInfo.details.family);
   }
   modelInfo.parameterSizeB = parseParameterSizeB(modelInfo.parameterSize);
   return { detected, detectedAt: new Date().toISOString(), modelInfo };
-}
-
-/** Parse "0.8B", "4B", "7.1B", "360M" into billions (number) or null. */
-export function parseParameterSizeB(value) {
-  if (typeof value !== "string") return null;
-  const m = value.trim().toUpperCase().match(/^([0-9]+(?:\.[0-9]+)?)\s*([BMK])$/);
-  if (!m) return null;
-  const n = Number(m[1]);
-  if (!Number.isFinite(n)) return null;
-  if (m[2] === "B") return n;
-  if (m[2] === "M") return n / 1000;
-  if (m[2] === "K") return n / 1_000_000;
-  return null;
 }
 
 function withTimeout(signal, timeoutMs) {

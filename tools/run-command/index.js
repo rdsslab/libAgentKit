@@ -155,7 +155,20 @@ function runProcess({ path: binary, args, timeoutMs, maxOutputBytes, env, cwd, s
       env,
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
+      // 1.23.1 (R5): grupo de procesos propio (POSIX) para poder matar también
+      // a los nietos: SIGKILL solo al hijo directo dejaba vivos a los procesos
+      // que heredaran el pipe de stdout — el evento `close` nunca llegaba y la
+      // promesa colgaba más allá del timeout.
+      detached: process.platform !== "win32",
     });
+    // Mata al proceso (y a su grupo en POSIX): el grupo incluye a los nietos.
+    // Si el group-kill falla (Windows, pid ya muerto), cae al kill directo.
+    const killChild = () => {
+      try {
+        if (process.platform !== "win32" && child.pid != null) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch { /* ya no existe */ }
+    };
     let stdout = Buffer.alloc(0);
     let stderr = Buffer.alloc(0);
     let truncated = false;
@@ -176,9 +189,9 @@ function runProcess({ path: binary, args, timeoutMs, maxOutputBytes, env, cwd, s
     child.stderr.on("data", (chunk) => { stderr = cap(stderr, chunk); });
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      killChild();
     }, timeoutMs);
-    const onAbort = () => child.kill("SIGKILL");
+    const onAbort = () => killChild();
     signal?.addEventListener("abort", onAbort, { once: true });
     child.on("error", (error) => {
       clearTimeout(timer);

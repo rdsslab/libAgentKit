@@ -138,7 +138,17 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       }
     }
     const text = response.text ?? "";
-    const toolCalls = response.toolCalls ?? [];
+    // 1.23.1 (bug 3): los callId se RESUELVEN aquí — una vez — y son los que
+    // viajan tanto en el mensaje assistant (tool_calls[].id) como en los
+    // mensajes tool (toolCallId). Antes el assistant guardaba `call.id` crudo
+    // (podía ser null/ausente con providers que no emiten ids) mientras la
+    // fase A generaba un id distinto para los mensajes tool: el siguiente
+    // request llevaba tool_calls[].id null + tool_call_id generado y el
+    // servidor no podía correlacionar el par.
+    const toolCalls = (response.toolCalls ?? []).map((call) => ({
+      ...call,
+      id: typeof call.id === "string" && call.id.length > 0 ? call.id : generateId("call"),
+    }));
 
     if (toolCalls.length === 0) {
       if (enforceRequired && !nudgedSpecs.has(enforceSpec.name)) {
@@ -168,9 +178,11 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     });
 
     // ---- Phase A: resolve every call (cheap, sequential, deterministic) ----
+    // Los callId ya están resueltos (arriba): el mensaje assistant y estos
+    // mensajes tool comparten exactamente el mismo id.
     const entries = [];
     for (const call of toolCalls) {
-      const callId = typeof call.id === "string" && call.id.length > 0 ? call.id : generateId("call");
+      const callId = call.id;
       emit(EVENT_TYPES.TOOL_REQUESTED, { callId, tool: call.name, round: rounds });
       // Session-level tool-call quota: refuse the extra call without executing it.
       if (limits.maxToolCallsPerSession != null && sessionToolCalls.value + 1 > limits.maxToolCallsPerSession) {
@@ -220,7 +232,15 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
     // ---- Phase B: execute — parallel when the whole batch is readOnly ----
     const executable = entries.filter((entry) => entry.kind === "execute");
     const parallel = executable.length > 1 && executable.every((entry) => entry.tool.annotations?.readOnly === true);
-    const outcomes = new Map(); // callId → { ok, format, ... } | { ok:false, error }
+    // 1.23.1 (bug 2): los resultados del lote se guardan POR POSICIÓN, no
+    // claveados por callId: un provider puede devolver ids duplicados (p. ej.
+    // el fallback `ollama-<nombre>` ante dos llamadas a la misma tool) y un
+    // Map por callId hacía que el segundo resultado pisara al primero — el
+    // modelo recibía el mismo resultado dos veces y el de la primera llamada
+    // se perdía en silencio.
+    const outcomes = parallel ? new Array(executable.length) : null;
+    const entryPosition = new Map();
+    if (parallel) executable.forEach((entry, index) => entryPosition.set(entry, index));
 
     if (parallel) {
       emit(EVENT_TYPES.TOOL_BATCH_PARALLEL, { count: executable.length });
@@ -233,17 +253,17 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       settled.forEach((result, index) => {
         const entry = executable[index];
         if (result.status === "fulfilled") {
-          outcomes.set(entry.callId, result.value);
+          outcomes[index] = result.value;
         } else {
           const caught = result.reason;
-          outcomes.set(entry.callId, {
+          outcomes[index] = {
             ok: false,
             error: caught instanceof AgentKitError
               ? caught
               : new AgentKitError("TOOL_EXECUTION_ERROR", `${entry.tool.name}: ${boundText(caught?.message ?? "handler failure", 300)}`),
             durationMs: 0,
             resultBytes: 0,
-          });
+          };
         }
       });
     }
@@ -257,7 +277,7 @@ export async function runToolLoop({ provider, messages, registry, limits, signal
       }
       let execution;
       if (parallel) {
-        execution = outcomes.get(entry.callId);
+        execution = outcomes[entryPosition.get(entry)];
       } else {
         emit(EVENT_TYPES.TOOL_STARTED, { callId: entry.callId, tool: entry.tool.name, round: rounds });
         try {
@@ -413,10 +433,18 @@ async function chatWithRetry({ provider, messages, registry, limits, signal, emi
 
 function sleep(ms, signal) {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => {
+    let onAbort = null;
+    const timer = setTimeout(() => {
+      // 1.23.1: el listener de abort se retira también cuando gana el timer
+      // (antes solo se limpiaba el timer: la señal del turno acumulaba
+      // listeners hasta su AbortController).
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    onAbort = () => {
       clearTimeout(timer);
       resolve();
-    }, { once: true });
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }

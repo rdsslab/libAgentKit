@@ -137,7 +137,7 @@ function numArg(value) {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function printEnvelope(envelope, artifactsDir, logger) {
+function printEnvelope(envelope, artifactsDir) {
   console.log(`\n── status: ${envelope.status} · ${envelope.messageId} · ${(envelope.usage && `${envelope.usage.inputTokens}+${envelope.usage.outputTokens} tok`) || "sin usage"}`);
   for (const block of envelope.content) {
     if (block.type === "text") console.log(`\n${block.text}\n`);
@@ -185,14 +185,13 @@ function defaultLogPath(provider, model) {
 }
 
 async function runTurn(session, { text, turn, logger, artifactsDir }) {
-  const controller = new AbortController();
   const started = Date.now();
   logger.event({ type: "turn.input", turn, messageId: `${turn}`, text });
-  const envelope = await session.send({ messageId: `cli-u${turn}`, text, signal: controller.signal });
+  const envelope = await session.send({ messageId: `cli-u${turn}`, text });
   const durationMs = Date.now() - started;
   logger.event({ type: "turn.end", turn, durationMs, envelope });
   printToolUsage(envelope);
-  printEnvelope(envelope, artifactsDir, logger);
+  printEnvelope(envelope, artifactsDir);
   return { envelope, durationMs };
 }
 

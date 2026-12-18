@@ -483,20 +483,31 @@ export function createRuntime({
         });
       }
 
-      // onTurnStart puede rechazar el turno antes de encolarlo (rate limit por
-      // actor). Se llama exactamente una vez por mensaje y solo aquí.
-      if (typeof hooks.onTurnStart === "function") {
-        const decision = await Promise.resolve()
-          .then(() => hooks.onTurnStart({ scopeId, actorId: input.actorId ?? null, messageId, queueDepth: entry.depth }))
-          .catch(() => undefined);
-        if (decision === false) {
-          throw new AgentKitError("RATE_LIMITED", `turn rejected by onTurnStart for scope "${scopeId}"`, {
-            details: { scopeId },
-          });
+      // 1.23.1 (R3): el contador se incrementa ANTES del await de onTurnStart.
+      // Antes el check de profundidad y el incremento estaban separados por el
+      // await del hook: dos envíos concurrentes pasaban ambos el check (depth
+      // aún sin incrementar) y excedían maxDepthPerScope. Si el hook rechaza
+      // (o lanza), el incremento se revierte.
+      const queueDepth = entry.depth;
+      entry.depth += 1;
+      try {
+        // onTurnStart puede rechazar el turno antes de encolarlo (rate limit por
+        // actor). Se llama exactamente una vez por mensaje y solo aquí.
+        if (typeof hooks.onTurnStart === "function") {
+          const decision = await Promise.resolve()
+            .then(() => hooks.onTurnStart({ scopeId, actorId: input.actorId ?? null, messageId, queueDepth }))
+            .catch(() => undefined);
+          if (decision === false) {
+            throw new AgentKitError("RATE_LIMITED", `turn rejected by onTurnStart for scope "${scopeId}"`, {
+              details: { scopeId },
+            });
+          }
         }
+      } catch (error) {
+        entry.depth = Math.max(0, entry.depth - 1);
+        throw error;
       }
 
-      entry.depth += 1;
       const queued = entry.depth > 1;
       if (queued) emit(EVENT_TYPES.SESSION_QUEUED, { scopeId, messageId, queueDepth: entry.depth - 1 });
       const job = entry.tail.then(

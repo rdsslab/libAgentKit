@@ -279,7 +279,7 @@ test("session 1e: confirm que rechaza no commitea la respuesta del asistente", a
   const state = session.exportState().session;
   assert.equal(state.history.at(-1).role, "assistant"); // se cierra con marcador, no con la respuesta rechazada (issue #8)
   assert.equal(state.history.at(-1).text, "");
-  assert.deepEqual(state.history.at(-1).noResponse, { reason: "rechazada" });
+  assert.deepEqual(state.history.at(-1).noResponse, { reason: "rejected" });
   assert.ok(!state.history.some((e) => /falsa\.example/.test(e.text ?? "")));
 
   // El reintento no ve la respuesta rechazada en el contexto.
@@ -312,7 +312,7 @@ test("session 1e: confirm que lanza se trata como rechazo explícito, no como fa
   const history = session.exportState().session.history;
   assert.equal(history.at(-1).role, "assistant");
   assert.equal(history.at(-1).text, "");
-  assert.deepEqual(history.at(-1).noResponse, { reason: "rechazada" });
+  assert.deepEqual(history.at(-1).noResponse, { reason: "rejected" });
   assert.ok(!history.some((e) => e.role === "assistant" && e.text === "algo"), "la respuesta rechazada no se commitea");
 });
 

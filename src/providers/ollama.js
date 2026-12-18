@@ -307,10 +307,14 @@ export function createOllamaProvider({
           continue;
         }
         const message = data?.message ?? {};
+        // 1.23.1 (bug 2): el id de respaldo incluye el ÍNDICE — dos llamadas a
+        // la MISMA tool en una respuesta compartían `ollama-<nombre>` y el
+        // lote paralelo (claveado por callId) hacía que la segunda pisara a la
+        // primera: el modelo recibía el mismo resultado dos veces.
         const toolCalls = (message.tool_calls ?? [])
           .map(normalizeProviderToolCall)
           .filter(Boolean)
-          .map((call) => ({ ...call, id: call.id ?? `ollama-${call.name}` }));
+          .map((call, index) => ({ ...call, id: call.id ?? `ollama-${call.name}-${index}` }));
         return {
           text: typeof message.content === "string" ? message.content : "",
           toolCalls,
@@ -346,5 +350,3 @@ function toWireMessage(message) {
 function toWireTool(spec) {
   return { type: "function", function: { name: spec.name, description: spec.description, parameters: spec.parameters } };
 }
-
-export { getJson };

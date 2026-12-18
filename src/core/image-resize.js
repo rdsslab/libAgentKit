@@ -273,6 +273,10 @@ export function downscalePng(bytes, maxEdge) {
   const out = new Uint8Array(outW * outH * channels);
   const xRatio = width / outW;
   const yRatio = height / outH;
+  // 1.23.1 (opt): un único acumulador reutilizado (zerofill por píxel) — antes
+  // se asignaba un Float64Array POR PÍSEL de salida: millones de asignaciones
+  // en una fuente de 12 MP, todo presión de GC en una CPU como la de referencia.
+  const acc = new Float64Array(channels);
   for (let oy = 0; oy < outH; oy += 1) {
     const sy0 = oy * yRatio;
     const sy1 = sy0 + yRatio;
@@ -283,7 +287,7 @@ export function downscalePng(bytes, maxEdge) {
       const sx1 = sx0 + xRatio;
       const ix0 = Math.floor(sx0);
       const ix1 = Math.min(width, Math.ceil(sx1));
-      const acc = new Float64Array(channels);
+      acc.fill(0);
       let total = 0;
       for (let sy = iy0; sy < iy1; sy += 1) {
         const wy = Math.min(sy1, sy + 1) - Math.max(sy0, sy);

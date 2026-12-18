@@ -159,7 +159,7 @@ export function parse(tokens) {
       const t = peek().t;
       if (t === "*" || t === "/" || t === "%") {
         pos += 1; node = ["bin", t, node, parsePower()];
-      } else if (t === "num" || t === "id" || t === "(" || t === "[") {
+      } else if (t === "num" || t === "id" || t === "(") {
         node = ["bin", "*", node, parsePower()]; // implicit product: 2x, 3(4+1)
       } else break;
     }
@@ -192,11 +192,11 @@ export function parse(tokens) {
       if (token.v !== "x") throw new Error("variable not allowed");
       pos += 1; return ["var"];
     }
-    if (token.t === "(" || token.t === "[") {
-      const close = token.t === "(" ? ")" : "]";
+    if (token.t === "(") {
+      // 1.23.1: el tokenizer solo emite "(" — las ramas "["/"]" eran código muerto.
       pos += 1;
       const node = parseExpr();
-      if (!peek() || peek().t !== close) throw new Error("unclosed parenthesis");
+      if (!peek() || peek().t !== ")") throw new Error("unclosed parenthesis");
       pos += 1;
       return node;
     }
@@ -329,6 +329,14 @@ export function runProgram(program) {
       if (!/^[a-z][a-z0-9_]{0,20}$/.test(name) || values.length !== 1) throw new Error("invalid constant");
       scope[name] = values[0];
       continue;
+    }
+    // 1.23.1 (R6): nº mínimo de argumentos por operación — sin esto, un op
+    // con args vacío lanzaba el TypeError crudo de `reduce` ("Reduce of empty
+    // array with no initial value") en vez de un mensaje legible.
+    const MIN_ARGS = { add: 1, sub: 1, mul: 1, div: 1, pow: 2, sqrt: 1, abs: 1, neg: 1, mod: 2, result: 1 };
+    const minArgs = MIN_ARGS[op] ?? 1;
+    if (values.length < minArgs) {
+      throw new Error(`${op} requires at least ${minArgs} argument(s) (got ${values.length})`);
     }
     let v;
     switch (op) {

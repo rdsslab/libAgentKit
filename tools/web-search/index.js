@@ -89,8 +89,17 @@ function decodeEntities(text) {
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&nbsp;/g, " ")
     // Numeric entities (common in accents/symbols); unknown named entities stay as-is.
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => String.fromCodePoint(parseInt(code, 16)));
+    // 1.23.1 (bug 4): el codepoint se valida ANTES de fromCodePoint — un
+    // snippet con una entidad fuera de rango (&#x110000;, &#99999999;) lanzaba
+    // RangeError y tumbaba la búsqueda entera. Mismo criterio que web-fetch.
+    .replace(/&#(\d+);/g, (_, code) => {
+      const cp = Number(code);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => {
+      const cp = parseInt(code, 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+    });
 }
 
 function stripTags(html) {

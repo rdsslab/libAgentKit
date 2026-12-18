@@ -31,7 +31,7 @@ test("issue8: provider_error cierra el par con marcador (no cuelga la pregunta)"
   assert.equal(assistants.some((m) => m.text === ""), false);
   assert.equal(assistants.some((m) => m.text.includes("sin respuesta")), false);
   const systems = lastCall.messages.filter((m) => m.role === "system");
-  assert.ok(systems.some((m) => m.text.includes("no produjo respuesta") && m.text.includes("error")));
+  assert.ok(systems.some((m) => m.text.includes("produced no response") && m.text.includes("error")));
 });
 
 test("issue8: cancelled cierra el par con marcador", async () => {
@@ -45,7 +45,7 @@ test("issue8: cancelled cierra el par con marcador", async () => {
   const history = session.exportState().session.history;
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant"]);
   assert.equal(history[1].text, "");
-  assert.deepEqual(history[1].noResponse, { reason: "cancelada" });
+  assert.deepEqual(history[1].noResponse, { reason: "cancelled" });
   assert.equal(history[1].status, "cancelled");
 });
 
@@ -63,5 +63,5 @@ test("issue8: session limit cierra el par con marcador", async () => {
   // u1 + assistant real + u2 + assistant marcador
   assert.deepEqual(history.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
   assert.equal(history[3].text, "");
-  assert.deepEqual(history[3].noResponse, { reason: "cuota" });
+  assert.deepEqual(history[3].noResponse, { reason: "quota" });
 });

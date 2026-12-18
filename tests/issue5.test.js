@@ -44,7 +44,7 @@ test("issue5 K1: confirm que rechaza expone envelope.rejected y rejectReason", a
   const history = session.exportState().session.history;
   assert.equal(history.at(-1).role, "assistant", "se cierra el par con marcador (issue #8)");
   assert.equal(history.at(-1).text, "");
-  assert.deepEqual(history.at(-1).noResponse, { reason: "rechazada" });
+  assert.deepEqual(history.at(-1).noResponse, { reason: "rejected" });
   assert.equal(history.some((m) => m.text === "respuesta"), false, "la respuesta rechazada no se commitea");
 });
 
