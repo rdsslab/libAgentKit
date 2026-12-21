@@ -21,6 +21,22 @@ usan el guion. `demo-10` no necesita modelo. `demo-11` necesita red para DeepWik
 (y OpenFusionAPI en `:3000` para el local); `MCP_DEMO_WITH_MODEL=1` añade el turno
 completo del agente (requiere Ollama).
 
+### Demo E2E contra Ollama (recomendado para probar los formularios v2)
+
+```bash
+ollama serve
+ollama pull qwen2.5:3b-instruct          # modelo verificado; lo instala el humano
+node demo/demo-13-formularios-ollama.mjs
+DEMO_FORM_INVALID=1 node demo/demo-13-formularios-ollama.mjs   # + re-emisión
+```
+
+Sin proveedor de guion: comprueba que Ollama responde, el modelo llama a una
+tool del host, la tool emite el bloque v2 con `ctx.askUser({ questions })`, el
+host reanuda con `send({ answers })` y el modelo devuelve la cotización.
+`AGENTKIT_MODEL` y `OLLAMA_URL` permiten cambiar modelo y puerto. Con
+`AGENTKIT_E2E_OLLAMA=1 npm test` se ejecuta además el smoke test E2E (se omite
+por defecto porque necesita modelo y CPU).
+
 ## Requisitos
 
 - **Node ≥ 20.11** (lo que declara `engines`; no hace falta 22).
@@ -55,6 +71,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-10-batteries.mjs` | **Fábrica de tools/runtime**: `createBatteriesTools`/`createBatteriesAgent`/`createBatteriesRuntime` registran las tools estándar; las que requieren config (run_command, speak, transcribe_audio) quedan desactivadas si no se parametrizan. Sin dependencias. |
 | `demo-11-mcp.mjs` | **Servidores MCP**: descubre y llama tools de un servidor MCP remoto (DeepWiki, Streamable HTTP) y local (gateway MCP de OpenFusionAPI en `:3000`). `MCP_DEMO_WITH_MODEL=1` añade un turno completo del agente; `MCP_DEMO_MAXTOOLS=5` acota el menú del modelo. |
 | `demo-12-formularios.mjs` | **Formularios v2** (issue #31): bloque `question` auto-descriptivo (`formVersion: 2`, `fields[]` con ids), respuesta con `send({ answers })` y re-emisión acotada ante datos inválidos (`FORM_FIELD_INVALID`, nuevo `questionId`, sin commit). Sin dependencias. |
+| `demo-13-formularios-ollama.mjs` | **El mismo flujo E2E contra Ollama real**: tool del host con `ctx.askUser({ questions })`, reanudación con `answers`, respuesta final del modelo y ruta de re-emisión opcional (`DEMO_FORM_INVALID=1`). Requiere `ollama serve` + modelo; verificado con `qwen2.5:3b-instruct`. |
 
 ## Las cuatro ideas que hay que llevarse
 
@@ -78,7 +95,8 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
    envelope. Cualquier tool puede preguntar con `ctx.askUser({ text, options })`
    o, desde 1.24.0, con `ctx.askUser({ questions })` para un formulario v2
    (`askUserForm: true` en el `ask_user` integrado). La respuesta estructurada
-   va en `send({ answers })` con los ids de `fields[]`/`options[]` (ver `demo-12`).
+   va en `send({ answers })` con los ids de `fields[]`/`options[]` (ver `demo-12`
+   sin modelo y `demo-13` contra Ollama real).
 
 > Consejo: en un host modesto usa `qwen3.5:0.8b` para iterar rápido y no cargues
 > dos modelos a la vez en Ollama (`ollama stop <modelo>` antes de cambiar).

@@ -2,6 +2,34 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.24.2] — 2026-12-21
+
+Demo **end-to-end** de formularios v2 contra Ollama real. Sin cambios de API ni
+de comportamiento del kit.
+
+### Added
+- **`demo/demo-13-formularios-ollama.mjs`**: mismo flujo de `demo-12` pero con
+  modelo real (sin proveedor de guion). Comprueba `GET /api/tags`, avisa si
+  falta Ollama o el modelo, y ejecuta: cotización → tool del host con
+  `ctx.askUser({ questions })` → bloque v2 → `send({ answers })` → respuesta
+  final del modelo con la tool ejecutada. `DEMO_FORM_INVALID=1` añade la
+  re-emisión por `FORM_FIELD_INVALID` (nuevo `questionId`, sin commit). El
+  formulario lo define el host (determinista); el modelo solo decide cuándo
+  preguntar. Verificado en esta máquina con `qwen2.5:3b-instruct`
+  (~26 s por ciclo, 0 warnings).
+- **`tests/demo-formularios-ollama.e2e.test.js`**: smoke test del demo E2E,
+  omitido por defecto; se activa con `AGENTKIT_E2E_OLLAMA=1` (acepta
+  `AGENTKIT_MODEL`/`OLLAMA_URL`). Verificado en verde con el modelo citado.
+
+### Changed
+- **`demo/README.md`**: sección «Demo E2E contra Ollama» con prerrequisitos
+  (`ollama serve` + `ollama pull`), comandos y explicación del diseño; tabla y
+  nota final actualizadas con `demo-13`.
+
+### Pruebas
+- Suite por defecto en verde (671 tests, 1 E2E omitido). E2E con Ollama real:
+  1 test en verde (ciclo completo + ruta de re-emisión).
+
 ## [1.24.1] — 2026-12-21
 
 Cierre documental de los formularios estructurados (issue #31): ejemplo de uso
