@@ -2,6 +2,31 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.24.1] — 2026-12-21
+
+Cierre documental de los formularios estructurados (issue #31): ejemplo de uso
+y smoke test. Sin cambios de API ni de comportamiento.
+
+### Added
+- **`demo/demo-12-formularios.mjs`**: ciclo completo de la forma v2 sin
+  dependencias (proveedor de guion; `OLLAMA_URL`/`AGENTKIT_MODEL` permiten
+  correrlo contra un modelo real). Muestra el bloque auto-descriptivo
+  (`formVersion: 2`, `fields[]` con ids por campo), la reanudación con
+  `send({ answers })` —ids de opción `o1…oM` **por campo**—, lo que ve el modelo
+  (`[Form answers]` con labels) y la re-emisión acotada ante datos inválidos
+  (nuevo `questionId`, `FORM_FIELD_INVALID`, sin commit).
+- **`tests/demo-formularios.test.js`**: smoke test que ejecuta el demo sin
+  Ollama y comprueba las cuatro etapas del flujo, para que el ejemplo no se
+  desyncione del contrato.
+
+### Changed
+- **`demo/README.md`**: `demo-12` añadido a la lista de demos sin dependencias
+  y a la tabla; el punto sobre `needs_input` explica ahora la forma v2
+  (`ctx.askUser({ questions })` / `askUserForm: true`) y `send({ answers })`.
+
+### Pruebas
+- Suite en verde (670 tests). Eval offline `core.v2`: 20 pass · 0 fail · 11 skipped.
+
 ## [1.24.0] — 2026-12-18
 
 Issue #31: **formularios estructurados al usuario**. El bloque `question` gana

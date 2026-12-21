@@ -12,12 +12,14 @@ node demo/demo-08-ask-user.mjs       # preguntar al usuario a mitad de turno
 node demo/demo-09-compaction.mjs     # aviso de inicio/fin de compactación
 node demo/demo-10-batteries.mjs      # fábrica de tools "baterías incluidas"
 node demo/demo-11-mcp.mjs            # tools MCP remotas (DeepWiki) y locales (OpenFusionAPI)
+node demo/demo-12-formularios.mjs    # formularios estructurados v2 (answers + re-emisión)
 ```
 
-`demo-07` y `demo-09` también aceptan `OLLAMA_URL`/`AGENTKIT_MODEL` para correr
-contra un modelo real; sin esas variables usan el guion. `demo-10` no necesita modelo.
-`demo-11` necesita red para DeepWiki (y OpenFusionAPI en `:3000` para el local);
-`MCP_DEMO_WITH_MODEL=1` añade el turno completo del agente (requiere Ollama).
+`demo-07`, `demo-08`, `demo-09` y `demo-12` también aceptan
+`OLLAMA_URL`/`AGENTKIT_MODEL` para correr contra un modelo real; sin esas variables
+usan el guion. `demo-10` no necesita modelo. `demo-11` necesita red para DeepWiki
+(y OpenFusionAPI en `:3000` para el local); `MCP_DEMO_WITH_MODEL=1` añade el turno
+completo del agente (requiere Ollama).
 
 ## Requisitos
 
@@ -52,6 +54,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-09-compaction.mjs` | **Compactación avisada**: `compaction.started`/`compaction.finished` llegan al host con `scopeId`+`messageId` y con `before`/`after`/`dropped`/`summaryChars`, para abrir y cerrar el "resumiendo…" en el chat correcto. Incluye la compactación manual (sin `messageId`). Sin dependencias. |
 | `demo-10-batteries.mjs` | **Fábrica de tools/runtime**: `createBatteriesTools`/`createBatteriesAgent`/`createBatteriesRuntime` registran las tools estándar; las que requieren config (run_command, speak, transcribe_audio) quedan desactivadas si no se parametrizan. Sin dependencias. |
 | `demo-11-mcp.mjs` | **Servidores MCP**: descubre y llama tools de un servidor MCP remoto (DeepWiki, Streamable HTTP) y local (gateway MCP de OpenFusionAPI en `:3000`). `MCP_DEMO_WITH_MODEL=1` añade un turno completo del agente; `MCP_DEMO_MAXTOOLS=5` acota el menú del modelo. |
+| `demo-12-formularios.mjs` | **Formularios v2** (issue #31): bloque `question` auto-descriptivo (`formVersion: 2`, `fields[]` con ids), respuesta con `send({ answers })` y re-emisión acotada ante datos inválidos (`FORM_FIELD_INVALID`, nuevo `questionId`, sin commit). Sin dependencias. |
 
 ## Las cuatro ideas que hay que llevarse
 
@@ -72,7 +75,10 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
    `provider-switch`. La manual no trae `messageId` porque no hay turno.
 5. **`needs_input` no es un error.** Es un turno en pausa esperando al usuario;
    se reanuda respondiendo al `questionId` del bloque o al `messageId` del
-   envelope. Cualquier tool puede preguntar con `ctx.askUser({ text, options })`.
+   envelope. Cualquier tool puede preguntar con `ctx.askUser({ text, options })`
+   o, desde 1.24.0, con `ctx.askUser({ questions })` para un formulario v2
+   (`askUserForm: true` en el `ask_user` integrado). La respuesta estructurada
+   va en `send({ answers })` con los ids de `fields[]`/`options[]` (ver `demo-12`).
 
 > Consejo: en un host modesto usa `qwen3.5:0.8b` para iterar rápido y no cargues
 > dos modelos a la vez en Ollama (`ollama stop <modelo>` antes de cambiar).
