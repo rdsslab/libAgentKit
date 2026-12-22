@@ -35,13 +35,18 @@ import { createOllamaProvider } from "../providers/ollama.js";
 import { createOpenAICompatibleProvider } from "../providers/openai-compat.js";
 import { createHash } from "node:crypto";
 
-export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, askUserForm = false, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentBackend = undefined, intentRouting = "auto" } = {}) {
+export function createAgent({ provider, tools = [], limits = {}, system = null, clarification = true, askUserForm = false, currentDate = true, onEvent = null, onPermissionAsk = null, permissions = null, summarizer = null, context = null, attachmentImageResizer = null, intentProvider = null, intentBackend = undefined, intentRouting = "auto" } = {}) {
   assertProvider(provider);
   if (!["auto", "on", "off"].includes(intentRouting)) {
     throw new TypeError('intentRouting must be "auto", "on" or "off"');
   }
   if (typeof askUserForm !== "boolean") {
     throw new TypeError('askUserForm must be a boolean');
+  }
+  // Issue #33: la fecha actual va en el prompt base (default encendida); false
+  // la desactiva y un string fija una fecha literal.
+  if (typeof currentDate !== "boolean" && typeof currentDate !== "string") {
+    throw new TypeError("currentDate must be a boolean or a string");
   }
   // Issue #23 (router): el provider clasificador admite instancia O config
   // ({ provider: "ollama", model, ... }) — se resuelve una vez, aquí. Las
@@ -81,7 +86,7 @@ export function createAgent({ provider, tools = [], limits = {}, system = null, 
       // createSession({ system }) sigue ganando; el estado importado gana a
       // todos (lo aplica el constructor).
       const withDefault = system != null && !("system" in options) ? { ...options, system } : options;
-      return new AgentSession({ agent: { provider, tools, limits, clarification, askUserForm, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentBackend: resolvedIntentBackend, intentRouting }, ...withDefault });
+      return new AgentSession({ agent: { provider, tools, limits, clarification, askUserForm, currentDate, onEvent, onPermissionAsk, permissions, summarizer, context, attachmentImageResizer, intentProvider: resolvedIntentProvider, intentBackend: resolvedIntentBackend, intentRouting }, ...withDefault });
     },
   };
 }
@@ -200,6 +205,21 @@ const LANGUAGE_TURN_NOTE = Object.freeze({
   es: "LANGUAGE: write your ENTIRE reply in Spanish, including long syntheses that use sources or tool results written in other languages — translate their content into Spanish (keep proper nouns, brands and citations as they are). The user writes in Spanish.",
   en: "LANGUAGE: write your ENTIRE reply in English, including long syntheses that use sources or tool results written in other languages. The user writes in English.",
 });
+
+// Issue #33: fecha actual en el prompt base. Los modelos no tienen reloj y
+// alucinan/inferen fechas del historial (medido: bot turno 304 «inferir
+// aproximadamente…» antes del fix; turno 324 correcto con FECHA ACTUAL en el
+// prompt). Se inyecta en el system (canal de hechos, no de órdenes). Opt-out:
+// createAgent({ currentDate: false }); un string fija una fecha literal
+// (tests/hosts). Inglés (política #16 — lo lee el modelo). Se recalcula POR
+// TURNO (las conversaciones atraviesan días).
+function currentDateNote(currentDate) {
+  if (currentDate === false) return null;
+  const value = typeof currentDate === "string" && currentDate.length > 0
+    ? boundText(currentDate, 100)
+    : new Date().toISOString().slice(0, 10);
+  return `Current date: ${value} (UTC). Use this date for any date/time question; do not invent or infer it from the conversation history.`;
+}
 
 // Issue #27: nota de AISLAMIENTO de adjuntos por turno (send({
 // attachmentIsolation })). Medido 2026-12-18 (lfm3-omni:2b, turnos 314/318):
@@ -703,6 +723,27 @@ function looksGarbled(text) {
   return false;
 }
 
+// Issue #35: una respuesta que es SOLO una URL (el modelo vuelca una fuente sin
+// responder). Estructural y conservadora (misma postura que looksGarbled): solo
+// dispara cuando el texto es esencialmente un único http(s):// Y el turno tiene
+// fuentes. Sin fuentes, una respuesta de solo URL puede ser legítima (el usuario
+// pidió un enlace) — no se avisa. Un URL rodeado de texto no es «pelado».
+const BARE_URL_RE = /^https?:\/\/\S+$/i;
+function isBareUrlAnswer(text, sources) {
+  if (!Array.isArray(sources) || sources.length === 0) return false;
+  const value = String(text ?? "").trim();
+  if (value.length === 0 || value.length > 2048) return false;
+  return BARE_URL_RE.test(value);
+}
+
+// Issue #34: ¿el fallo del turno es un desbordamiento de contexto del provider?
+// (Ollama lo mapea a PROVIDER_CONTEXT_OVERFLOW; el núcleo también usa
+// CONTEXT_OVERFLOW al rechazar un historial que no cabe ni tras compactar.)
+function isContextOverflowError(error) {
+  const code = error?.code;
+  return code === "PROVIDER_CONTEXT_OVERFLOW" || code === "CONTEXT_OVERFLOW";
+}
+
 // Issue #29: umbrales del detector de repetición intra-answer (constantes del
 // kit, no knobs — la filosofía es señal estructural conservadora, no ajuste fino
 // por host). MIN_BLOCK_CHARS descarta fragmentos triviales ("ok", "sí") que
@@ -942,6 +983,8 @@ export class AgentSession {
     const resolvedScope = scopeId ?? this.#id;
     this.#scopeId = assertValidId(resolvedScope, "scopeId");
     this.#system = typeof system === "string" ? system : null;
+    // Issue #33: sin override en el agent, la fecha se inyecta (default ON).
+    this.#currentDate = agent.currentDate;
     this.#limits = resolveLimits({ ...agent.limits, ...(limits ?? {}) });
     this.#context = context ?? agent.context ?? null;
     this.#summarizer = summarizer ?? agent.summarizer ?? null;
@@ -1041,6 +1084,9 @@ export class AgentSession {
   #id;
   #scopeId;
   #system;
+  // Issue #33: fecha actual en el prompt base (true = UTC de hoy, false = off,
+  // string = fecha literal). Se lee por turno en #buildProviderMessages.
+  #currentDate;
   #limits;
   #context;
   #emit;
@@ -1655,38 +1701,41 @@ export class AgentSession {
     // vez de texto). Solo en "strict" y solo cuando hay adjunto aceptado — sin
     // adjunto nuevo no hay nada que proteger y redactar solo perdería contexto.
     const redactAttachmentDescriptions = attachmentIsolationMode === "strict" && accepted.length > 0;
+    // Issue #34: las notas por turno se extraen a un helper para que el
+    // reintento de CONTEXT_OVERFLOW (compactar → reconstruir) pueda re-aplicar
+    // LAS MISMAS notas sobre el contexto compactado. Extracción pura: mismas
+    // condiciones, mismo orden (la nota de idioma queda siempre última, #19).
+    const appendTurnNotes = (target) => {
+      // Issue #11: modo ask (nota suave, sin forzar menú).
+      if (searchIntent === "ask" && searchIntentDetected) {
+        target.push({ role: "system", text: `The user is asking for current/external information. If appropriate, call the "${searchIntentTool}" tool before answering.` });
+      }
+      // Issue #27: aislamiento de adjuntos — solo cuando el turno trae adjuntos
+      // ACEPTADOS (si todos cayeron por límites, el modelo no ve imagen alguna y
+      // la nota mentiría; eso ya lo señalan ATTACHMENTS_TRUNCATED /
+      // CONTEXT_IMAGES_OVER_BUDGET). Va antes que la nota de idioma: la de
+      // idioma queda siempre última, junto a la generación (#19). Issue #28:
+      // "note" y "strict" inyectan la nota reforzada; "strict" además ya retiró
+      // las descripciones previas del contexto (arriba).
+      if (attachmentIsolationMode !== "off" && accepted.length > 0) {
+        target.push({ role: "system", text: ATTACHMENT_ISOLATION_NOTE });
+      }
+      // Issue #30: nota de hilo — recuerda la estructura base/overlay al modelo.
+      // Va antes que la nota de idioma (que queda siempre última, #19).
+      if (threadId != null) {
+        target.push({ role: "system", text: threadNote(threadId) });
+      }
+      // Issue #19: send({ language }) — instrucción de idioma DE ESTE TURNO.
+      // Medido con tiny/small (issue #19): el system prompt global se pierde en
+      // contextos largos (fuentes EN + historial) y la síntesis sale en otro
+      // idioma; la nota va al final de los mensajes, junto a la generación, y
+      // sobrevive a los reintentos de recuperación (comparten `messages`).
+      if (languageRequest) {
+        target.push({ role: "system", text: LANGUAGE_TURN_NOTE[languageRequest] });
+      }
+    };
     const messages = this.#buildProviderMessages({ userTurn, redactAttachmentDescriptions, threadId });
-
-    // Issue #11: modo ask (nota suave, sin forzar menú).
-    if (searchIntent === "ask" && searchIntentDetected) {
-      messages.push({ role: "system", text: `The user is asking for current/external information. If appropriate, call the "${searchIntentTool}" tool before answering.` });
-    }
-
-    // Issue #27: aislamiento de adjuntos — solo cuando el turno trae adjuntos
-    // ACEPTADOS (si todos cayeron por límites, el modelo no ve imagen alguna y
-    // la nota mentiría; eso ya lo señalan ATTACHMENTS_TRUNCATED /
-    // CONTEXT_IMAGES_OVER_BUDGET). Va antes que la nota de idioma: la de
-    // idioma queda siempre última, junto a la generación (#19). Issue #28:
-    // "note" y "strict" inyectan la nota reforzada; "strict" además ya retiró
-    // las descripciones previas del contexto (arriba).
-    if (attachmentIsolationMode !== "off" && accepted.length > 0) {
-      messages.push({ role: "system", text: ATTACHMENT_ISOLATION_NOTE });
-    }
-
-    // Issue #30: nota de hilo — recuerda la estructura base/overlay al modelo.
-    // Va antes que la nota de idioma (que queda siempre última, #19).
-    if (threadId != null) {
-      messages.push({ role: "system", text: threadNote(threadId) });
-    }
-
-    // Issue #19: send({ language }) — instrucción de idioma DE ESTE TURNO.
-    // Medido con tiny/small (issue #19): el system prompt global se pierde en
-    // contextos largos (fuentes EN + historial) y la síntesis sale en otro
-    // idioma; la nota va al final de los mensajes, junto a la generación, y
-    // sobrevive a los reintentos de recuperación (comparten `messages`).
-    if (languageRequest) {
-      messages.push({ role: "system", text: LANGUAGE_TURN_NOTE[languageRequest] });
-    }
+    appendTurnNotes(messages);
 
     // Combined signal: user cancel + turn timeout (single knob, H17 lesson).
     // Issue #14: timeoutMs por turno (override acotado) para presupuestos del host.
@@ -1796,6 +1845,33 @@ export class AgentSession {
       return result;
     };
     let turn = await rerunLoop(messages);
+
+    // Issue #34: auto-recuperación de CONTEXT_OVERFLOW (opt-in vía
+    // limits.contextOverflowRetries, default 0 = comportamiento histórico: el
+    // kit compacta pero LANZA). El provider devuelve PROVIDER_CONTEXT_OVERFLOW
+    // cuando el prompt excede la ventana REAL servida; el host puente ya
+    // reimplementaba «capturar → session.compact() → reintentar una vez».
+    // Acotado e idempotente: compacta la sesión y rehace el turno con el
+    // contexto compactado (mismas notas por turno); si sigue sin caber, vale el
+    // CONTEXT_OVERFLOW de hoy. Tope duro: 5.
+    const contextOverflowRetries = Math.max(0, Math.min(5, Number(this.#limits.contextOverflowRetries ?? 0)));
+    let contextOverflowRetry = null;
+    if (contextOverflowRetries > 0 && turn.outcome === "provider_error" && isContextOverflowError(turn.error)) {
+      let attempts = 0;
+      while (attempts < contextOverflowRetries && turn.outcome === "provider_error" && isContextOverflowError(turn.error) && !toolBudgetHit()) {
+        attempts += 1;
+        await this.compact({ reason: "auto:context-overflow" });
+        const rebuilt = this.#buildProviderMessages({ userTurn, redactAttachmentDescriptions, threadId });
+        appendTurnNotes(rebuilt);
+        const retryTurn = await rerunLoop(rebuilt);
+        retryTurn.warnings = [...(turn.warnings ?? []), ...(retryTurn.warnings ?? [])];
+        turn = retryTurn;
+      }
+      const recovered = !(turn.outcome === "provider_error" && isContextOverflowError(turn.error));
+      contextOverflowRetry = { attempts, recovered };
+      // El warning se emite más abajo (cuando el envelope ya existe), junto al
+      // resto de reintentos de recuperación.
+    }
 
     // Issue #6/#14: el modelo escribió la tool como texto en vez de llamarla.
     // Reintentos configurables (limits.toolSimulationRetries, default 1); si
@@ -2222,6 +2298,17 @@ export class AgentSession {
         { attempts: claimRetry.attempts, recovered: claimRetry.recovered, ...(claimRetry.failedWith ? { failedWith: claimRetry.failedWith } : {}) },
       );
     }
+    // Issue #34: auto-recuperación de CONTEXT_OVERFLOW (compactar + reintentar).
+    if (contextOverflowRetry) {
+      addWarning(
+        envelope,
+        "CONTEXT_OVERFLOW_RETRIED",
+        contextOverflowRetry.recovered
+          ? `the context overflowed the model window; compacting and retrying recovered it (${contextOverflowRetry.attempts} attempt(s))`
+          : `the context overflowed the model window and compacting did not recover it (${contextOverflowRetry.attempts} attempt(s))`,
+        { attempts: contextOverflowRetry.attempts, recovered: contextOverflowRetry.recovered },
+      );
+    }
     envelope.toolExecutions = turn.toolExecutions;
     envelope.sources = buildTurnSources(turn.toolExecutions, jsonBlocks);
     envelope.usage = turn.usage;
@@ -2258,6 +2345,7 @@ export class AgentSession {
     // Text, JSON and artifact blocks.
     let garbledDetected = false;
     let repeatInAnswerDetected = null;
+    let bareUrlDetected = false;
     if (turn.outcome === "rounds_exhausted") {
       addWarning(envelope, "TOOL_LIMIT_ROUNDS", `tool round limit (${this.#limits.maxToolRounds}) reached; the result may be partial`);
       envelope.statusReason = STATUS_REASON.TOOL_LIMIT;
@@ -2325,6 +2413,13 @@ export class AgentSession {
             repeatInAnswerDetected = repeat;
             addWarning(envelope, "REPEAT_IN_ANSWER", `the final answer repeats the same block ${repeat.blocks} times (generative loop)`, repeat);
           }
+        }
+        // Issue #35: la respuesta es SOLO una URL y el turno tiene fuentes (el
+        // modelo volcó una fuente sin responder). "warn" avisa; "reject" activa
+        // el rechazo automático más abajo — mismo patrón que garbledText.
+        if (this.#limits.bareUrlAnswer !== "off" && isBareUrlAnswer(turn.text, envelope.sources)) {
+          bareUrlDetected = true;
+          addWarning(envelope, "BARE_URL_ANSWER", "the final answer is only a URL (the model dumped a source instead of answering)", { chars: turn.text.trim().length, sources: envelope.sources.length });
         }
       }
       if (!hasVisibleText) {
@@ -2439,6 +2534,14 @@ export class AgentSession {
       rejected = true;
       envelope.rejected = true;
       envelope.rejectReason = envelope.rejectReason ? `${envelope.rejectReason}+repeat_in_answer` : "repeat_in_answer";
+    }
+    // Issue #35: bareUrlAnswer "reject" — la respuesta que es solo una URL se
+    // descarta (mismo camino estructurado que garbledText:"reject"). Si algo
+    // más ya rechazó, los motivos se componen ("…+bare_url_answer").
+    if (this.#limits.bareUrlAnswer === "reject" && bareUrlDetected && envelope.status === STATUS.COMPLETED) {
+      rejected = true;
+      envelope.rejected = true;
+      envelope.rejectReason = envelope.rejectReason ? `${envelope.rejectReason}+bare_url_answer` : "bare_url_answer";
     }
 
     // 1e (D-16): validación del host antes del commit. Solo turnos con
@@ -3038,6 +3141,12 @@ export class AgentSession {
       );
     }
     if (parts.length > 0) messages.push({ role: "system", text: parts.join("\n\n") });
+    // Issue #33: fecha actual como mensaje system SEPARADO (hecho del mundo, no
+    // orden). Va detrás del prompt+resumen del host para que el system del host
+    // quede byte-idéntico (los hosts lo fingerprintean / lo testean). Opt-out:
+    // createAgent({ currentDate: false }); un string fija una fecha literal.
+    const dateNote = currentDateNote(this.#currentDate);
+    if (dateNote) messages.push({ role: "system", text: dateNote });
 
     if (threadId == null) {
       // Vista plana (histórica): la base cruda completa.

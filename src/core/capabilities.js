@@ -31,6 +31,7 @@ export const KIT_CAPABILITIES = Object.freeze({
   userForms: true,              // #31: bloques question v2 auto-descriptivos + send({ answers }) validado
   askUserFormMenu: true,        // #31: createAgent({ askUserForm }) → menú ask_user con `questions` (opt-in)
   quotedContext: true,          // cita efímera send({ quoted })
+  currentDateInjection: true,   // #33: fecha actual en el prompt base (createAgent({ currentDate }), default ON)
   // --- Señales de calidad y recuperación de turno (issue #15; opt-in) ---
   garbledText: true,            // K6: limits.garbledText "warn" → RESPONSE_GARBLED
   emptyRetries: true,           // #15 K-A: limits.emptyRetries → RESPONSE_RETRIED

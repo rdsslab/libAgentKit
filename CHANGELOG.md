@@ -2,6 +2,49 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.26.0] — 2026-12-22
+
+Tres issues del integrador (#33/#34/#35): fecha actual en el prompt, guarda
+«respuesta es solo una URL» y auto-recuperación de contexto desbordado. Todo
+aditivo u opt-in; el único cambio de default es la fecha (#33, con opt-out).
+
+### Added
+- **#33 — Fecha actual en el prompt base** (`createAgent({ currentDate })`,
+  default `true`): los modelos alucinan/inferen fechas del historial (medido:
+  bot turno 304 «inferir aproximadamente…» → turno 324 correcto con FECHA
+  ACTUAL). Se inyecta `Current date: <YYYY-MM-DD> (UTC)…` como **mensaje system
+  separado** (el system del host queda byte-idéntico), recalculado por turno.
+  `currentDate: false` lo desactiva; un string fija una fecha literal.
+  Capacidad `currentDateInjection`.
+- **#35 — `limits.bareUrlAnswer: "off" | "warn" | "reject"`** (default `"off"`):
+  guarda estructural (como `garbledText`) para «la respuesta final es SOLO una
+  URL y el turno tiene fuentes» (el modelo volcó una fuente sin responder).
+  Warning `BARE_URL_ANSWER`; `"reject"` la descarta (`rejected` +
+  `rejectReason:"bare_url_answer"` + marcador `noResponse`). Conservadora: sin
+  fuentes no dispara (una URL suelta puede ser legítima) y un URL con texto
+  alrededor no cuenta. El «eco de andamiaje interno» del issue queda fuera (es
+  específico del host).
+- **#34 — `limits.contextOverflowRetries`** (default `0` = histórico): ante
+  `PROVIDER_CONTEXT_OVERFLOW` el kit **compacta la sesión y rehace el turno**
+  (acotado, tope 5, idempotente) en vez de solo lanzar. Warning
+  `CONTEXT_OVERFLOW_RETRIED { attempts, recovered }`; si no cabe, vale el
+  `CONTEXT_OVERFLOW` de antes. El host deja de reimplementar
+  *capturar → compactar → reintentar*.
+
+### Changed
+- **#33 (comportamiento visible)**: el prompt base lleva ahora una línea de
+  fecha por defecto. Hosts que asiertan el system prompt exacto o `system: null`
+  sin system deben pasar `currentDate: false` (los tests del kit ya lo hacen).
+  `#buildProviderMessages` extrae las notas por turno a `appendTurnNotes`
+  (extracción pura) para que el reintento de #34 las re-aplique.
+- Nuevos códigos en `WARNING_CODES`: `BARE_URL_ANSWER`, `CONTEXT_OVERFLOW_RETRIED`.
+
+### Pruebas
+- `tests/issues33-35.test.js` (13 nuevos): fecha default/opt-out/literal/
+  validación; bareUrl warn/reject/no-dispara-con-texto/no-dispara-sin-fuentes/
+  validación; overflow default-sin-reintento/recovered/sigue-desbordando/
+  validación. Suite en verde (692 tests, 1 E2E omitido).
+
 ## [1.25.0] — 2026-12-22
 
 Orquestación multi-agente (D-17): un agente **maestro** delega subtareas a

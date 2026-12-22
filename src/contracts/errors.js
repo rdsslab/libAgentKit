@@ -93,6 +93,15 @@ export const WARNING_CODES = Object.freeze([
   // Texto final presente pero incoherente/ininteligible (opt-in via
   // limits.garbledText). El host-puente puede decidir no entregarlo.
   "RESPONSE_GARBLED",
+  // Issue #35: la respuesta final es SOLO una URL (el modelo vuelca una fuente
+  // sin responder) y el turno tiene fuentes. Estructural (opt-in via
+  // limits.bareUrlAnswer). "reject" la descarta (mismo camino que
+  // garbledText:"reject": rejected + rejectReason + marcador noResponse).
+  "BARE_URL_ANSWER",
+  // Issue #34: el contexto desbordó la ventana del modelo y el kit compactó +
+  // reintentó el turno (opt-in via limits.contextOverflowRetries). `details`
+  // { attempts, recovered }: recovered=false → vale el CONTEXT_OVERFLOW de hoy.
+  "CONTEXT_OVERFLOW_RETRIED",
   // El modelo escribió la llamada a una tool como texto/código en vez de
   // emitir la tool call real (issue #6, modelos pequeños). No se commitea.
   "TOOL_SIMULATED_IN_TEXT",

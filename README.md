@@ -292,6 +292,22 @@ const agent = createAgent({ provider, limits: { finalAnswerWithoutTools: true } 
   contenido. `"reject"` además descarta la respuesta (`rejected` +
   `rejectReason:"repeat_in_answer"` + marcador `noResponse`, mismo camino que
   `garbledText:"reject"`). Complemento natural de `stuckRetries`.
+- **Respuesta que es solo una URL (issue #35)**: `limits.bareUrlAnswer: "warn" |
+  "reject"` (default `"off"`) señala `BARE_URL_ANSWER` cuando el texto final es
+  esencialmente **una única URL** y el turno tiene fuentes (el modelo volcó una
+  fuente sin responder). Estructural y conservadora: sin fuentes no dispara (una
+  respuesta de solo URL puede ser legítima si el usuario pidió un enlace), y un
+  URL rodeado de texto no cuenta. `"reject"` la descarta (`rejected` +
+  `rejectReason:"bare_url_answer"` + marcador `noResponse`, mismo camino que
+  `garbledText:"reject"`).
+- **Auto-recuperación de contexto desbordado (issue #34)**:
+  `limits.contextOverflowRetries` (default `0` = comportamiento histórico: el
+  kit compacta pero lanza `CONTEXT_OVERFLOW`). Con `≥1`, ante
+  `PROVIDER_CONTEXT_OVERFLOW` el kit **compacta la sesión y rehace el turno**
+  (acotado, tope 5, idempotente); si cabe, el turno se completa y se avisa
+  `CONTEXT_OVERFLOW_RETRIED { attempts, recovered }`; si no, vale el
+  `CONTEXT_OVERFLOW` de antes. Libera al host de reimplementar
+  *capturar → compactar → reintentar*.
 - Si el modelo escribe una tool como código/texto en vez de llamarla (issue #6),
   el kit emite `TOOL_SIMULATED_IN_TEXT`, reintenta 1 vez y **no commitea** la
   respuesta simulada (evita contaminar historial/resumen). Si persiste, entrega
@@ -377,6 +393,12 @@ cautela estadística están en `docs/SYSTEM_PROMPT.md`.
   reemplaza al construir (`system: "…"`) o lo desactiva (`system: null`).
 - `createAgent({ system })` fija el prompt por defecto de todas sus sesiones
   (antes se descartaba en silencio); `createSession({ system })` gana.
+- **Fecha actual en el prompt (issue #33, default ON)**: los modelos no tienen
+  reloj y alucinan/inferen fechas del historial. El kit inyecta
+  `Current date: <YYYY-MM-DD> (UTC)…` como mensaje system separado (el system
+  del host queda byte-idéntico). Se recalcula por turno. Opt-out:
+  `createAgent({ currentDate: false })`; un string fija una fecha literal
+  (`currentDate: "2026-12-22"`, útil en tests/hosts).
 - Todas las tools del kit se describen **en inglés** (menú sin mezcla de
   idiomas); las tools MCP llevan la descripción de su servidor.
 - **Idioma por turno (issue #19)**: en modelos tiny/small la instrucción de

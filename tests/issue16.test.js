@@ -44,7 +44,9 @@ test("#16: createSession({ system }) gana sobre el system del agent", async () =
 
 test("#16: createAgent({ system: null }) no inyecta system", async () => {
   const provider = createFakeProvider({ script: [{ text: "ok" }] });
-  const agent = createAgent({ provider, tools: [], system: null });
+  // currentDate:false aísla el knob `system`: la fecha del kit (#33) va ON por
+  // defecto y sería el único mensaje system; aquí probamos system:null a secas.
+  const agent = createAgent({ provider, tools: [], system: null, currentDate: false });
   await agent.createSession({ id: "s" }).send({ messageId: "u1", text: "hola" });
   const first = provider.calls[0].messages[0];
   assert.notEqual(first.role, "system");
@@ -130,7 +132,8 @@ test("#16: el system del host gana sobre el default de baterías", async () => {
 
 test("#16: system: null desactiva el prompt por defecto", async () => {
   const provider = createFakeProvider({ script: [{ text: "ok" }] });
-  const runtime = createBatteriesRuntime({ provider, ...SIN_TOOLS, system: null });
+  // currentDate:false aísla el knob `system` (la fecha #33 va ON por defecto).
+  const runtime = createBatteriesRuntime({ provider, ...SIN_TOOLS, system: null, currentDate: false });
   try {
     await runtime.send({ scopeId: "s", messageId: "u1", text: "hola" });
     assert.notEqual(provider.calls[0].messages[0].role, "system");
@@ -156,7 +159,8 @@ test("#16: createBatteriesAgent lleva el prompt por defecto y admite override", 
   assert.equal(custom.calls[0].messages[0].text, "Mío");
 
   const none = createFakeProvider({ script: [{ text: "ok" }] });
-  const agent3 = createBatteriesAgent({ provider: none, ...SIN_TOOLS, system: null });
+  // currentDate:false aísla el knob `system` (la fecha #33 va ON por defecto).
+  const agent3 = createBatteriesAgent({ provider: none, ...SIN_TOOLS, system: null, currentDate: false });
   await agent3.createSession({ id: "s3" }).send({ messageId: "u3", text: "hola" });
   assert.equal(none.calls[0].messages[0].role, "user");
 });

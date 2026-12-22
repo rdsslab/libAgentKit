@@ -124,6 +124,20 @@ export const DEFAULT_LIMITS = Object.freeze({
   // "repeat_in_answer" + marcador noResponse, mismo camino que
   // garbledText:"reject").
   repeatInAnswer: "off",
+  // Issue #35: la respuesta final es SOLO una URL (el modelo vuelca una fuente
+  // sin responder) y el turno tiene fuentes. Estructural (como garbledText):
+  // "off" = comportamiento histórico; "warn" añade BARE_URL_ANSWER; "reject"
+  // además descarta la respuesta (rejected + rejectReason:"bare_url_answer" +
+  // marcador noResponse, mismo camino que garbledText:"reject"). Sin fuentes,
+  // una respuesta de solo URL puede ser legítima (el usuario pidió un enlace):
+  // el detector no dispara.
+  bareUrlAnswer: "off",
+  // Issue #34: auto-recuperación de CONTEXT_OVERFLOW — ante PROVIDER_CONTEXT_OVERFLOW
+  // el kit compacta la sesión y rehace el turno (acotado e idempotente). 0 =
+  // comportamiento histórico (compacta pero lanza CONTEXT_OVERFLOW). Misma
+  // familia que emptyRetries/stuckRetries; tope duro 5 en el código de la
+  // sesión. Warning CONTEXT_OVERFLOW_RETRIED { attempts, recovered }.
+  contextOverflowRetries: 0,
   // Issue #17: tope de resolución (lado mayor, px) para adjuntos de imagen.
   // Medido con lfm3-omni:2b en CPU: ≥2 MP degenera el texto o aborta el
   // provider; ≤0.9 MP (720×1280) funciona. 0 = desactivado (comportamiento
@@ -174,6 +188,7 @@ const POSITIVE_INT_KEYS = [
   "stuckRetries",
   "claimRetries",
   "formRetries",
+  "contextOverflowRetries",
 ];
 
 function assertPositiveIntOrNull(key, value) {
@@ -185,6 +200,7 @@ function assertPositiveIntOrNull(key, value) {
   // attachmentImageMaxEdge accepts 0: disabled (send the image as-is).
   // languageRetries/stuckRetries/claimRetries accept 0: signal-only
   // (historical behavior). formRetries accepts 0: no re-issued form.
+  // contextOverflowRetries accepts 0: no auto-recovery (historical behavior).
   const zeroAcceptable = new Set([
     "providerRetries",
     "minResponseTextChars",
@@ -196,6 +212,7 @@ function assertPositiveIntOrNull(key, value) {
     "stuckRetries",
     "claimRetries",
     "formRetries",
+    "contextOverflowRetries",
   ]);
   const minimum = zeroAcceptable.has(key) ? 0 : 1;
   if (!Number.isInteger(value) || value < minimum) {
@@ -290,6 +307,12 @@ export function resolveLimits(overrides = {}) {
       throw new TypeError('limits.repeatInAnswer must be "off", "warn" or "reject"');
     }
     resolved.repeatInAnswer = overrides.repeatInAnswer;
+  }
+  if ("bareUrlAnswer" in overrides) {
+    if (!["off", "warn", "reject"].includes(overrides.bareUrlAnswer)) {
+      throw new TypeError('limits.bareUrlAnswer must be "off", "warn" or "reject"');
+    }
+    resolved.bareUrlAnswer = overrides.bareUrlAnswer;
   }
   // Issue #23: invariante anti config fantasma (lección H17) — claimRetries
   // sin detección no haría nada visible: los reintentos actúan sobre la
