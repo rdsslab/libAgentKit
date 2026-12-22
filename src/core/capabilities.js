@@ -61,6 +61,7 @@ export const KIT_CAPABILITIES = Object.freeze({
   switchModel: true,            // #15 K-D: runtime.switchModel(scopeId, { model, keepHistory })
   dedupe: true,                 // idempotencia del runtime por messageId (recentMessageIds)
   permissions: true,            // reglas allow/deny/ask por recurso + onPermissionAsk
+  orchestration: true,          // D-17: createOrchestrator + createDelegateTool + eventos delegate.*
 });
 
 /**

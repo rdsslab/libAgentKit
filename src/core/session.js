@@ -1772,7 +1772,9 @@ export class AgentSession {
         turnToolCalls: turnToolExecutions,
         // R-18: handlers can know which conversation is calling them (e.g. to
         // key a per-scope cache when tool instances are shared across scopes).
-        toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId },
+        // `emit` (D-17) lets a tool raise kit events (e.g. delegate.*) with the
+        // session identity already attached by the emitter.
+        toolContext: { scopeId: this.#scopeId, sessionId: this.#id, messageId: userMessageId, emit: this.#emit },
         numCtx: this.#effectiveBudget()?.numCtx ?? null,
         // Issue #25: forzado SECUENCIAL de varias tools (array requireTools);
         // requireToolRounds es el tope TOTAL de la fase de forzado — con N

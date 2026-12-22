@@ -38,6 +38,12 @@ Fuente normativa completa: `docs/PASO2_CONTRATOS_LOOP.md`.
 | 2.1-C | Paralelización de batches 100% `readOnly`; mezcla → secuencial; `ask_user` marcada no-readOnly a propósito |
 | 2.1-D | `timeoutMs` por tool (mínimo con el turno); handler colgado → error acotado y el turno sigue |
 
+## Orquestación multi-agente (1.25.0)
+
+| # | Decisión | Justificación |
+|---|---|---|
+| D-17 | Orquestación por **composición**: `createOrchestrator` (azúcar sobre `createAgent`) registra una tool `delegate_<worker>` por especialista; la delegación ejecuta una sesión hijo (`send`) y devuelve JSON estructurado. **Profundidad 1 estructural** (los workers se crean con `tools: []` y `clarification: false`); el maestro es dueño de `ask_user`. Trazabilidad con `delegate.started`/`delegate.finished` (solo metadatos). Cancelación vía `AbortSignal` del turno padre (D-13). Contrato completo en `docs/ORQUESTACION.md`. | Un orquestador nativo (grafo de agentes, enrutado oculto, memoria compartida) duplicaría el loop y el envelope sin evidencia de uso; la composición reusa todas las garantías existentes (D-01/D-02/D-13, límites, eventos). La profundidad 1 acota el coste/bucles sin perder el caso de uso real (dividir y unir). Los workers stateless evitan memoria implícita entre tareas. |
+
 ## Dependencias
 
 | Decisión | Razón (medida, no asumida) |

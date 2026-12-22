@@ -123,6 +123,10 @@ verificación de checksum (`assembleArtifact`).
   paralelización segura de tools `readOnly`.
 - **Preguntas aclaratorias** como `needs_input` + bloque `question`
   (tool integrada `ask_user`), reanudables respondiendo al mensaje de la pregunta.
+- **Orquestación multi-agente** (`createOrchestrator`): un agente maestro
+  delega subtareas a agentes especialistas (`delegate_<worker>`, otro
+  modelo/provider cada uno) con eventos `delegate.*` y profundidad 1
+  estructural — ver `docs/ORQUESTACION.md`.
 - **Cambio de proveedor en caliente** (`session.setProvider`) con
   re-detección de capacidades y compactación si el contexto encoge.
 - **Capacidades reales**: `supported/unsupported/unknown` con fuente
@@ -815,6 +819,7 @@ dos modelos a la vez en Ollama en este host (i3, 7,5 GB RAM).
 ## Documentación
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — módulos, dependencias y loop.
+- [`docs/ORQUESTACION.md`](docs/ORQUESTACION.md) — maestro orquestador + agentes especialistas delegados (`createOrchestrator`/`createDelegateTool`, eventos `delegate.*`, límites).
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — decisiones de diseño con justificación.
 - [`docs/SECURITY.md`](docs/SECURITY.md) — límites y responsabilidades del host.
 - [`docs/MIGRATION_FROM_V0.md`](docs/MIGRATION_FROM_V0.md) — qué se conservó, portó y descartó del repo previo.

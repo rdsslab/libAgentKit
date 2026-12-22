@@ -2,6 +2,68 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.25.0] — 2026-12-22
+
+Orquestación multi-agente (D-17): un agente **maestro** delega subtareas a
+agentes **especialistas** (otro modelo/provider cada uno). Sin cambios en el
+loop ni en el envelope: la delegación es una tool más. Documentación completa
+en `docs/ORQUESTACION.md` (para humanos y para agentes de IA).
+
+### Added
+- **`createOrchestrator({ provider, workers, system?, limits?, tools?, onEvent?,
+  clarification?, askUserForm? })`** (export en `src/index.js`): devuelve un
+  agente normal (`createAgent`) con una tool `delegate_<worker>` por
+  especialista. Valida nombres (tool name válido, sin duplicados) y requiere
+  ≥1 worker con `provider` o `agent`.
+- **`createDelegateTool({ session | agent, … })`** movido al core
+  (`src/core/orchestrator.js`, exportado): tool de delegación reutilizable para
+  composición manual. `session` = worker con memoria; `agent` = sesión fresca
+  por llamada (stateless). Resultado JSON estructurado
+  (`{ ok, status, text, messageId, childSessionId, warnings }` o
+  `{ ok:false, status, error, message }`): un worker caído **no** rompe el
+  turno del maestro.
+- **Eventos `delegate.started` / `delegate.finished`** (`EVENT_TYPES`): solo
+  metadatos (`worker`, `childSessionId`, `childMessageId`, `status`,
+  `durationMs`, `warnings`) — nunca el texto de la tarea ni el resultado.
+- **`emit` en el contexto de las tools** (`toolContext`): una tool puede emitir
+  eventos del kit con la identidad de la sesión ya adjunta (lo usan las tools
+  de delegación; aditivo para el resto).
+- **Capacidad `orchestration`** en `KIT_CAPABILITIES`/`kitCapabilities()`.
+- **`demo/demo-16-orquestador-oficial.mjs`**: orquestación con
+  `createOrchestrator` (2 workers, eventos de delegación, conclusión integrada).
+  Scripted por defecto; `--real` con Ollama (`ORCH_MODEL`/`WORKER_MODEL`).
+- **`docs/ORQUESTACION.md`**: contrato completo (API, resultado, eventos,
+  límites, seguridad, relación con `createRuntime`) y «notas para agentes de
+  IA que integren este kit». Enlazado desde `README.md` y `demo/README.md`.
+- **D-17** en `docs/DECISIONS.md` (orquestación por composición, profundidad
+  1 estructural, workers stateless, trazabilidad por eventos).
+
+### Changed
+- **`tools/delegate/index.js`** pasa a ser re-export del core (misma API,
+  mismo path de import; evita duplicar la implementación y respeta la regla
+  «el core nunca importa tools/»).
+- **Cancelación real de la delegación**: el turno hijo recibe el `AbortSignal`
+  del turno padre (`send({ signal })`); antes el `cancelTurn` era un no-op.
+- **`demo/README.md`**: corregida la línea duplicada de `demo-15` y añadida
+  `demo-16`.
+
+### Notes
+- **Profundidad 1 estructural**: los workers que construye `createOrchestrator`
+  se crean con `tools: []` y `clarification: false` — un worker no delega ni
+  pregunta al usuario. Anidar más niveles es composición manual (D-17).
+- Workers **stateless** por defecto (sesión fresca por delegación); para
+  memoria, `createDelegateTool({ session })`.
+- Cada delegación es una llamada de modelo más: en local evita cargar varios
+  modelos pesados a la vez.
+
+### Pruebas
+- `tests/tools.orchestrator.test.js` (6 nuevos): menú `delegate_*`, delegación
+  end-to-end con integración, workers sin tools/ask_user (profundidad 1),
+  eventos solo-metadatos, validación de workers, `onEvent` convive con
+  `turn.*`/`tool.*`, re-export de `tools/delegate`.
+- Suite en verde (678 tests, 1 E2E omitido). Demos 15 y 16 verificados en modo
+  scripted.
+
 ## [1.24.2] — 2026-12-21
 
 Demo **end-to-end** de formularios v2 contra Ollama real. Sin cambios de API ni

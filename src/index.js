@@ -6,6 +6,7 @@
  */
 
 export { createAgent, AgentSession } from "./core/session.js";
+export { createOrchestrator, createDelegateTool, DELEGATE_TOOL_NAME } from "./core/orchestrator.js";
 export { createRuntime } from "./runtime/runtime.js";
 export { createMemoryStore } from "./runtime/store-memory.js";
 export { createFileStore } from "./runtime/store-file.js";

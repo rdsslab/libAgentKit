@@ -30,6 +30,13 @@ export const EVENT_TYPES = Object.freeze({
   // mensajes crudos se descartaron (reclaim de RAM/state). Payload: { threadId,
   // folded, droppedEntries, summaryChars }.
   THREAD_CLOSED: "thread.closed",
+  // Multi-agente (D-17): par de delegación del orquestador. `started` abre el
+  // trabajo delegado, `finished` lo cierra. Payload SOLO metadatos: { worker,
+  // childSessionId, childMessageId, taskChars? } en started; { worker, ok,
+  // status, durationMs, childSessionId, childMessageId, warnings } en finished.
+  // El texto de la tarea y el resultado NO viajan en eventos.
+  DELEGATE_STARTED: "delegate.started",
+  DELEGATE_FINISHED: "delegate.finished",
   PROVIDER_CHANGED: "provider.changed",
   SESSION_QUEUED: "session.queued",
   SESSION_RESET: "session.reset",

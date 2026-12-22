@@ -25,6 +25,7 @@ const WORKER_MODEL = process.env.WORKER_MODEL ?? ORCH_MODEL;
 function scriptedProvider(name, script) {
   let i = 0;
   const calls = [];
+  const steps = Array.isArray(script) ? script : [script]; // tolera función suelta o array
   return {
     id: `scripted-${name}`,
     model: `scripted-${name}`,
@@ -33,7 +34,7 @@ function scriptedProvider(name, script) {
     refreshCapabilities: async () => ({}),
     chat: async ({ messages }) => {
       calls.push({ messages: structuredClone(messages) });
-      const step = script[Math.min(i++, script.length - 1)];
+      const step = steps[Math.min(i++, steps.length - 1)];
       return typeof step === "function" ? step({ messages }) : step;
     },
   };
