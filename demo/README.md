@@ -72,6 +72,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-11-mcp.mjs` | **Servidores MCP**: descubre y llama tools de un servidor MCP remoto (DeepWiki, Streamable HTTP) y local (gateway MCP de OpenFusionAPI en `:3000`). `MCP_DEMO_WITH_MODEL=1` añade un turno completo del agente; `MCP_DEMO_MAXTOOLS=5` acota el menú del modelo. |
 | `demo-12-formularios.mjs` | **Formularios v2** (issue #31): bloque `question` auto-descriptivo (`formVersion: 2`, `fields[]` con ids), respuesta con `send({ answers })` y re-emisión acotada ante datos inválidos (`FORM_FIELD_INVALID`, nuevo `questionId`, sin commit). Sin dependencias. |
 | `demo-13-formularios-ollama.mjs` | **El mismo flujo E2E contra Ollama real**: tool del host con `ctx.askUser({ questions })`, reanudación con `answers`, respuesta final del modelo y ruta de re-emisión opcional (`DEMO_FORM_INVALID=1`). Requiere `ollama serve` + modelo; verificado con `qwen2.5:3b-instruct`. |
+| `demo-14-formularios-openai-compat.mjs` | **El mismo flujo E2E por proveedor OpenAI-compatible** (`/v1/chat/completions`): OpenRouter, NVIDIA NIM, OpenAI u Ollama `/v1`. Configura `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `AGENTKIT_MODEL`. |
 
 ## Las cuatro ideas que hay que llevarse
 
