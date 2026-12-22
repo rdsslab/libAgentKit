@@ -1335,7 +1335,18 @@ export class AgentSession {
       if (!Array.isArray(input.tools) || input.tools.length === 0) {
         throw new AgentKitError("INPUT_INVALID", "tools must be a non-empty array of tool names");
       }
-      try { turnRegistry = this.#registry.subset(input.tools); }
+      // Issue #36: `ask_user` es meta-tool de ACLARACIÓN (no una tool de dominio
+      // como web_search). Si está registrada en la sesión, el subset SIEMPRE la
+      // incluye: un host que recorta el menú por turno (modelos pequeños) no debe
+      // perder en silencio la vía de aclaración — caso medido: el modelo pidió los
+      // datos por otra tool y el host pasó una semana debugueando «comportamiento
+      // del modelo». Para quitarla del todo: `clarification: false` (entonces no
+      // está registrada y el subset no la añade).
+      let subsetNames = input.tools;
+      if (this.#registry.has(ASK_USER_TOOL_NAME) && !input.tools.includes(ASK_USER_TOOL_NAME)) {
+        subsetNames = [...input.tools, ASK_USER_TOOL_NAME];
+      }
+      try { turnRegistry = this.#registry.subset(subsetNames); }
       catch (e) { throw new AgentKitError("INPUT_INVALID", e.message); }
     }
 

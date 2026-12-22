@@ -2,6 +2,40 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.26.1] — 2026-12-22
+
+Fix del issue #36: el subset por turno `send({ tools })` ya no excluye en
+silencio `ask_user` del menú. Sin cambios de API.
+
+### Fixed
+- **#36 — `send({ tools })` exenta `ask_user`.** El subset (issue #13) filtra el
+  registro por nombres; si `ask_user` (registrada según `clarification`) no
+  estaba en la lista, desaparecía del menú del turno **sin error ni aviso**. Como
+  `ask_user` es la vía de ACLARACIÓN del agente (meta-tool, no tool de dominio),
+  un host que recorta el menú por turno (práctica recomendada para modelos
+  pequeños) la pisaba sin saberlo — medido en el bot puente 2026-12-22: el menú
+  llegó sin `ask_user` y el modelo pidió los datos por otra tool de mensajería
+  (~1 semana de debugging atribuido a «comportamiento del modelo»). Ahora, si
+  `ask_user` está registrada, el subset la incluye siempre.
+- **Opt-out**: `clarification: false` (no registra `ask_user`; el subset no la
+  añade). No se introduce una flag por turno: la exención es el default seguro
+  y `clarification: false` es la vía de kit para quitarla del todo.
+- **Propuesta (2) del issue (warning `TOOLS_SUBSET_DROPPED`) no se implementa**:
+  con la exención, `ask_user` nunca se descarta; descartar el resto de tools
+  registrado es el comportamiento *intencionado* del subset (avisar sería ruido
+  en cada uso legítimo). Queda abierta para futuras meta-tools si hiciera falta.
+
+### Changed
+- **Comportamiento visible**: `send({ tools: [...] })` ahora devuelve un menú que
+  incluye `ask_user` (si está registrada). Un host que contara el menú exacto de
+  un subset debe esperar `ask_user` al final (orden del registro).
+
+### Pruebas
+- `tests/issue36.test.js` (4 nuevos): exención, `ask_user` llamable a través del
+  subset (el turno se pausa), opt-out `clarification: false`, no-duplicado.
+- `tests/issues11-14.test.js` #13.1 actualizado (codificaba la exclusión).
+- Suite en verde (696 tests, 1 E2E omitido).
+
 ## [1.26.0] — 2026-12-22
 
 Tres issues del integrador (#33/#34/#35): fecha actual en el prompt, guarda

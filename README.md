@@ -123,6 +123,10 @@ verificación de checksum (`assembleArtifact`).
   paralelización segura de tools `readOnly`.
 - **Preguntas aclaratorias** como `needs_input` + bloque `question`
   (tool integrada `ask_user`), reanudables respondiendo al mensaje de la pregunta.
+  `ask_user` es meta-tool de aclaración: el subset por turno `send({ tools })`
+  (issue #13) la **incluye siempre** si está registrada, para no perder en
+  silencio la vía de aclaración al recortar el menú (issue #36). Opt-out:
+  `clarification: false` (no la registra).
 - **Orquestación multi-agente** (`createOrchestrator`): un agente maestro
   delega subtareas a agentes especialistas (`delegate_<worker>`, otro
   modelo/provider cada uno) con eventos `delegate.*` y profundidad 1

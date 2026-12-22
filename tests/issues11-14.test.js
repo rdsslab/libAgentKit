@@ -93,7 +93,7 @@ test("#11: searchIntent no pisa requireTool explícito", async () => {
   assert.deepEqual(provider.calls[0].tools, ["echo"]);
 });
 
-test("#13.1: send({ tools }) limita el menú por turno", async () => {
+test("#13.1: send({ tools }) limita el menú por turno (ask_user exento, #36)", async () => {
   const provider = createFakeProvider({
     script: [
       { text: "", toolCalls: [{ name: "echo", arguments: { value: "x" } }] },
@@ -104,7 +104,9 @@ test("#13.1: send({ tools }) limita el menú por turno", async () => {
   const session = agent.createSession({ id: "s" });
   const r = await session.send({ messageId: "u1", text: "usa echo", tools: ["echo"] });
   assert.equal(r.status, "completed");
-  assert.deepEqual(provider.calls[0].tools, ["echo"]);
+  // #36: ask_user es meta-tool de aclaración — el subset lo incluye siempre
+  // (orden del registro: echo antes que ask_user).
+  assert.deepEqual(provider.calls[0].tools, ["echo", "ask_user"]);
 });
 
 test("#14.2: sources incluye texto extraído (acotado) cuando la tool lo devuelve", async () => {
