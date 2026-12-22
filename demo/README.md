@@ -74,6 +74,7 @@ OLLAMA_URL=http://127.0.0.1:11500 AGENTKIT_MODEL=demo:3b node demo/demo-01-basic
 | `demo-13-formularios-ollama.mjs` | **El mismo flujo E2E contra Ollama real**: tool del host con `ctx.askUser({ questions })`, reanudación con `answers`, respuesta final del modelo y ruta de re-emisión opcional (`DEMO_FORM_INVALID=1`). Requiere `ollama serve` + modelo; verificado con `qwen2.5:3b-instruct`. |
 | `demo-14-formularios-openai-compat.mjs` | **El mismo flujo E2E por proveedor OpenAI-compatible** (`/v1/chat/completions`): OpenRouter, NVIDIA NIM, OpenAI u Ollama `/v1`. Configura `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `AGENTKIT_MODEL`. |
 | `demo-15-orquestador.mjs` | **Maestro orquestador + agentes delegados**: el maestro llama una tool (`delegar_especialista`, `tools/delegate`) que ejecuta otro AgentSession (otro modelo/provider). Scripted por defecto; `--real` usa Ollama (`ORCH_MODEL`/`WORKER_MODEL`). |
+| `demo-15-orquestador.mjs` | **Maestro orquestador + agentes delegados**: el maestro llama una tool (`delegar_especialista`, `tools/delegate`) que ejecuta otro AgentSession (otro modelo/provider). Scripted por defecto; `--real` usa Ollama (`ORCH_MODEL`/`WORKER_MODEL`). |
 
 ## Las cuatro ideas que hay que llevarse
 
