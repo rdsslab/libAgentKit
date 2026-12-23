@@ -297,6 +297,11 @@ Detalles del contrato (capacidad `kitCapabilities().switchModelLimitsRefit`):
 - Sin fábrica de límites propia, `suggestLimits({ parameterSizeB, host })` +
   `overrides` es el generador estándar; el perfil deriva timeouts alineados y,
   para tiny/small con visión en CPU, `attachmentImageMaxEdge: 1280`.
+- Para los **perillas de comportamiento** de modelos pequeños (reintentos,
+  `repeatInAnswer`, `attachmentIsolation`), `suggestBehaviorPolicy({ parameterSizeB })`
+  (issue #32) recomienda la política medida por tamaño — solo recomendación, el
+  host la aplica (`policy.limits` → `createAgent`, `policy.sendOptions` → `send`).
+  Detalle y procedencia en el README («Política de comportamiento por tamaño»).
 
 ## Aislamiento de adjuntos por turno (issues #27 y #28)
 

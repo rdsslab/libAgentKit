@@ -2,6 +2,49 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.27.0] — 2026-12-23
+
+Issue #32: política de comportamiento recomendada por tamaño de modelo. Aditivo
+y opt-in; el default es el comportamiento histórico. Sin cambios en el loop.
+
+### Added
+- **`suggestBehaviorPolicy({ parameterSizeB, overrides })`** (export en
+  `src/index.js`, implementado en `src/providers/model-profile.js`): recomienda
+  los **perillas de comportamiento** medidas para modelos pequeños, complementando
+  a `suggestLimits` (timeouts) y a `resolveModelProfile` (opciones del provider).
+  Devuelve `{ name, limits, sendOptions, notes }`:
+  - **`tiny` (≤1.5B)**: `limits = { emptyRetries: 0, claimRetries: 0,
+    stuckRetries: 0, repeatInAnswer: "reject" }` y `sendOptions = {
+    attachmentIsolation: "strict" }`. Procedencia medida (bot puente
+    OpenFusionAPI 2026-12-18/22): en ≤1B los reintentos no se recuperan y
+    queman el budget (turnos 327-358: 564-617 s terminando en empty); bucles
+    generativos intra-answer en 1.7B (turnos 343-347); contaminación de adjuntos
+    <1B (#27/#28).
+  - **`small` (≤3B)**: sin política — los reintentos **sí** ayudan a este tamaño
+    (medición lfm3-omni:2b, #15), y los timeouts ya los fija `suggestLimits`. No
+    se inventa política para esta franja.
+  - **`large`/`unknown`**: sin política (comportamiento histórico).
+  - `overrides: { limits, sendOptions }` del host ganan siempre, por bucket.
+  - `num_predict` ya lo acota `resolveModelProfile`; esta política cubre los
+    perillas de comportamiento, no las opciones del provider.
+- **Capacidad `behaviorPolicy`** en `KIT_CAPABILITIES`/`kitCapabilities()`.
+
+### Notes
+- **Solo recomendación**: nada se aplica automáticamente (default = histórico).
+  El host combina típicamente `{ ...suggestLimits(...).limits, ...policy.limits }`
+  en `createAgent` y hace `send({ text, ...policy.sendOptions })`.
+- `attachmentIsolation` es opción de `send()` (no de `limits`), por eso la
+  política devuelve un bucket `sendOptions` aparte; es inerte si el turno no
+  lleva adjuntos.
+
+### Pruebas
+- `tests/issue32.test.js` (7 nuevos): política tiny medida, bordes de clase
+  (1.5/1.6B), small/unknown/large sin política inventada, overrides por bucket,
+  lo recomendado valida en `resolveLimits`, capacidad declarada.
+- README («Política de comportamiento por tamaño») y `docs/ADAPTADORES.md`
+  (referencia cruzada junto a `suggestLimits`). Suite en verde (705 tests,
+  1 E2E omitido).
+
 ## [1.26.2] — 2026-12-23
 
 Fix del issue #37: el turno `ask_user` con formulario v2 ya no commitea al

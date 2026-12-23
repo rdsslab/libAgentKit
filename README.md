@@ -209,6 +209,41 @@ explícito. En `createBatteriesRuntime`, `limits: "auto"` deriva de lo que el
 provider ya conoce, y `createBatteriesRuntimeAsync` refresca la detección
 Ollama antes de resolver.
 
+### Política de comportamiento por tamaño (issue #32)
+
+Además de los timeouts, `suggestBehaviorPolicy({ parameterSizeB })` recomienda
+los **perillas de comportamiento** medidas para modelos pequeños (reintentos,
+bucles intra-respuesta, aislamiento de adjuntos). Es **solo recomendación** —
+no se aplica nada solo (default = comportamiento histórico); el host decide y
+puede sobrecargar con `overrides`. Ortogonal a `suggestLimits` (típicamente se
+combinan):
+
+```js
+import { suggestLimits, suggestBehaviorPolicy, detectHostHints } from "@rdsslab/agentkit";
+
+const policy = suggestBehaviorPolicy({ parameterSizeB: 0.8 }); // tiny
+// policy.limits      → { emptyRetries: 0, claimRetries: 0, stuckRetries: 0, repeatInAnswer: "reject" }
+// policy.sendOptions → { attachmentIsolation: "strict" }
+// policy.notes       → procedencia medida de cada valor
+
+const { limits: timeouts } = suggestLimits({ parameterSizeB: 0.8, host: detectHostHints() });
+const agent = createAgent({ provider, limits: { ...timeouts, ...policy.limits } });
+const session = agent.createSession({ id: "s" });
+await session.send({ text: "…", ...policy.sendOptions });
+```
+
+Política por clase (procedencia completa en `policy.notes` y el CHANGELOG):
+
+| Clase | `limits` recomendados | `sendOptions` |
+|---|---|---|
+| `tiny` (≤1.5B) | `emptyRetries/claimRetries/stuckRetries: 0`, `repeatInAnswer: "reject"` | `attachmentIsolation: "strict"` |
+| `small` (≤3B) | — (los reintentos **sí** ayudan a este tamaño, #15) | — |
+| `large`/`unknown` | — (comportamiento histórico) | — |
+
+`num_predict` ya lo acota el perfil de opciones (`resolveModelProfile`); esta
+política cubre los perillas de comportamiento, no las opciones del provider.
+Capacidad declarada: `kitCapabilities().behaviorPolicy`.
+
 **Presupuesto por turno vs generación larga en CPU**: en un host CPU-only una
 generación de 100-220 s es trabajo real, no un cuelgue — pero las listas de
 60+ entradas (bibliotecas, catálogos, inventarios) expiran presupuestos de

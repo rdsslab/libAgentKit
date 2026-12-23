@@ -63,6 +63,7 @@ export const KIT_CAPABILITIES = Object.freeze({
   dedupe: true,                 // idempotencia del runtime por messageId (recentMessageIds)
   permissions: true,            // reglas allow/deny/ask por recurso + onPermissionAsk
   orchestration: true,          // D-17: createOrchestrator + createDelegateTool + eventos delegate.*
+  behaviorPolicy: true,         // #32: suggestBehaviorPolicy — política de comportamiento recomendada por tamaño (retries/repeatInAnswer/attachmentIsolation)
 });
 
 /**

@@ -240,6 +240,78 @@ export function suggestLimits({
 }
 
 /**
+ * Issue #32: política de COMPORTAMIENTO recomendada por tamaño de modelo
+ * detectado. Complementa a `suggestLimits` (timeouts) y a `resolveModelProfile`
+ * (opciones del provider, p. ej. num_predict): aquí viven los perillas de
+ * comportamiento que los modelos pequeños necesitan medidas (reintentos, bucles
+ * intra-respuesta, aislamiento de adjuntos).
+ *
+ * SOLO recomendación — no se aplica nada automáticamente (default = comportamiento
+ * histórico). El host decide:
+ *
+ *   const policy = suggestBehaviorPolicy({ parameterSizeB: 0.8 });
+ *   const agent = createAgent({ provider, limits: policy.limits });
+ *   await session.send({ text, ...policy.sendOptions });
+ *
+ * `overrides` (valores explícitos del host) ganan siempre, por bucket. La
+ * procedencia medida de cada valor viaja en `notes`. Ortogonal a `suggestLimits`:
+ * típicamente el host combina ambos (`{ ...suggestLimits(...).limits, ...policy.limits }`).
+ *
+ * @param {object} [input]
+ * @param {number|null} [input.parameterSizeB] tamaño detectado (billions de params)
+ * @param {object} [input.overrides] `{ limits: {...}, sendOptions: {...} }` explícitos del host
+ * @returns {{ name: string, limits: object, sendOptions: object, notes: string[] }}
+ */
+export function suggestBehaviorPolicy({
+  parameterSizeB = null,
+  overrides = {},
+} = {}) {
+  const size = typeof parameterSizeB === "number" && Number.isFinite(parameterSizeB) ? parameterSizeB : null;
+  let name;
+  if (size == null) name = "unknown";
+  else if (size <= 1.5) name = "tiny";
+  else if (size <= 3) name = "small";
+  else name = "large";
+
+  const notes = [];
+  let limits = {};
+  let sendOptions = {};
+
+  if (name === "tiny") {
+    // Medición ≤1.5B (bot puente OpenFusionAPI, 2026-12-18/22): los reintentos de
+    // recuperación NO se recuperan y queman el budget del turno entero.
+    limits = { emptyRetries: 0, claimRetries: 0, stuckRetries: 0 };
+    // Medición 1.7B (turnos 343-347): bucles generativos intra-answer autoproliferados.
+    limits.repeatInAnswer = "reject";
+    // Medición <1B (#27/#28): mezcla el adjunto actual con descripciones del historial.
+    sendOptions = { attachmentIsolation: "strict" };
+    notes.push("tiny (≤1.5B): emptyRetries/claimRetries/stuckRetries = 0 — los reintentos no se recuperan y queman el budget del turno (medición ≤1B, turnos 327-358: 564-617 s terminando en empty).");
+    notes.push("tiny: repeatInAnswer = 'reject' — bucles generativos intra-answer (medición 1.7B: 5× bloques casi idénticos, turnos 343-347).");
+    notes.push("tiny: send({ attachmentIsolation: 'strict' }) — <1B contamina el turno con descripciones de adjuntos del historial (#27/#28). Inerte si el turno no lleva adjuntos.");
+    notes.push("num_predict ya lo acota resolveModelProfile (tiny: 1024 corto / 2048 largo según task); esta política cubre los perillas de comportamiento, no las opciones del provider.");
+  } else if (name === "small") {
+    notes.push("small (≤3B): los reintentos SÍ ayudan a este tamaño (medición lfm3-omni:2b, #15: turno empty → reintento → respuesta legible), así que NO se ponen a 0. Los timeouts los fija suggestLimits. Sin política de comportamiento adicional medida para esta franja.");
+  } else if (name === "unknown") {
+    notes.push("Tamaño de modelo desconocido: sin recomendación de comportamiento (comportamiento histórico). Pasa el parameterSizeB detectado (provider.modelInfo().parameterSizeB).");
+  } else {
+    notes.push("Modelo mediano/grande (>3B): no aplica la política de modelos pequeños (comportamiento histórico).");
+  }
+
+  // Overrides explícitos del host ganan, por bucket (limits y sendOptions aparte).
+  for (const [key, value] of Object.entries(overrides?.limits ?? {})) {
+    if (value !== undefined && value !== null) limits[key] = value;
+  }
+  for (const [key, value] of Object.entries(overrides?.sendOptions ?? {})) {
+    if (value !== undefined && value !== null) sendOptions[key] = value;
+  }
+  if (Object.keys(overrides?.limits ?? {}).length > 0 || Object.keys(overrides?.sendOptions ?? {}).length > 0) {
+    notes.push("overrides explícitos del host aplicados sobre la política recomendada.");
+  }
+
+  return { name, limits, sendOptions, notes };
+}
+
+/**
  * Merge explicit option overrides over a base profile. Only defined (not
  * undefined/null) overrides are applied. This lets CLI flags win over profiles.
  */
