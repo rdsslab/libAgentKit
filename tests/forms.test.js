@@ -22,6 +22,7 @@ import {
   validateFormAnswers,
   renderForm,
   renderFormAnswers,
+  renderFormCommit,
   FORM_BOUNDS,
 } from "../src/core/forms.js";
 import { createFakeProvider } from "./helpers.js";
@@ -73,14 +74,51 @@ test("forms: el bloque question v2 es auto-descriptivo (formVersion + fields con
   assert.equal(block.resumeState.questionId, block.questionId);
 });
 
-test("forms: el formulario se commitea al historial renderizado (historial futuro legible)", async () => {
+test("forms: el formulario se commitea al historial como texto NATURAL (issue #37, no el blob máquina)", async () => {
   const { session } = formAgent();
   await session.send({ text: "Quiero el pronóstico." });
   const state = session.exportState();
   const assistant = state.session.history.at(-1);
   assert.equal(assistant.role, "assistant");
-  assert.match(assistant.text, /\[Form — 2 questions\]/);
-  assert.match(assistant.text, /o2: Guayaquil/);
+  // Texto natural con los labels (QUÉ se preguntó), no la serialización máquina.
+  assert.match(assistant.text, /Asked the user a form with 2 questions/);
+  assert.match(assistant.text, /¿De qué ciudad\?/);
+  assert.match(assistant.text, /¿Algo que añadir\?/);
+  // El blob máquina NO va al historial del modelo (lo parodiaba como respuesta).
+  assert.ok(!assistant.text.includes("[Form — 2 questions]"));
+  assert.ok(!assistant.text.includes("o2: Guayaquil"));
+});
+
+test("#37: renderFormCommit genera texto natural acotado (no la serialización máquina)", () => {
+  const { fields } = normalizeFormQuestions(FORM_QUESTIONS);
+  const commit = renderFormCommit(fields);
+  assert.match(commit, /^Asked the user a form with 2 questions: /);
+  assert.match(commit, /¿De qué ciudad\?/);
+  assert.match(commit, /¿Algo que añadir\?/);
+  // Sin formato máquina (el modelo lo parodiaba como respuesta).
+  assert.ok(!commit.includes("[Form —"));
+  assert.ok(!commit.includes("f1 ["));
+  assert.ok(!commit.includes("Quito"), "no incluye opciones de selección (eso va por el bloque)");
+  // Casos vacíos / singular.
+  assert.equal(renderFormCommit([]), "Asked the user a form.");
+  assert.equal(renderFormCommit(null), "Asked the user a form.");
+  const one = renderFormCommit([{ id: "f1", type: "text", label: "Nombre", required: true }]);
+  assert.equal(one, "Asked the user a form with 1 question: Nombre");
+});
+
+test("#37: el commit de un turno v1 (pregunta única) no cambia (histórico)", async () => {
+  const provider = createFakeProvider({
+    script: [
+      { text: "", toolCalls: [{ id: "c1", name: "ask_user", arguments: { text: "¿De qué ciudad?", options: ["Quito", "Guayaquil"] } }] },
+      { text: "listo" },
+    ],
+  });
+  const agent = createAgent({ provider, tools: [] });
+  const session = agent.createSession({ id: "s" });
+  await session.send({ text: "pronóstico" });
+  const assistant = session.exportState().session.history.at(-1);
+  // v1: la pregunta del modelo se commitea tal cual (no "Asked the user a form").
+  assert.equal(assistant.text, "¿De qué ciudad?");
 });
 
 test("forms: reanudar con answers válidas → completed y el modelo ve [Form answers]", async () => {

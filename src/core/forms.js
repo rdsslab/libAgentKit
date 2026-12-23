@@ -267,10 +267,14 @@ export function validateFormAnswers(fields, answers) {
 }
 
 /**
- * Render determinista del formulario (texto del bloque question v2 + entrada
- * commiteada en el historial): el historial futuro muestra QUÉ se preguntó
- * completo, y un GUI que solo sepa texto degrada a opciones numeradas.
+ * Render determinista del formulario (texto del bloque question v2, la ruta de
+ * degradación de un GUI que solo sepa texto): opciones numeradas completas.
  * Andamiaje en inglés (política #16); los labels viajan en su idioma.
+ *
+ * NO se commitea al historial del modelo (issue #37): para eso está
+ * `renderFormCommit`, que escribe texto natural. Commitear esta serialización
+ * máquina hace que los modelos la parodiedquen como respuesta en vez de llamar
+ * la tool. El host renderiza el formulario desde el bloque (text + fields).
  */
 export function renderForm(fields) {
   if (!Array.isArray(fields) || fields.length === 0) return "[Form — no fields]";
@@ -285,6 +289,25 @@ export function renderForm(fields) {
     }
   }
   return lines.join("\n");
+}
+
+/**
+ * Issue #37: texto NATURAL commiteado al historial en los turnos ask_user con
+ * formulario v2. El historial del modelo muestra QUÉ se preguntó (los labels)
+ * sin la serialización máquina de `renderForm`, que los modelos parodiedquen
+ * como respuesta en vez de llamar la tool (medido: nemotron-3-ultra-550b,
+ * lotes 126-134, 2026-12-22/23). La serialización completa sigue yendo al host
+ * por el bloque question (text + fields). Andamiaje en inglés (política #16);
+ * los labels viajan en su idioma, acotados.
+ */
+export function renderFormCommit(fields) {
+  if (!Array.isArray(fields) || fields.length === 0) return "Asked the user a form.";
+  const labels = fields
+    .map((field) => bound(field.label ?? "", 80))
+    .filter((label) => label.length > 0);
+  const count = fields.length;
+  const list = labels.length > 0 ? `: ${labels.join("; ")}` : "";
+  return `Asked the user a form with ${count} question${count === 1 ? "" : "s"}${list}`;
 }
 
 const MISSING_MARKER = "(sin responder)";

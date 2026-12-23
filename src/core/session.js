@@ -23,7 +23,7 @@ import { generateId, assertValidId } from "./ids.js";
 import { resolveLimits, mergeLimits, ATTACHMENT_TIMEOUT } from "./limits.js";
 import { createToolRegistry } from "./tools.js";
 import { createAskUserTool, ASK_USER_TOOL_NAME } from "./ask-user.js";
-import { normalizeFormQuestions, validateFormAnswers, renderForm, renderFormAnswers } from "./forms.js";
+import { normalizeFormQuestions, validateFormAnswers, renderForm, renderFormAnswers, renderFormCommit } from "./forms.js";
 import { runToolLoop } from "./loop.js";
 import { normalizeAttachment, gateAttachments, attachmentsToInternal } from "./attachments.js";
 import { imageDimensions, downscalePng } from "./image-resize.js";
@@ -2369,8 +2369,11 @@ export class AgentSession {
         cap: turnToolBudgetCap,
       };
     }
-    // Issue #31: texto commiteado del turno ask_user (v1: la pregunta; v2: el
-    // formulario renderizado — el historial futuro muestra QUÉ se preguntó).
+    // Issue #31: texto commiteado del turno ask_user (v1: la pregunta). Issue
+    // #37: en v2 (formulario) se commitea texto NATURAL (renderFormCommit), no
+    // la serialización máquina de renderForm — el modelo la parodiaba como
+    // respuesta en vez de llamar la tool. El historial futuro muestra QUÉ se
+    // preguntó (los labels); la serialización completa va por el bloque.
     let askUserCommitText = null;
     if (turn.outcome === "ask_user") {
       envelope.status = STATUS.NEEDS_INPUT;
@@ -2400,7 +2403,8 @@ export class AgentSession {
         // sobrevive a export/import (parseSessionState lo valida).
         ...(formFields ? { form: { fields: formFields, attempts: 0 } } : {}),
       };
-      askUserCommitText = formFields ? questionText : (ask.text ?? "");
+      // v2: texto natural (issue #37); v1: la pregunta del modelo (histórico).
+      askUserCommitText = formFields ? renderFormCommit(formFields) : (ask.text ?? "");
       this.#emit(EVENT_TYPES.QUESTION_ASKED, { questionId });
     } else {
       // Un texto de solo espacios se ve en blanco igual que "" y antes se

@@ -531,7 +531,11 @@ const r = await runtime.send({
   respeta).
 - Válido → el turno se reanuda: el modelo ve `[Form answers]` con los valores
   renderizados (labels, no ids) y el par user/assistant se commitea como
-  siempre. El formulario queda también en el historial (render determinista).
+  siempre. El turno `ask_user` que originó el formulario commitea al historial
+  **texto natural** (`Asked the user a form with N questions: <labels>`, issue
+  #37), no la serialización máquina de `renderForm` — los modelos la parodiaban
+  como respuesta en vez de llamar la tool. La serialización completa viaja por
+  el bloque `question` (`text` + `fields`) que renderiza el host.
 
 ### Mapeo de renderizado por canal
 

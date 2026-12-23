@@ -2,6 +2,41 @@
 
 Todas las versiones de `@rdsslab/agentkit`. Lo más reciente arriba.
 
+## [1.26.2] — 2026-12-23
+
+Fix del issue #37: el turno `ask_user` con formulario v2 ya no commitea al
+historial la serialización máquina del formulario. Sin cambios de API.
+
+### Fixed
+- **#37 — el historial del modelo ya no lleva el blob `[Form — N questions] f1
+  [text, required]: …`.** Ese texto (entrada del asistente de los turnos
+  `ask_user` v2) lo veía el modelo en turnos futuros y lo **parodiaba como
+  respuesta** en vez de llamar la tool (medido: nemotron-3-ultra-550b vía
+  NVIDIA, lotes 126-134, 2026-12-22/23: turnos `completed` con `[Form — 7
+  questions] …` como texto normal, sin tool call; el host entregó el blob al
+  usuario). Ahora el turno `ask_user` v2 commitea **texto natural**:
+  `Asked the user a form with N questions: <label1>; <label2>; …` (nuevo
+  `renderFormCommit` en `src/core/forms.js`, labels acotados a 80 chars). El
+  historial sigue mostrando QUÉ se preguntó (los labels); la serialización
+  completa (ids, opciones, constraints) va por el bloque `question`
+  (`text` + `fields`) que renderiza el host — intacto.
+- **v1 sin cambios**: un turno `ask_user` de pregunta única (sin `questions`)
+  commitea la pregunta del modelo, como siempre.
+
+### Changed
+- **Comportamiento visible**: la entrada del asistente de un turno `ask_user` v2
+  pasa de `[Form — N questions] …` a `Asked the user a form with N questions:
+  …`. Un host que leyera el blob del historial del modelo debe leer el bloque
+  `question` del envelope (donde sigue el render completo). No se añade flag
+  opt-out: el blob era una filtración de andamiaje, no una capacidad.
+
+### Pruebas
+- `tests/forms.test.js`: test del commit actualizado (texto natural, sin blob) +
+  2 nuevos (`renderFormCommit` acotado/singular/vacío; commit v1 sin cambios).
+- `docs/ADAPTADORES.md`: corregida la nota «el formulario queda también en el
+  historial (render determinista)».
+- Suite en verde (698 tests, 1 E2E omitido).
+
 ## [1.26.1] — 2026-12-22
 
 Fix del issue #36: el subset por turno `send({ tools })` ya no excluye en
